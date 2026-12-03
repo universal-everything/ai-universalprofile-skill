@@ -2,7 +2,9 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
-## [Unreleased]
+## [1.0.0] — Unreleased
+
+Major version: profiles created with this version use the LSP23 factory V2, and 0.3.1 and earlier cannot add such a profile to another network or restore it from a backup. Profiles created before (V1) keep working unchanged, everywhere.
 
 ### Added
 - The LSP23 Linked Contracts Factory V2 (`0x2302222D55e2087a5e092E57e1D35Ed24C4123E3`, the same address on every network) in the bundled registry: `contracts.json`, the mirrored `lsp-deployments/` (contract entry, ABI, DEPLOYED_CHAINS) from lukso-network/lsp-smart-contracts at `bd547e05` (PR #1155), and `chains.json`, where it is listed for LUKSO (42) and LUKSO Testnet (4201) as upstream records it. Whether a network has V2 is decided by the code there, not by this list (it is already deployed on many more networks); its runtime code hash is pinned, and its ABI resolves to the bundled LSP23 ABI (identical). `chains verify` also checks it (`LSP23LinkedContractsFactoryV2`). `build/gen-registry.mjs --keep-rpcs` updates the deployments without fetching new RPC lists.

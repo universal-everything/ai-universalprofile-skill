@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v0.3.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 36bfaa7a5ea4 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint d683a549d597 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7792,8 +7792,8 @@ import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-vie
 import { existsSync as existsSync12, accessSync, constants } from "node:fs";
 
 // src/version.ts
-var VERSION = true ? "0.3.1" : "0.0.0-dev";
-var SOURCE = true ? "36bfaa7a5ea4" : "source";
+var VERSION = true ? "1.0.0" : "0.0.0-dev";
+var SOURCE = true ? "d683a549d597" : "source";
 
 // src/chain/discovery.ts
 init_assets();
