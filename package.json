@@ -32,6 +32,9 @@
     "qrcode": "1.5.4",
     "viem": "2.57.4"
   },
+  "overrides": {
+    "ws": "^8.23.1"
+  },
   "devDependencies": {
     "@types/node": "26.6.5",
     "@types/qrcode": "1.5.6",

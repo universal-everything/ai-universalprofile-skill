@@ -332,7 +332,7 @@ export async function runInspect(ctx: VerbContext, a: Record<string, any>): Prom
     if (!it.decoded.supported) allIssues.push({ level: "warn", code: "unsupported-deployment", message: `deployment data for ${it.item.profileAddress}: ${it.decoded.reason}` });
     else {
       if (!it.decoded.rederives) allIssues.push({ level: "error", code: "profile-mismatch", message: `the deployment data for ${it.item.profileAddress} derives a different profile address (${it.decoded.derivedProfile}): the file may be forged` });
-      if (!it.decoded.canonicalFactory) allIssues.push({ level: "warn", code: "non-canonical-factory", message: `deployment data for ${it.item.profileAddress} uses a factory that is not the canonical LSP23 factory` });
+      if (!it.decoded.canonicalFactory) allIssues.push({ level: "error", code: "non-canonical-factory", message: `deployment data for ${it.item.profileAddress} uses a factory that is not a canonical LSP23 factory (V1 or V2)` });
     }
     for (const n of it.permissionNotes) allIssues.push({ level: "warn", code: "decoded-permissions", message: `decodedPermissions disagrees with the permissions value: ${n}` });
   }

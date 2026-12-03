@@ -158,8 +158,8 @@ export function analyseAccounts(opened: OpenedBackup, localKeys: ReadonlySet<str
     const heldControllers = [...listed].filter((a) => held.has(a)).map((a) => getAddress(a));
     const heldByChain = new Map<number, Address[]>();
     const fileKeys = opened.keys.filter((k) => indices.has(k.index) || listed.has(k.address.toLowerCase()));
-    const proof = items.some((it) => it.decoded.rederives && it.decoded.initialControllers.some((c) => !c.isUrd && c.hasPermissions && held.has(c.address.toLowerCase())));
-    const forged = items.some((i) => i.decoded.supported && !i.decoded.rederives);
+    const proof = items.some((it) => it.decoded.rederives && it.decoded.canonicalFactory && it.decoded.initialControllers.some((c) => !c.isUrd && c.hasPermissions && held.has(c.address.toLowerCase())));
+    const forged = items.some((i) => i.decoded.supported && (!i.decoded.rederives || !i.decoded.canonicalFactory));
     const chains = [...new Set([...account.networks.map((n) => n.chainID), ...(account.networks.length ? [] : items.map((i) => i.item.initialChainID))])];
     for (const chainId of chains) {
       const here = new Set<string>();

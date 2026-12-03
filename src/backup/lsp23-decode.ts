@@ -67,7 +67,7 @@ function addressFromKey(key: Hex, prefix: Hex): Address | undefined {
 }
 
 /** Decodes the calldata of one LSP23 item (no network access). */
-export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | "factoryAddress" | "deploymentCalldata">): DecodedDeployment {
+export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | "deploymentCalldata"> & { factoryAddress?: Address }): DecodedDeployment {
   const selector = item.deploymentCalldata.slice(0, 10).toLowerCase();
   if (selector === DEPLOY_CONTRACTS) return unsupported("deployContracts calldata cannot be verified; only deployERC1167Proxies is supported");
   if (selector !== DEPLOY_ERC1167_PROXIES) return unsupported("the calldata is not a deployERC1167Proxies call");
@@ -79,7 +79,9 @@ export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | 
   } catch {
     return unsupported("the calldata could not be decoded");
   }
-  const derived = computeERC1167Addresses(item.factoryAddress, primary, secondary, module, moduleData);
+  // A legacy item without factoryAddress predates V2 and is treated as V1 at read time (same rule as planFactory).
+  const factory = item.factoryAddress ? getAddress(item.factoryAddress) : LSP.LSP23_FACTORY;
+  const derived = computeERC1167Addresses(factory, primary, secondary, module, moduleData);
 
   const perms = new Map<string, DecodedInitialController>();
   const calls = new Map<string, Hex>();
@@ -112,7 +114,7 @@ export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | 
   const versionOf = (table: Record<string, Address>, a: Address) => Object.entries(table).find(([, x]) => sameAddress(x, a))?.[0] ?? "imported";
   const plan: DecodedDeployment["plan"] = urd
     ? {
-        factory: getAddress(item.factoryAddress),
+        factory,
         postDeploymentModule: getAddress(module),
         implementations: {
           universalProfileInit: { version: versionOf(LSP.UP_INIT, primary.implementationContract), address: getAddress(primary.implementationContract) },
@@ -141,7 +143,7 @@ export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | 
     derivedKeyManager: derived.keyManager,
     rederives: sameAddress(derived.profile, item.profileAddress),
     // V1 (profiles created before V2) and V2 (new profiles) are both canonical; the file's factory is kept as it is
-    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY) || sameAddress(item.factoryAddress, LSP.LSP23_FACTORY_V2),
+    canonicalFactory: sameAddress(factory, LSP.LSP23_FACTORY) || sameAddress(factory, LSP.LSP23_FACTORY_V2),
     initialControllers,
     ...(urd ? { urd } : {}),
     ...(lsp3 ? { lsp3 } : {}),
@@ -188,6 +190,7 @@ export function permissionMismatch(c: { permissions: Hex; decodedPermissions?: R
 export function manifestFromBackup(item: BackupLsp23Item, dec: DecodedDeployment, heldKeys: ReadonlySet<string>): { manifest?: DeploymentManifest; reason?: string } {
   if (!dec.supported || !dec.plan) return { reason: dec.reason ?? "the deployment data has no Universal Receiver Delegate" };
   if (!dec.rederives) return { reason: "the calldata does not derive the profile address stated in the file" };
+  if (!dec.canonicalFactory) return { reason: "the factory address is not a canonical LSP23 factory (V1 or V2)" };
   const controllers = dec.initialControllers.filter((c) => !c.isUrd);
   if (!controllers.length) return { reason: "the calldata has no controller" };
   if (controllers.some((c) => !c.permissionsValid)) return { reason: "a controller's permission value is not a valid permission set" };

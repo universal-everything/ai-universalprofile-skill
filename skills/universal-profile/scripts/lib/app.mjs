@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d683a549d597 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 126e25e5443a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -976,7 +976,7 @@ var init_registry = __esm({
       matic: [137]
     };
     LSP = {
-      /** LSP23 factory V1: every profile created before 0.4 and the only factory those profiles can use on other chains (their address depends on it). Never for new profiles. */
+      /** LSP23 factory V1: every profile created before 1.0.0 and the only factory those profiles can use on other chains (their address depends on it). Never for new profiles. */
       LSP23_FACTORY: "0x2300000A84D25dF63081feAa37ba6b62C4c89a30",
       /** LSP23 factory V2: new profiles. Its proxy salt includes the profile's initialization calldata, so nobody can occupy the address with another setup. */
       LSP23_FACTORY_V2: "0x2302222D55e2087a5e092E57e1D35Ed24C4123E3",
@@ -7793,7 +7793,7 @@ import { existsSync as existsSync12, accessSync, constants } from "node:fs";
 
 // src/version.ts
 var VERSION = true ? "1.0.0" : "0.0.0-dev";
-var SOURCE = true ? "d683a549d597" : "source";
+var SOURCE = true ? "126e25e5443a" : "source";
 
 // src/chain/discovery.ts
 init_assets();

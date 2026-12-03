@@ -623,6 +623,100 @@ describe("backup import into a fresh machine", () => {
   });
 });
 
+describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
+  const writeCopy = (path: string, edit: (f: any) => void, name = "edited.json") => {
+    const f = JSON.parse(readFileSync(path, "utf8"));
+    edit(f);
+    const out = join(mkdtempSync(join(tmpdir(), "up-factory-")), name);
+    writeFileSync(out, JSON.stringify(f, undefined, 2));
+    return out;
+  };
+  const fresh = () => {
+    const h = mkdtempSync(join(tmpdir(), "up-fresh-"));
+    process.env.UP_HOME = h;
+    resetMemoryBackend();
+    return h;
+  };
+  const offline = { approval: "yes, restore it, offline please" };
+
+  it("legacy V1 backup without factoryAddress restores as V1 with the same address and never writes V2", async () => {
+    const exp = await run("backup export", { profiles: [m2.profile] }, { approval: APPROVAL });
+    const legacyFile = writeCopy(exp.data.path, (f) => delete f.LSP23CrossChainDeployment[0].factoryAddress, "legacy-v1-no-factory.json");
+    expect(JSON.parse(readFileSync(legacyFile, "utf8")).LSP23CrossChainDeployment[0]).not.toHaveProperty("factoryAddress");
+
+    const insp = await run("backup inspect", { path: legacyFile });
+    expect(insp.data.valid).toBe(true);
+    expect(insp.data.deployments[0]).toMatchObject({ profile: m2.profile, factory: LSP.LSP23_FACTORY, rederivesProfile: true, canonicalFactory: true, canRebuildLocalManifest: true });
+    expect(insp.data.issues).toContainEqual(expect.objectContaining({ level: "warn", code: "missing-factory" }));
+
+    const h = fresh();
+    const imp = await run("backup import", { path: legacyFile, password: exp.data.password, offline: true }, offline, h);
+    expect(imp.data.restored).toBe(true);
+    expect(imp.data.profilesResult).toEqual([expect.objectContaining({ address: m2.profile, manifest: "restored" })]);
+    const rec = JSON.parse(readFileSync(paths.profile(h, m2.profile), "utf8"));
+    expect(rec.deployment.profile).toBe(m2.profile);
+    expect(rec.deployment.plan.factory).toBe(LSP.LSP23_FACTORY);
+    expect(rec.deployment.plan.factory).not.toBe(LSP.LSP23_FACTORY_V2);
+    expect(rec.deployment.deployCalldata).toBe(m2.deployCalldata);
+    expect(verifyManifest(rec.deployment).ok).toBe(true);
+  });
+
+  it("a V2 backup restores as V2, and a V2 backup without factoryAddress fails V1 verification and is refused", async () => {
+    const exp = await run("backup export", { profiles: [m1.profile] }, { approval: APPROVAL });
+    const hV2 = fresh();
+    const impV2 = await run("backup import", { path: exp.data.path, password: exp.data.password, offline: true }, offline, hV2);
+    expect(impV2.data.restored).toBe(true);
+    const rec = JSON.parse(readFileSync(paths.profile(hV2, m1.profile), "utf8"));
+    expect(rec.deployment.profile).toBe(m1.profile);
+    expect(rec.deployment.plan.factory).toBe(LSP.LSP23_FACTORY_V2);
+    expect(verifyManifest(rec.deployment).ok).toBe(true);
+
+    const stripped = writeCopy(exp.data.path, (f) => delete f.LSP23CrossChainDeployment[0].factoryAddress, "v2-no-factory.json");
+    const insp = await run("backup inspect", { path: stripped });
+    expect(insp.data.valid).toBe(false);
+    expect(insp.data.deployments[0]).toMatchObject({ profile: m1.profile, factory: LSP.LSP23_FACTORY, rederivesProfile: false, canRebuildLocalManifest: false });
+    expect(insp.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "profile-mismatch" }));
+
+    const hBad = fresh();
+    const impBad = await run("backup import", { path: stripped, password: exp.data.password, offline: true }, offline, hBad);
+    expect(impBad.data.restored).toBe(false);
+    expect(impBad.data.profiles).toEqual([expect.objectContaining({ address: m1.profile, verdict: "impersonation-blocked", restoring: false })]);
+    expect(existsSync(paths.profiles(hBad))).toBe(false);
+  });
+
+  it("an explicit unknown factory is refused (both when mismatched and when the address was derived from it)", async () => {
+    const unknownFactory = "0x2222222222222222222222222222222222222222" as const;
+    // Case 1: real V1 profile with factoryAddress replaced by an unknown factory
+    const exp1 = await run("backup export", { profiles: [m2.profile] }, { approval: APPROVAL });
+    const swapped = writeCopy(exp1.data.path, (f) => (f.LSP23CrossChainDeployment[0].factoryAddress = unknownFactory), "unknown-factory-swapped.json");
+    const insp1 = await run("backup inspect", { path: swapped });
+    expect(insp1.data.valid).toBe(false);
+    expect(insp1.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "non-canonical-factory" }));
+    expect(insp1.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "profile-mismatch" }));
+    const h1 = fresh();
+    const imp1 = await run("backup import", { path: swapped, password: exp1.data.password, offline: true }, offline, h1);
+    expect(imp1.data.restored).toBe(false);
+    expect(imp1.data.profiles).toEqual([expect.objectContaining({ address: m2.profile, verdict: "impersonation-blocked", restoring: false })]);
+    expect(existsSync(paths.profiles(h1))).toBe(false);
+
+    // Case 2: profile address actually derived from the unknown factory
+    const rogueKey = newKey();
+    const rogue = fakeManifest({ controller: addr(rogueKey), label: "rogue-factory", chainIds: [42], factory: unknownFactory });
+    const rogueHome = await seedHome({ keys: [rogueKey], manifests: [rogue] });
+    const exp2 = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL }, rogueHome);
+    const insp2 = await run("backup inspect", { path: exp2.data.path });
+    expect(insp2.data.valid).toBe(false);
+    expect(insp2.data.deployments[0]).toMatchObject({ profile: rogue.profile, factory: unknownFactory, rederivesProfile: true, canonicalFactory: false, canRebuildLocalManifest: false });
+    expect(insp2.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "non-canonical-factory" }));
+    const h2 = fresh();
+    const imp2 = await run("backup import", { path: exp2.data.path, offline: true }, offline, h2);
+    expect(imp2.data.restored).toBe(false);
+    expect(imp2.data.profiles).toEqual([expect.objectContaining({ address: rogue.profile, verdict: "impersonation-blocked", restoring: false })]);
+    expect(existsSync(paths.profiles(h2))).toBe(false);
+    expect(await getBackend("memory").has(addr(rogueKey))).toBe(false);
+  });
+});
+
 describe("the iteration count in the file (secrets.iterations)", () => {
   /** A copy of an exported file with `edit` applied, in a new folder (the original is never changed). */
   const writeCopy = (path: string, edit: (f: any) => void, name = "edited.json") => {

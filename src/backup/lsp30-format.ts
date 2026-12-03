@@ -13,6 +13,7 @@
 // (an error otherwise, so nothing is derived); when absent the file was made with exactly 10,000.
 // Its messages name the place of a problem ("accounts[0].address"), never the value found there.
 import { getAddress } from "viem";
+import { LSP } from "../chain/registry.ts";
 import { UpError } from "../core/errors.ts";
 import { PERMISSION_NAMES, type PermissionName } from "../lsp/constants.ts";
 import { canonicalDateTime, KEY_WITHHELD, safeFileText } from "../core/safe-text.ts";
@@ -288,7 +289,8 @@ export function parseBackup(text: string): { backup?: ParsedBackup; issues: Issu
     const at = `LSP23CrossChainDeployment[${i}]`;
     if (!isObj(it)) return (error("bad-shape", `${at} is not an object`), []);
     const profile = address(it.profileAddress, `${at}.profileAddress`);
-    const factory = address(it.factoryAddress, `${at}.factoryAddress`);
+    // A legacy backup without factoryAddress predates V2 and is read as V1 (same rule as planFactory); verification still requires the address to match under V1.
+    const factory = it.factoryAddress === undefined ? (warn("missing-factory", `${at}.factoryAddress is missing; assuming LSP23 factory V1`), LSP.LSP23_FACTORY) : address(it.factoryAddress, `${at}.factoryAddress`);
     const calldata = hex(it.deploymentCalldata, `${at}.deploymentCalldata`);
     if (!isNonNegInt(it.initialChainID) || it.initialChainID === 0) error("bad-chain", `${at}.initialChainID is not a positive integer`);
     const salt = it.salt === undefined ? undefined : hex(it.salt, `${at}.salt`);

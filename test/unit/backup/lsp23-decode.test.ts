@@ -49,6 +49,37 @@ describe("decodeDeployment", () => {
     expect(d.canonicalFactory).toBe(false);
   });
 
+  it("an unknown factory is refused by manifestFromBackup even when the profile address was derived from it", () => {
+    const unknownFactory = "0x2222222222222222222222222222222222222222" as const;
+    const m = fakeManifest({ controller: agent, factory: unknownFactory });
+    const item = itemOf(m);
+    const d = decodeDeployment(item);
+    expect(d.rederives).toBe(true);
+    expect(d.canonicalFactory).toBe(false);
+    const r = manifestFromBackup(item as any, d, new Set([agent.toLowerCase()]));
+    expect(r.manifest).toBeUndefined();
+    expect(r.reason).toMatch(/not a canonical LSP23 factory/);
+  });
+
+  it("a legacy item without factoryAddress is treated as V1: V1 verifies and rebuilds as V1, V2 fails verification", () => {
+    const v1 = fakeManifest({ controller: agent, factory: LSP.LSP23_FACTORY });
+    const { factoryAddress: _f1, ...v1Item } = itemOf(v1);
+    const d1 = decodeDeployment(v1Item);
+    expect(d1.rederives).toBe(true);
+    expect(d1.canonicalFactory).toBe(true);
+    expect(d1.plan!.factory).toBe(LSP.LSP23_FACTORY);
+    const r1 = manifestFromBackup({ ...v1Item, factoryAddress: LSP.LSP23_FACTORY }, d1, new Set([agent.toLowerCase()]));
+    expect(r1.manifest!.plan.factory).toBe(LSP.LSP23_FACTORY);
+    expect(r1.manifest!.profile).toBe(v1.profile);
+    expect(verifyManifest(r1.manifest!).ok).toBe(true);
+
+    const v2 = fakeManifest({ controller: agent, factory: LSP.LSP23_FACTORY_V2 });
+    const { factoryAddress: _f2, ...v2Item } = itemOf(v2);
+    const d2 = decodeDeployment(v2Item);
+    expect(d2.rederives).toBe(false);
+    expect(manifestFromBackup({ ...v2Item, factoryAddress: LSP.LSP23_FACTORY }, d2, new Set([agent.toLowerCase()])).manifest).toBeUndefined();
+  });
+
   it("deployContracts calldata and garbage are unsupported, never turned into a manifest (Q12)", () => {
     const m = fakeManifest({ controller: agent });
     const dc = decodeDeployment({ ...itemOf(m), deploymentCalldata: ("0x17ad46a8" + "00".repeat(64)) as Hex });

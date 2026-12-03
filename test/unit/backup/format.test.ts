@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAddress, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
+import { LSP } from "../../../src/chain/registry.ts";
 import { decodeDeployment, initialControllersFor } from "../../../src/backup/lsp23-decode.ts";
 import { DEFAULT_ITERATIONS, ENCRYPTION_TYPE, LEGACY_ITERATIONS, encryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { appIncompatibilities, backupDate, backupText, parseBackup, serializeBackup, type BackupFile } from "../../../src/backup/lsp30-format.ts";
@@ -297,6 +298,23 @@ describe("validator", () => {
     const { backup, issues } = parseBackup(JSON.stringify(v));
     expect(backup).toBeDefined();
     expect(issues.map((i) => i.code)).toContain("encryption-type");
+  });
+
+  it("missing factoryAddress is treated as V1 at read time; malformed factoryAddress is still refused", async () => {
+    const { file } = await sampleFile();
+    const v = JSON.parse(serializeBackup(file));
+    delete v.LSP23CrossChainDeployment[0].factoryAddress;
+    const { backup, issues } = parseBackup(JSON.stringify(v));
+    expect(backup).toBeDefined();
+    expect(backup!.lsp23[0].factoryAddress).toBe(LSP.LSP23_FACTORY);
+    expect(issues).toContainEqual(expect.objectContaining({ level: "warn", code: "missing-factory" }));
+    for (const bad of [null, "", "0x1234", 42]) {
+      const m = JSON.parse(serializeBackup(file));
+      m.LSP23CrossChainDeployment[0].factoryAddress = bad;
+      const r = parseBackup(JSON.stringify(m));
+      expect(r.backup, JSON.stringify(bad)).toBeUndefined();
+      expect(r.issues, JSON.stringify(bad)).toContainEqual(expect.objectContaining({ level: "error", code: "bad-address" }));
+    }
   });
 
   it("size and encoding limits", () => {
