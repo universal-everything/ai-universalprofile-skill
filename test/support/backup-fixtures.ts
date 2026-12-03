@@ -19,10 +19,10 @@ import { resetMemoryBackend } from "../../src/signer/memory.ts";
 
 export const HUMAN_ADMIN = "0x4444444444444444444444444444444444444444" as Address;
 
-/** A manifest as `account deploy` leaves it, with a deployment record per chain (nothing was sent anywhere). */
-export function fakeManifest(o: { controller: Address; extra?: { address: Address; permissions: Hex }[]; label?: string; chainIds?: number[]; lsp3?: Hex }): DeploymentManifest {
+/** A manifest as `account deploy` leaves it, with a deployment record per chain (nothing was sent anywhere). `factory`: V2 (new profiles) unless given, e.g. V1 for a profile created before V2. */
+export function fakeManifest(o: { controller: Address; extra?: { address: Address; permissions: Hex }[]; label?: string; chainIds?: number[]; lsp3?: Hex; factory?: Address }): DeploymentManifest {
   const salt = keccak256(toHex(o.label ?? `salt-${o.controller}`));
-  const inputs = { salt, controller: o.controller, permissions: ALL_PERMISSIONS_HEX, preset: "agent-owner", extraControllers: o.extra, lsp3: o.lsp3 };
+  const inputs = { salt, controller: o.controller, permissions: ALL_PERMISSIONS_HEX, preset: "agent-owner", extraControllers: o.extra, lsp3: o.lsp3, ...(o.factory ? { factory: o.factory } : {}) };
   const m = manifestFromPlan(inputs, planDeployment(inputs));
   const chainIds = o.chainIds ?? [42];
   m.chains = [...chainIds];

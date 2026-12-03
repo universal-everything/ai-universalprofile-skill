@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v0.3.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7232dd9b76f1 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 36bfaa7a5ea4 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s0, $s1, $s2, $s3, $s4, $s5, $s6, $s7, $s10, $s14, $s15, $s16, $s17, $s18, $s20, $s21, $s22, $s23, $s24 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -54,7 +54,7 @@ const { UpError: UpError5 } = $s2;
 const { paths: paths2 } = $s3;
 const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s5;
 const { hasCode } = $s18;
-const { verifyManifest: verifyManifest2 } = $s15;
+const { planFactory, verifyManifest: verifyManifest2 } = $s15;
 const { readControllers } = $s17;
 const { internalBackend } = $s20;
 const { chainControllerList, controllerFor } = $s23;
@@ -496,7 +496,8 @@ function decodeDeployment(item) {
     derivedProfile: derived.profile,
     derivedKeyManager: derived.keyManager,
     rederives: sameAddress(derived.profile, item.profileAddress),
-    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY),
+    // V1 (profiles created before V2) and V2 (new profiles) are both canonical; the file's factory is kept as it is
+    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY) || sameAddress(item.factoryAddress, LSP.LSP23_FACTORY_V2),
     initialControllers,
     ...urd ? { urd } : {},
     ...lsp3 ? { lsp3 } : {},
@@ -751,7 +752,7 @@ async function collectProfiles(ctx, cfg, warnings, opts = {}) {
     chainIds = [...new Set(chainIds)];
     const recorded = manifest ? Object.values(manifest.deployments ?? {}).filter((d) => d?.status === "deployed" || d?.status === "already-deployed") : [];
     const importedHere = imported.filter((c) => !linkedChains.has(c.chainId));
-    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: manifest.plan.factory, deploymentCalldata: manifest.deployCalldata }) : void 0;
+    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: planFactory(manifest.plan), deploymentCalldata: manifest.deployCalldata }) : void 0;
     const controllers = {};
     for (const c of chainIds) controllers[c] = establishedFor(c, manifest, dec, record, onChain[c] ?? []);
     const first = [...recorded].sort((a, b) => a.deployedAt.localeCompare(b.deployedAt))[0]?.chainId;
@@ -819,7 +820,7 @@ function buildBackup(ctx, cfg, state, mode, now = /* @__PURE__ */ new Date()) {
   const accounts = [];
   const lsp23 = [];
   for (const p of state.profiles) {
-    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: p.manifest.plan.factory, deploymentCalldata: p.manifest.deployCalldata }) : void 0;
+    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: planFactory(p.manifest.plan), deploymentCalldata: p.manifest.deployCalldata }) : void 0;
     const networks = [...p.chainIds].sort((a, b) => a === 42 ? -1 : b === 42 ? 1 : a - b).map((chainID) => {
       const active = controllerFor(cfg, chainID)?.address;
       const controllers = [];
@@ -842,7 +843,8 @@ function buildBackup(ctx, cfg, state, mode, now = /* @__PURE__ */ new Date()) {
       lsp23.push({
         profileAddress: p.manifest.profile,
         initialChainID: p.initialChainId,
-        factoryAddress: p.manifest.plan.factory,
+        // the factory the profile was created with (V1 or V2), never a newer default
+        factoryAddress: planFactory(p.manifest.plan),
         deploymentCalldata: p.manifest.deployCalldata,
         salt: p.manifest.salt,
         initialControllers: initialControllersFor(dec, indexOf)

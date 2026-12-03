@@ -25,6 +25,7 @@ import { verifyManifest } from "../../../src/lsp/lsp23.ts";
 import { appReads, looksLikeAppWriter } from "../../support/app-reader.ts";
 import { HUMAN_ADMIN, fakeManifest, newKey, seedHome } from "../../support/backup-fixtures.ts";
 import { toBytes32 } from "../../../src/lsp/permissions.ts";
+import { LSP } from "../../../src/chain/registry.ts";
 
 const saved = { home: process.env.UP_HOME, eph: process.env.UP_TEST_EPHEMERAL_KEY };
 const APPROVAL = "human: yes, make the backup";
@@ -75,7 +76,7 @@ function nodeOpens(secrets: { data: { secret: string; iv: string; salt: string }
 beforeEach(async () => {
   joined = addr(newKey());
   m1 = fakeManifest({ controller: addr(K.def), label: "one", extra: [{ address: HUMAN_ADMIN, permissions: toBytes32(8n) }], chainIds: [8453, 42] }); // deployed on Base first
-  m2 = fakeManifest({ controller: addr(K.def), label: "two", chainIds: [42] });
+  m2 = fakeManifest({ controller: addr(K.def), label: "two", chainIds: [42], factory: LSP.LSP23_FACTORY }); // created before V2: keeps V1
   home = await seedHome({ keys: [K.def, K.extra, K.prev], candidates: [1], previous: [2], manifests: [m1, m2], joined: [{ address: joined, chains: [42] }] });
 });
 afterEach(() => {
@@ -136,6 +137,9 @@ describe("backup export (encrypted)", () => {
     expect(f.LSP23CrossChainDeployment.map((l: any) => l.profileAddress).sort()).toEqual([m1.profile, m2.profile].sort());
     expect(f.LSP23CrossChainDeployment.find((l: any) => l.profileAddress === m1.profile).initialChainID).toBe(8453); // the chain of the earliest deployment
     expect(f.LSP23CrossChainDeployment.find((l: any) => l.profileAddress === m2.profile).initialChainID).toBe(42);
+    // each profile's cross-chain deployment names the factory it was created with, with its original calldata
+    expect(f.LSP23CrossChainDeployment.find((l: any) => l.profileAddress === m1.profile)).toMatchObject({ factoryAddress: LSP.LSP23_FACTORY_V2, deploymentCalldata: m1.deployCalldata });
+    expect(f.LSP23CrossChainDeployment.find((l: any) => l.profileAddress === m2.profile)).toMatchObject({ factoryAddress: LSP.LSP23_FACTORY, deploymentCalldata: m2.deployCalldata });
     expect(r.data.sha256).toBe((await import("node:crypto")).createHash("sha256").update(text).digest("hex"));
     // the keys inside are exactly the agent's, in privateKeyIndex order
     const opened = await decryptSecrets(f.secrets.data, r.data.password, f.secrets.iterations);
@@ -470,6 +474,7 @@ describe("backup import into a fresh machine", () => {
     for (const m of [m1, m2]) {
       const rec = JSON.parse(readFileSync(paths.profile(h, m.profile), "utf8"));
       expect(rec.deployment.plan).toEqual(m.plan);
+      expect(rec.deployment.plan.factory).toBe(m === m2 ? LSP.LSP23_FACTORY : LSP.LSP23_FACTORY_V2); // V1 stays V1, V2 stays V2
       expect(rec.deployment.deployCalldata).toBe(m.deployCalldata);
       expect(verifyManifest(rec.deployment).ok).toBe(true);
       expect(rec.imported).toMatchObject({ file: expect.stringMatching(/^universal-profiles-backup-/), sha256: expect.any(String), restoredKeys: expect.any(Array) });

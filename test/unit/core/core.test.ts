@@ -10,6 +10,8 @@ import { UpError } from "../../../src/core/errors.ts";
 import { redact, releaseKeys, toJson } from "../../../src/core/json.ts";
 import { writeFileAtomic, paths } from "../../../src/core/home.ts";
 import { createRegistry } from "../../../src/chain/registry.ts";
+import { canonicalContracts } from "../../../src/abi/bundled.ts";
+import { codeHashMatches } from "../../../src/abi/codehashes.ts";
 import { createRpcManager } from "../../../src/chain/rpc.ts";
 import { decodeRevert } from "../../../src/chain/tx.ts";
 import { encodeErrorResult, parseAbi } from "viem";
@@ -127,6 +129,13 @@ describe("registry", () => {
     expect(() => r.chain(999999999)).toThrow(UpError);
     expect(r.canonical("UniversalProfileInit", "0.14.0")).toBe("0x3024D38EA2434BA6635003Dc1BDC0daB5882ED4F");
     expect(r.canonical("LSP23LinkedContractsFactory")).toBe("0x2300000A84D25dF63081feAa37ba6b62C4c89a30");
+    // V2 (new profiles): bundled, and listed as deployed on LUKSO mainnet and testnet only
+    expect(r.canonical("LSP23LinkedContractsFactoryV2")).toBe("0x2302222D55e2087a5e092E57e1D35Ed24C4123E3");
+    expect((r.contracts() as any).LSP23LinkedContractsFactoryV2.versions.singleton.salt).toBe("0x00000000000000000000000000000000000000000000000000000000038e431c");
+    expect(r.chains().filter((c) => c.lsp.versions.LSP23LinkedContractsFactoryV2).map((c) => c.chainId).sort((a, b) => a - b)).toEqual([42, 4201]);
+    // same ABI as V1; its runtime code is pinned
+    expect(canonicalContracts().get("0x2302222d55e2087a5e092e57e1d35ed24c4123e3")).toMatchObject({ name: "LSP23LinkedContractsFactoryV2", abiName: canonicalContracts().get("0x2300000a84d25df63081feaa37ba6b62c4c89a30")!.abiName });
+    expect(codeHashMatches("0x2302222D55e2087a5e092E57e1D35Ed24C4123E3", "0xa8f444941c6f3b4e70b52b82647b82564824b69b4d4056379371c7d6087274cb")).toBe(true);
     const counts = r.chains().length;
     expect(counts).toBe(75);
     expect(r.chains().filter((c) => c.lsp.deployed).length).toBe(73);

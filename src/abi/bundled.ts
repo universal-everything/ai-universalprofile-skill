@@ -68,6 +68,8 @@ const ALIASES: Record<string, string> = {
   lsp9: "LSP9Vault",
   lsp26: "LSP26FollowerSystem",
   lsp23: "LSP23LinkedContractsFactory",
+  // V2 has the same ABI as V1 (only the proxy salt differs)
+  lsp23linkedcontractsfactoryv2: "LSP23LinkedContractsFactory",
   erc20: "ERC20",
   erc721: "ERC721",
   erc1155: "ERC1155",

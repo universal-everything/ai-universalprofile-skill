@@ -247,7 +247,9 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     const health = await ctx.rpc.verify(chainId);
     const targets: Record<string, string> = {
+      // V1: profiles created before V2 (only they replay through it); V2: new profiles
       LSP23LinkedContractsFactory: LSP.LSP23_FACTORY,
+      LSP23LinkedContractsFactoryV2: LSP.LSP23_FACTORY_V2,
       UniversalProfileInitPostDeploymentModule: LSP.UP_INIT_POST_DEPLOYMENT_MODULE,
       "UniversalProfileInit v0.14.0": LSP.UP_INIT["0.14.0"],
       "LSP6KeyManagerInit v0.14.0": LSP.KM_INIT["0.14.0"],

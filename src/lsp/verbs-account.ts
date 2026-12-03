@@ -15,7 +15,8 @@ import { outcomeText, type ExecRequestExt } from "../exec/common.ts";
 import { PATH_PARAMS, chainAndProfile, controllerAddress, defaultControllerAddress, execOptions } from "../exec/verbs.ts";
 import { DATA_KEYS, extensionKey, parseArrayLength } from "./constants.ts";
 import { decodePermissions, encodePermissions, getPreset, toBytes32 } from "./permissions.ts";
-import { candidateSalts, computeOnChain, deployFromManifest, loadManifest, manifestFromPlan, planDeployment, verifyManifest, DEFAULT_IMPL_VERSION, type Lsp23Inputs } from "./lsp23.ts";
+import { candidateSalts, computeOnChain, deployFromManifest, factoryVersion, loadManifest, manifestFromPlan, planDeployment, planFactory, verifyManifest, DEFAULT_IMPL_VERSION, LSP23_V2_DEPLOY_GUIDE, type Lsp23Inputs } from "./lsp23.ts";
+import { LSP } from "../chain/registry.ts";
 import { readProfileRecord, updateProfileRecord } from "../core/profile-record.ts";
 import { getData, getDataBatch, readControllerPermissions, readControllers, readProfileInfo, resolveKeyManager, type ControllerInfo } from "./profile.ts";
 import { allowedKeyFor, classifyDataKey, decodeDataValue, encodeDataValue, resolveDataKey } from "./schemas.ts";
@@ -120,6 +121,9 @@ defineVerb({
     if (chainArg) {
       try {
         const chainId = ctx.chainId(chainArg);
+        if (!(await hasCode(ctx, chainId, first.factory))) {
+          throw new Error(`the LSP23 factory V2 that new profiles are created with is not deployed on chain ${chainId} yet, so the profile cannot be created there until someone deploys it (${LSP23_V2_DEPLOY_GUIDE})`);
+        }
         const r = await computeOnChain(ctx, chainId, first);
         onChain = { chainId, ...r, matches: r.profile === first.profile && r.keyManager === first.keyManager };
         if (!(onChain as any).matches) warnings.push(`the LSP23 factory on chain ${chainId} computes a different address — do not deploy there`);
@@ -161,6 +165,7 @@ defineVerb({
         permissions: { hex: d.hex, names: d.names },
         implementations: first.implementations,
         factory: first.factory,
+        factoryVersion: factoryVersion(first.factory),
         postDeploymentModule: first.postDeploymentModule,
         candidates,
         choices,
@@ -183,7 +188,8 @@ defineVerb({
   },
 });
 
-async function manifestFor(ctx: VerbContext, a: Record<string, any>, chainId: number) {
+/** The manifest `account deploy` uses: a saved one (keeping its factory) or a new V2 one. Exported for tests. */
+export async function manifestFor(ctx: VerbContext, a: Record<string, any>, chainId: number) {
   let salt: Hex | undefined = a.salt;
   let seed: Hex | undefined;
   let candidateIndex: number | undefined;
@@ -200,6 +206,11 @@ async function manifestFor(ctx: VerbContext, a: Record<string, any>, chainId: nu
     const plan = planDeployment(inputs);
     const existing = await loadManifest(ctx.home, plan.profile);
     if (existing && verifyManifest(existing).ok) return existing;
+    // A profile created before V2 with these inputs keeps its V1 factory: its address depends on it.
+    // Replaying it by seed/salt must never turn it into a new profile at a V2 address.
+    const v1 = await loadManifest(ctx.home, planDeployment({ ...inputs, factory: LSP.LSP23_FACTORY }).profile);
+    if (v1 && verifyManifest(v1).ok && factoryVersion(planFactory(v1.plan)) === "v1") return v1;
+    // new profiles: V2 (resolveImplementations' default)
     return manifestFromPlan(inputs, plan, { seed, candidateIndex });
   }
   const profile = await ctx.identity(a.profile);
@@ -217,17 +228,19 @@ defineVerb({
   group: "account",
   summary: "Deploy the agent's Universal Profile via LSP23 (UP + Key Manager + URD in one transaction), or replay a saved manifest on another chain (same address).",
   description:
-    "J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain: the same profile, the same address, one more chain. Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.",
+    "J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). New profiles use the LSP23 factory V2 (on a chain without it, it stops with NOT_DEPLOYED details.reason factory-v2-missing, never falling back to V1; up chains verify shows whether a chain has it). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain through the factory it was created with (V1 for profiles created before V2): the same profile, the same address, one more chain. If the address already holds a contract there, it is accepted only when the factory's deployment event matches the manifest byte for byte and pendingOwner() is zero; otherwise NOT_SUPPORTED details.reason address-taken (tell the human details.say; never use that address there). Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.",
   risk: "write",
   params: [
     { name: "salt", type: "string", description: "32-byte salt of the chosen candidate." },
     { name: "seed", type: "string", description: "Seed from up account precompute (with --candidate)." },
     { name: "candidate", type: "integer", description: "Candidate index for --seed." },
+    { name: "creation-tx", type: "string", description: "Only when the profile's address on --chain already holds a contract that could not be confirmed (details.reason adoption-unverified): the hash of the transaction that created it there, from a block explorer. Its receipt is read from the chain and checked like any other; it never makes a mismatch acceptable." },
     ...LSP23_PARAMS,
   ],
   async run(ctx, a) {
     await ctx.config();
     const chainId = ctx.chainId(a.chain);
+    if (a["creation-tx"] !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(a["creation-tx"])) throw new UpError("BAD_ARGS", "--creation-tx must be a 32-byte transaction hash");
     const m = await manifestFor(ctx, a, chainId);
     if ((BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n) && !ctx.flags.dryRun) {
       // nobody could ever add/edit controllers or change ownership of such a profile
@@ -235,7 +248,7 @@ defineVerb({
     }
     // gas is paid by the agent's key for this chain; the profile's first controller is the manifest's
     const signer = await ctx.signer(chainId);
-    const out = await deployFromManifest(ctx, signer, m, chainId);
+    const out = await deployFromManifest(ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
     const warnings: string[] = [];
     if (getAddress(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress(m.controller)} --chain ${chainId}`);
@@ -302,7 +315,8 @@ defineVerb({
     const m = await loadManifest(ctx.home, profile);
     if (!m) throw new UpError("BAD_ARGS", `no deployment manifest stored for ${profile}`, { hint: "only profiles deployed (or precomputed + deployed) by this skill have one" });
     const v = verifyManifest(m);
-    return { data: { manifest: m, consistent: v.ok }, text: `profile ${m.profile}, key manager ${m.keyManager}, controller ${m.controller} (${m.permissionNames.join(", ")}), deployed on chain(s): ${m.chains.join(", ") || "none yet"}; manifest ${v.ok ? "consistent" : "INCONSISTENT"}` };
+    const factory = { address: planFactory(m.plan), version: factoryVersion(planFactory(m.plan)) };
+    return { data: { manifest: m, consistent: v.ok, factory }, text: `profile ${m.profile}, key manager ${m.keyManager}, controller ${m.controller} (${m.permissionNames.join(", ")}), LSP23 factory ${factory.version.toUpperCase()} ${factory.address} (kept on every chain), deployed on chain(s): ${m.chains.join(", ") || "none yet"}; manifest ${v.ok ? "consistent" : "INCONSISTENT"}` };
   },
 });
 

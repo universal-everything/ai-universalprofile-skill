@@ -140,7 +140,8 @@ export function decodeDeployment(item: Pick<BackupLsp23Item, "profileAddress" | 
     derivedProfile: derived.profile,
     derivedKeyManager: derived.keyManager,
     rederives: sameAddress(derived.profile, item.profileAddress),
-    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY),
+    // V1 (profiles created before V2) and V2 (new profiles) are both canonical; the file's factory is kept as it is
+    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY) || sameAddress(item.factoryAddress, LSP.LSP23_FACTORY_V2),
     initialControllers,
     ...(urd ? { urd } : {}),
     ...(lsp3 ? { lsp3 } : {}),

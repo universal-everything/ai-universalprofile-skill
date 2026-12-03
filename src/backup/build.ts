@@ -19,7 +19,7 @@ import { paths } from "../core/home.ts";
 import { chainAddressesOf, linkEvidenceOf, readProfileRecord } from "../core/profile-record.ts";
 import type { UpConfig, VerbContext } from "../core/types.ts";
 import { hasCode } from "../lsp/read.ts";
-import { verifyManifest, type DeploymentManifest } from "../lsp/lsp23.ts";
+import { planFactory, verifyManifest, type DeploymentManifest } from "../lsp/lsp23.ts";
 import { readControllers } from "../lsp/profile.ts";
 import { internalBackend } from "../signer/index.ts";
 import { chainControllerList, controllerFor } from "../signer/select.ts";
@@ -187,7 +187,7 @@ export async function collectProfiles(ctx: VerbContext, cfg: UpConfig, warnings:
     chainIds = [...new Set(chainIds)];
     const recorded = manifest ? Object.values(manifest.deployments ?? {}).filter((d) => d?.status === "deployed" || d?.status === "already-deployed") : [];
     const importedHere = imported.filter((c) => !linkedChains.has(c.chainId));
-    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: manifest.plan.factory, deploymentCalldata: manifest.deployCalldata }) : undefined;
+    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: planFactory(manifest.plan), deploymentCalldata: manifest.deployCalldata }) : undefined;
     const controllers: Record<number, EstablishedController[]> = {};
     for (const c of chainIds) controllers[c] = establishedFor(c, manifest, dec, record, onChain[c] ?? []);
     const first = [...recorded].sort((a, b) => a.deployedAt.localeCompare(b.deployedAt))[0]?.chainId;
@@ -279,7 +279,7 @@ export function buildBackup(ctx: VerbContext, cfg: UpConfig, state: LocalState, 
   const accounts: BackupAccount[] = [];
   const lsp23: BackupLsp23Item[] = [];
   for (const p of state.profiles) {
-    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: p.manifest.plan.factory, deploymentCalldata: p.manifest.deployCalldata }) : undefined;
+    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: planFactory(p.manifest.plan), deploymentCalldata: p.manifest.deployCalldata }) : undefined;
     const networks: BackupNetwork[] = [...p.chainIds]
       .sort((a, b) => (a === 42 ? -1 : b === 42 ? 1 : a - b)) // LUKSO mainnet first, then ascending (what the app does)
       .map((chainID) => {
@@ -305,7 +305,8 @@ export function buildBackup(ctx: VerbContext, cfg: UpConfig, state: LocalState, 
       lsp23.push({
         profileAddress: p.manifest.profile,
         initialChainID: p.initialChainId,
-        factoryAddress: p.manifest.plan.factory,
+        // the factory the profile was created with (V1 or V2), never a newer default
+        factoryAddress: planFactory(p.manifest.plan),
         deploymentCalldata: p.manifest.deployCalldata,
         salt: p.manifest.salt,
         initialControllers: initialControllersFor(dec, indexOf),

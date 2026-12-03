@@ -100,8 +100,12 @@ async function deploymentCostWei(ctx: VerbContext, chainId: number, from: Addres
   try {
     const { planDeployment, DEFAULT_IMPL_VERSION } = await import("../lsp/lsp23.ts");
     const { getPreset, toBytes32 } = await import("../lsp/permissions.ts");
+    const { LSP } = await import("./registry.ts");
+    const { hasCode } = await import("../lsp/read.ts");
     const salt = keccak256(toHex(`funding-estimate-${from}`)) as Hex;
-    const plan = planDeployment({ salt, controller: from, permissions: toBytes32(getPreset("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION });
+    // estimate only (nothing is deployed): V2 where it exists; elsewhere V1, which costs the same (replaying an existing V1 profile)
+    const factory = (await hasCode(ctx, chainId, LSP.LSP23_FACTORY_V2)) ? LSP.LSP23_FACTORY_V2 : LSP.LSP23_FACTORY;
+    const plan = planDeployment({ salt, controller: from, permissions: toBytes32(getPreset("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION, factory });
     const g = await gasCheck(ctx, from, { chainId, to: plan.factory, data: plan.deployCalldata });
     return g.maxCostWei;
   } catch {

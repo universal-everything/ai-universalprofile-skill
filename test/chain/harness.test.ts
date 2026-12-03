@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { keccak256, type Hex } from "viem";
 import { getHarness, LOCAL_CHAIN_ID } from "./harness.ts";
 
 describe("local chain harness", () => {
@@ -14,5 +15,8 @@ describe("local chain harness", () => {
     expect(h.lsp.UniversalProfileInitPostDeploymentModule).toBe("0x000000000066093407b6704B89793beFfD0D8F00");
     const code = await h.request("eth_getCode", [h.lsp.LSP23LinkedContractsFactory, "latest"]);
     expect(code.length).toBeGreaterThan(100);
+    // V2 (new profiles) at its address on every chain, with the published runtime code
+    expect(h.lsp.LSP23LinkedContractsFactoryV2).toBe("0x2302222D55e2087a5e092E57e1D35Ed24C4123E3");
+    expect(keccak256((await h.request("eth_getCode", [h.lsp.LSP23LinkedContractsFactoryV2, "latest"])) as Hex)).toBe("0xa8f444941c6f3b4e70b52b82647b82564824b69b4d4056379371c7d6087274cb");
   }, 120_000);
 });

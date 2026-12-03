@@ -106,6 +106,8 @@ export interface ChainProfileStatus {
   relayUsable: boolean;
   /** A local deployment manifest exists, so `account deploy` can replay the profile here at the same address. */
   manifest: boolean;
+  /** Code is at the address of a profile this agent created, but this agent never deployed or confirmed it here (`account deploy` checks it is really the profile). */
+  unconfirmed?: boolean;
   ready: boolean;
   nextSteps: string[];
   error?: string;
@@ -180,6 +182,7 @@ export async function readChainStatus(ctx: VerbContext, identity: Address, chain
       key ? ctx.rpc.request<Hex>(chainId, "eth_gasPrice", []).then((x) => BigInt(x), () => undefined) : Promise.resolve(undefined),
     ]);
     s.deployed = deployed;
+    if (deployed && !s.linked && deploymentUnconfirmed(await readProfileRecord(ctx.home, identity), s.profile, chainId)) s.unconfirmed = true;
     let perms: ControllerInfo | undefined;
     if (deployed) {
       const [lsp0, balance] = await Promise.all([supportsInterface(ctx, chainId, s.profile, INTERFACE_IDS.LSP0ERC725Account), getBalance(ctx, chainId, s.profile)]);
@@ -214,7 +217,7 @@ export async function readChainStatus(ctx: VerbContext, identity: Address, chain
     s.error = (e as Error).message;
     s.errorCode = e instanceof UpError ? e.code : undefined;
   }
-  s.ready = !s.error && s.deployed && s.isUniversalProfile !== false && !!s.keyManager && !!s.controller?.isController && (s.relayUsable || !s.controller.lowGas);
+  s.ready = !s.error && s.deployed && !s.unconfirmed && s.isUniversalProfile !== false && !!s.keyManager && !!s.controller?.isController && (s.relayUsable || !s.controller.lowGas);
   s.nextSteps = nextStepsFor(s);
   return s;
 }
@@ -260,6 +263,12 @@ export function nextStepsFor(s: ChainProfileStatus): string[] {
     return [
       `your profile is not deployed on ${where} yet and this agent has no deployment manifest to replay: ask the human to deploy it there with the same inputs (same address, e.g. with the app or relayer that created it), or, if it exists there at another address, link that address: up profile link <address> --chain ${arg}`,
       keep,
+    ];
+  }
+  if (s.unconfirmed) {
+    return [
+      `there is a contract at your profile's address on ${where}, but this agent did not create it there: before acting or sending anything there, check that it is really your profile: up account deploy --chain ${arg} --dry-run compares the deployment with the saved one, then without --dry-run it records it (no transaction when it is already there); if it says someone else took the address, never use it`,
+      `do not send assets to ${s.profile} on ${s.chain} until it is confirmed`,
     ];
   }
   if (s.isUniversalProfile === false || !s.keyManager) {
@@ -354,6 +363,22 @@ export async function saveStatusSnapshot(home: string, identity: Address, status
 // ---------------------------------------------------------------------------
 
 /**
+ * True when `profile` is the address of a profile this agent created (it holds its deployment manifest)
+ * and code sits there on `chainId`, but neither this agent's deployment records, a restored backup nor a
+ * profile join say it is the profile there. Someone else may have put another contract at that address
+ * (with LSP23 V1 that is possible); `account deploy --chain` checks the deployment and records it.
+ */
+export function deploymentUnconfirmed(record: Record<string, any>, profile: Address, chainId: number): boolean {
+  const m = record?.deployment;
+  if (!m || typeof m.profile !== "string" || !isAddress(m.profile, { strict: false }) || getAddress(m.profile) !== getAddress(profile)) return false;
+  const status = m.deployments?.[String(chainId)]?.status;
+  if (status === "deployed" || status === "already-deployed") return false;
+  if (Array.isArray(m.chains) && m.chains.includes(chainId)) return false;
+  const listed = (chains: unknown) => Array.isArray(chains) && chains.some((c: any) => Number(c?.chainId) === chainId);
+  return !listed(record.imported?.chains) && !listed(record.joined?.chains);
+}
+
+/**
  * Checks, before any action is built on `chainId`, that the profile is deployed there, owned
  * by a Key Manager and that `signer` (the agent's key for that chain) is a controller.
  * Throws NOT_DEPLOYED / NOT_SUPPORTED / NOT_AUTHORISED with the per-chain fix in the hint.
@@ -362,6 +387,13 @@ export async function preflightProfileOnChain(ctx: VerbContext, chainId: number,
   const l = chainLabel(ctx, chainId);
   const where = onChain(l);
   if (!(await hasCode(ctx, chainId, profile))) throw await notDeployedError(ctx, l, profile, signer);
+  const record = await readProfileRecord(ctx.home, profile).catch(() => ({}) as Record<string, any>);
+  if (deploymentUnconfirmed(record, profile, chainId)) {
+    throw new UpError("NOT_SUPPORTED", `there is a contract at your profile's address ${profile} on ${where}, but this agent did not create it there and has not checked that it is your profile`, {
+      hint: `before acting there, check it: up account deploy --chain ${l.arg} --dry-run compares the contract's deployment with the saved one; the same command without --dry-run also records it as your profile (no transaction is sent when it is already there). If it reports details.reason address-taken, someone else took the address there: never use it. Do not send anything to ${profile} on ${l.name} until then`,
+      details: { reason: "deployment-unconfirmed", chainId, profile },
+    });
+  }
   const km = await resolveKeyManager(ctx, chainId, profile);
   if (!km.keyManager) {
     const why = km.ownerKind === "none" ? "it has no owner (ownership was renounced)" : km.ownerKind === "eoa" ? `its owner ${km.owner} is an EOA, not a Key Manager` : `its owner ${km.owner} is not an LSP6 Key Manager linked to it`;

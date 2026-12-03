@@ -13,9 +13,9 @@ const SALT = ("0x" + "42".repeat(32)) as Hex;
 const base = { salt: SALT, controller: CTL, permissions: ALL_PERMISSIONS_HEX, preset: "agent-owner" };
 
 describe("LSP23 plan (UniversalProfileInit + KeyManagerInit + post-deployment module)", () => {
-  it("uses the canonical factory, module and v0.14.0 implementations and the canonical init calldata", () => {
+  it("uses the canonical factory (V2 for new profiles), module and v0.14.0 implementations and the canonical init calldata", () => {
     const p = planDeployment(base);
-    expect(p.factory).toBe(LSP.LSP23_FACTORY);
+    expect(p.factory).toBe(LSP.LSP23_FACTORY_V2);
     expect(p.postDeploymentModule).toBe(LSP.UP_INIT_POST_DEPLOYMENT_MODULE);
     expect(p.implementations.universalProfileInit.address).toBe(LSP.UP_INIT["0.14.0"]);
     expect(p.implementations.keyManagerInit.address).toBe(LSP.KM_INIT["0.14.0"]);
@@ -42,8 +42,8 @@ describe("LSP23 plan (UniversalProfileInit + KeyManagerInit + post-deployment mo
     arr.keys.forEach((k, i) => expect(kv[k.toLowerCase()]).toBe(arr.values[i].toLowerCase()));
   });
 
-  it("local address computation equals the factory formula (salt → generated salt → ERC-1167 CREATE2)", () => {
-    const p = planDeployment(base);
+  it("local address computation equals the V1 factory formula (salt → generated salt → ERC-1167 CREATE2) for profiles created with V1", () => {
+    const p = planDeployment({ ...base, factory: LSP.LSP23_FACTORY });
     const gen = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "address" }, { type: "bytes" }, { type: "bool" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }], [SALT, LSP.KM_INIT["0.14.0"], "0xc4d66de8", true, "0x", LSP.UP_INIT_POST_DEPLOYMENT_MODULE, p.postDeploymentModuleCalldata]));
     expect(p.generatedSalt).toBe(gen);
     expect(p.profile).toBe(getContractAddress({ opcode: "CREATE2", from: LSP.LSP23_FACTORY, salt: gen, bytecode: erc1167InitCode(LSP.UP_INIT["0.14.0"]) }));

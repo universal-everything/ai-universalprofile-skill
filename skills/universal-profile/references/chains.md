@@ -73,7 +73,17 @@ By default the agent signs with one key on every chain. A chain can get its own 
 
 ### A different address on some chain
 
-Rarely a profile exists on some chain at another address (created by another factory or with another salt). After the human confirms it is theirs, `up profile link <address> --chain <id> --approval "<their words>"` links it (linking and unlinking always need the human's own words; a delegated policy with `allowAdmin` does not cover them): on that chain every verb acts as, and shows, the linked address; other chains keep the usual one. The skill checks that the address is a deployed Universal Profile owned by a Key Manager on that chain and warns when the agent's key is not a controller there. `up profile link --unlink --chain <id>` removes the link. Recipients and other counterparties are never re-mapped.
+Rarely a profile exists on some chain at another address (created by another factory or with another salt). This is never a way around a refused deployment: an address that `account deploy` reported as taken (`details.reason` `address-taken`) is someone else's contract and must never be linked. After the human confirms it is theirs, `up profile link <address> --chain <id> --approval "<their words>"` links it (linking and unlinking always need the human's own words; a delegated policy with `allowAdmin` does not cover them): on that chain every verb acts as, and shows, the linked address; other chains keep the usual one. The skill checks that the address is a deployed Universal Profile owned by a Key Manager on that chain and warns when the agent's key is not a controller there. `up profile link --unlink --chain <id>` removes the link. Recipients and other counterparties are never re-mapped.
+
+### Which factory a profile uses
+
+A profile's address is calculated from its first settings **and from the factory** that creates it, so a profile keeps its factory forever:
+
+- **New profiles use the LSP23 factory V2** (`0x2302222D…23E3`). V2 includes the profile's own setup in the address calculation, so nobody can put a differently set up contract at that address on any network.
+- **Profiles created before V2 keep V1** (`0x2300000A…9a30`) on every network, also when they are added to a new one: with V2 they would get another address. Their saved deployment (`up account manifest show`: `data.factory`) and their backup file (`factoryAddress`) say which factory they use; a saved deployment without one is V1. Nothing ever switches a profile to another factory.
+- **Where V2 is missing**, `up account deploy` of a new profile stops with `NOT_DEPLOYED` (`details.reason` `factory-v2-missing`) and never falls back to V1, because a V1 profile could be taken over at its address on networks where it does not exist yet. Anyone can deploy V2 on another network, at the same address, through Nick's factory with the published salt and code: https://github.com/lukso-network/lsp-smart-contracts/blob/main/packages/lsp23-contracts/README.md#deploy-the-factory-on-a-new-chain. Tell the human `details.say`, and offer a network that has V2, such as LUKSO.
+- **Something already at the profile's address.** When `up account deploy --chain <id>` finds a contract at the address, it accepts it as the profile only if the factory's deployment event matches the saved deployment byte for byte (above all the profile's initialization data) and no pending owner is waiting (`pendingOwner()` is zero). For V2 the address itself guarantees the match. Otherwise it stops with `NOT_SUPPORTED`: `details.reason` `address-taken` means someone else took the address on that network. Tell the human `details.say` in those words, never send anything to that address there, and never link or record it. `adoption-unverified` means the check could not be made (most public RPCs cannot search the whole event history): look up the transaction that created the contract in the network's block explorer and run the same command with `--creation-tx <hash>`; it is checked on chain the same way.
+- Until that check has passed on a network, every write there stops with `NOT_SUPPORTED` (`details.reason` `deployment-unconfirmed`) and `up profile status` shows the network as `unconfirmed`: run `up account deploy --chain <id>` first. Networks where this agent deployed the profile, or that a restored backup or a profile join lists, count as confirmed.
 
 ## The registry
 
@@ -89,7 +99,8 @@ Rarely a profile exists on some chain at another address (created by another fac
 
 Facts in the bundle:
 - **73 networks with deployed LSP contracts: 66 mainnets and 7 testnets** (Arbitrum Sepolia 421614, Base Sepolia 84532, Ethereum Hoodi 560048, Ethereum Sepolia 11155111, LUKSO Testnet 4201, Polygon Amoy 80002, zkSync Sepolia 300). Two more are configured upstream but not deployed: Astar EVM (592) and WEMIX3.0 (1111).
-- Every deployed network has the LSP23 factory, both post-deployment modules and the v0.14.0 profile, Key Manager and Universal Receiver Delegate implementations. Some also list v0.12.1. `ERCTokenCallbacks` (needed for safe ERC-721/1155 receipts) is missing on COTI (2632500) and Kava EVM (2222).
+- Every deployed network has the LSP23 factory (V1), both post-deployment modules and the v0.14.0 profile, Key Manager and Universal Receiver Delegate implementations. Some also list v0.12.1. `ERCTokenCallbacks` (needed for safe ERC-721/1155 receipts) is missing on COTI (2632500) and Kava EVM (2222).
+- **New profiles are created with the LSP23 factory V2.** The bundled upstream list records it on LUKSO (42) and LUKSO Testnet (4201) only, but it is being deployed on more networks (on 2026-12-03 it was already on most mainnets above, Ethereum, Base, Arbitrum One, BNB Smart Chain and Polygon included). The skill decides by the code on the network, not by the list: `up chains verify <id>` shows whether a network has it (`LSP23LinkedContractsFactoryV2`). Where it is missing, a new profile cannot be created until someone deploys V2 there (see "Which factory a profile uses" below).
 - The registry is a **seed, not proof**. The skill checks contract code at runtime before relying on it (`up chains verify <chain>`), and so should you before telling a human a chain "works".
 
 Useful commands: `up chains list [filter]`, `up chains list --testnets`, `up chains verify <chain>`.
@@ -98,7 +109,8 @@ Useful commands: `up chains list [filter]`, `up chains list --testnets`, `up cha
 
 | Contract | Address |
 | --- | --- |
-| LSP23 Linked Contracts Factory | `0x2300000A84D25dF63081feAa37ba6b62C4c89a30` |
+| LSP23 Linked Contracts Factory V2 (new profiles) | `0x2302222D55e2087a5e092E57e1D35Ed24C4123E3` |
+| LSP23 Linked Contracts Factory V1 (profiles created before V2) | `0x2300000A84D25dF63081feAa37ba6b62C4c89a30` |
 | Universal Profile Init post-deployment module | `0x000000000066093407b6704B89793beFfD0D8F00` |
 | UniversalProfileInit v0.14.0 | `0x3024D38EA2434BA6635003Dc1BDC0daB5882ED4F` |
 | LSP6KeyManagerInit v0.14.0 | `0x2Fe3AeD98684E7351aD2D408A43cE09a738BF8a4` |
@@ -113,7 +125,7 @@ Older versions, token presets and salts are in `assets/registry/contracts.json`;
 
 ## Chains outside the registry
 
-`up chains add <chainId>` adds any EVM chain from Chainlist (name, native symbol, explorers, working RPCs). The LSP contracts are usually **not** deployed there: check with `up chains verify <chainId>` before promising anything. Without the LSP23 factory and implementations, a profile cannot be deployed on that chain by this skill.
+`up chains add <chainId>` adds any EVM chain from Chainlist (name, native symbol, explorers, working RPCs). The LSP contracts are usually **not** deployed there: check with `up chains verify <chainId>` before promising anything. Without the LSP23 factory (V2 for a new profile, V1 for a profile created before V2) and the implementations, a profile cannot be deployed on that chain by this skill.
 
 ## RPC endpoints
 

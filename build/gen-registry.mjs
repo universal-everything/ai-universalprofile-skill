@@ -6,7 +6,9 @@
 //     tracking labels, filtered to the chains in the LUKSO registry.
 //  3. Hand-verified protocol addresses (build/protocols.source.json) — every entry
 //     carries a source URL and a verification date.
-// Usage: node build/gen-registry.mjs [--commit <sha>] [--offline <dir-with-deployments>]
+// Usage: node build/gen-registry.mjs [--commit <sha>] [--offline <dir-with-deployments>] [--keep-rpcs]
+//  --keep-rpcs reuses the bundled RPC snapshot (rpcs.json) instead of fetching chainlist, so a
+//  deployments-only update does not change the RPC lists.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,8 +19,9 @@ const reg = join(root, "skills", "universal-profile", "assets", "registry");
 const mirror = join(reg, "lsp-deployments");
 const args = process.argv.slice(2);
 const argVal = (n) => (args.includes(n) ? args[args.indexOf(n) + 1] : undefined);
-const COMMIT = argVal("--commit") ?? "16ab2441a79c34da56386c30caa00c33379ce06f";
+const COMMIT = argVal("--commit") ?? "bd547e05df23330a15e1c2e720979638b0a7029b";
 const OFFLINE = argVal("--offline");
+const KEEP_RPCS = args.includes("--keep-rpcs");
 const REPO = "lukso-network/lsp-smart-contracts";
 const RAW = (p) => `https://raw.githubusercontent.com/${REPO}/${COMMIT}/${p}`;
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
@@ -114,7 +117,9 @@ const ids = new Set(lspChains.map((c) => c.chainId));
 
 let chainlist = [];
 let chainlistMeta = { url: "https://chainlist.org/rpcs.json", fetchedAt: now, ok: false };
-try {
+const keptRpcs = KEEP_RPCS ? JSON.parse(readFileSync(join(reg, "rpcs.json"), "utf8")) : undefined;
+if (keptRpcs) chainlistMeta = keptRpcs.sources.chainlist;
+else try {
   const txt = await fetchText("https://chainlist.org/rpcs.json");
   chainlist = JSON.parse(txt);
   chainlistMeta = { ...chainlistMeta, ok: true, sha256: sha256(txt), chains: chainlist.length };
@@ -140,9 +145,9 @@ for (const c of lspChains) {
   const rank = { none: 0, limited: 1, unspecified: 2, yes: 3 };
   clRpcs.sort((a, b) => (rank[a.tracking ?? "unspecified"] ?? 2) - (rank[b.tracking ?? "unspecified"] ?? 2));
   for (const r of clRpcs) push(r.url, "chainlist", r.tracking ?? "unspecified");
-  rpcs[c.chainId] = list.slice(0, 8);
+  rpcs[c.chainId] = keptRpcs?.rpcs[c.chainId] ?? list.slice(0, 8);
 }
-writeJson(join(reg, "rpcs.json"), { generatedAt: now, sources: { lspRepo: RAW("deployments/chains-mainnet.json"), chainlist: chainlistMeta }, rpcs });
+if (!keptRpcs) writeJson(join(reg, "rpcs.json"), { generatedAt: now, sources: { lspRepo: RAW("deployments/chains-mainnet.json"), chainlist: chainlistMeta }, rpcs });
 
 // ---------------------------------------------------------------------------
 // 4) chains.json (derived)

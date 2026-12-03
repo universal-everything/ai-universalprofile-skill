@@ -91,7 +91,10 @@ function semverDesc(a: string, b: string): number {
 
 /** Canonical LSP addresses used by deployments (latest versions shipped upstream). */
 export const LSP = {
+  /** LSP23 factory V1: every profile created before 0.4 and the only factory those profiles can use on other chains (their address depends on it). Never for new profiles. */
   LSP23_FACTORY: "0x2300000A84D25dF63081feAa37ba6b62C4c89a30" as Address,
+  /** LSP23 factory V2: new profiles. Its proxy salt includes the profile's initialization calldata, so nobody can occupy the address with another setup. */
+  LSP23_FACTORY_V2: "0x2302222D55e2087a5e092E57e1D35Ed24C4123E3" as Address,
   UP_INIT_POST_DEPLOYMENT_MODULE: "0x000000000066093407b6704B89793beFfD0D8F00" as Address,
   UP_POST_DEPLOYMENT_MODULE: "0x0000005aD606bcFEF9Ea6D0BbE5b79847054BcD7" as Address,
   UP_INIT: { "0.14.0": "0x3024D38EA2434BA6635003Dc1BDC0daB5882ED4F", "0.12.1": "0x52c90985AF970D4E0DC26Cb5D052505278aF32A9" } as Record<string, Address>,

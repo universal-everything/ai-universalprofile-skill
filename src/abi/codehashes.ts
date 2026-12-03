@@ -22,6 +22,9 @@ export const KNOWN_RUNTIME_CODEHASHES: Record<string, KnownCode> = {
   },
   // ERC-4337 EntryPoint v0.6
   "0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789": { name: "EntryPointV06", hashes: ["0xc93c806e738300b5357ecdc2e971d6438d34d8e4e17b99b758b1f9cac91c8e70"] },
+  // LSP23 Linked Contracts Factory V2 (new profiles); verified 2026-12-03 on LUKSO 42 and 4201 (and the same code on 44 more chains), the
+  // keccak256 of the `bytecode` in lsp-smart-contracts deployments/contracts.json (PR #1155)
+  "0x2302222d55e2087a5e092e57e1d35ed24c4123e3": { name: "LSP23LinkedContractsFactoryV2", hashes: ["0xa8f444941c6f3b4e70b52b82647b82564824b69b4d4056379371c7d6087274cb"] },
   // Nick's deterministic deployment proxy
   "0x4e59b44847b379578588920ca78fbf26c0b4956c": { name: "NickFactory", hashes: ["0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989"] },
 };

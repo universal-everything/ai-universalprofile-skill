@@ -130,7 +130,7 @@ async function startHarness(spec: { chainId: number; name: string; slug: string 
   // Canonical LSP stack.
   const lsp: Record<string, Address> = {};
   const readEntry = (n: string) => JSON.parse(readFileSync(join(contractsDir, `${n}.json`), "utf8"));
-  for (const n of ["LSP23LinkedContractsFactory", "UniversalProfileInitPostDeploymentModule", "UniversalProfilePostDeploymentModule", "ERCTokenCallbacks"]) {
+  for (const n of ["LSP23LinkedContractsFactory", "LSP23LinkedContractsFactoryV2", "UniversalProfileInitPostDeploymentModule", "UniversalProfilePostDeploymentModule", "ERCTokenCallbacks"]) {
     const e = readEntry(n);
     const addr = await deployViaNick(e.salt, e.creationBytecode);
     if (addr.toLowerCase() !== e.address.toLowerCase()) throw new Error(`${n}: deployed at ${addr}, expected ${e.address}`);
@@ -156,7 +156,7 @@ async function startHarness(spec: { chainId: number; name: string; slug: string 
     testnet: true,
     rpcs: [{ url: rpcUrl, source: "user", trust: "user" }],
     explorers: [],
-    lsp: { deployed: true, versions: { LSP23LinkedContractsFactory: ["singleton"], UniversalProfileInit: ["0.14.0", "0.12.1"] } },
+    lsp: { deployed: true, versions: { LSP23LinkedContractsFactory: ["singleton"], LSP23LinkedContractsFactoryV2: ["singleton"], UniversalProfileInit: ["0.14.0", "0.12.1"] } },
     relayers: [],
     staleAfterSec: 1e9,
     confirmations: 1,
