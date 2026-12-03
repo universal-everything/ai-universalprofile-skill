@@ -237,7 +237,7 @@ Permission routing (LSP6SetDataModule): AddressPermissions* keys → ADDCONTROLL
 
 Deploy the agent's Universal Profile via LSP23 (UP + Key Manager + URD in one transaction), or replay a saved manifest on another chain (same address).
 
-J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain: the same profile, the same address, one more chain. Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.
+J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). New profiles use the LSP23 factory V2 (on a chain without it, it stops with NOT_DEPLOYED details.reason factory-v2-missing, never falling back to V1; up chains verify shows whether a chain has it). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain through the factory it was created with (V1 for profiles created before V2): the same profile, the same address, one more chain. If the address already holds a contract there, it is accepted only when the factory's deployment event matches the manifest byte for byte and pendingOwner() is zero; otherwise NOT_SUPPORTED details.reason address-taken (tell the human details.say; never use that address there). Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.
 
 - CLI: `up account deploy [options]`
 - MCP tool: `up_account_deploy` · risk: **write**
@@ -247,6 +247,7 @@ J1: the agent's controller becomes the main controller with agent-owner permissi
 | `--salt` | string |  | 32-byte salt of the chosen candidate. |
 | `--seed` | string |  | Seed from up account precompute (with --candidate). |
 | `--candidate` | integer |  | Candidate index for --seed. |
+| `--creation-tx` | string |  | Only when the profile's address on --chain already holds a contract that could not be confirmed (details.reason adoption-unverified): the hash of the transaction that created it there, from a block explorer. Its receipt is read from the chain and checked like any other; it never makes a mismatch acceptable. |
 | `--controller` | string |  | Initial controller (default: this agent's controller address). Part of the address derivation. |
 | `--preset` | string (agent-owner\|agent-operator\|agent-reader\|human-admin) |  | Permission preset for the initial controller (default agent-owner = ALL_PERMISSIONS). |
 | `--permissions` | string[] |  | Explicit permission names instead of a preset. |

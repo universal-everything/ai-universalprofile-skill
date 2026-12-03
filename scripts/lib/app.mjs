@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v0.3.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7232dd9b76f1 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 126e25e5443a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -976,7 +976,10 @@ var init_registry = __esm({
       matic: [137]
     };
     LSP = {
+      /** LSP23 factory V1: every profile created before 1.0.0 and the only factory those profiles can use on other chains (their address depends on it). Never for new profiles. */
       LSP23_FACTORY: "0x2300000A84D25dF63081feAa37ba6b62C4c89a30",
+      /** LSP23 factory V2: new profiles. Its proxy salt includes the profile's initialization calldata, so nobody can occupy the address with another setup. */
+      LSP23_FACTORY_V2: "0x2302222D55e2087a5e092E57e1D35Ed24C4123E3",
       UP_INIT_POST_DEPLOYMENT_MODULE: "0x000000000066093407b6704B89793beFfD0D8F00",
       UP_POST_DEPLOYMENT_MODULE: "0x0000005aD606bcFEF9Ea6D0BbE5b79847054BcD7",
       UP_INIT: { "0.14.0": "0x3024D38EA2434BA6635003Dc1BDC0daB5882ED4F", "0.12.1": "0x52c90985AF970D4E0DC26Cb5D052505278aF32A9" },
@@ -2137,6 +2140,8 @@ var init_bundled = __esm({
       lsp9: "LSP9Vault",
       lsp26: "LSP26FollowerSystem",
       lsp23: "LSP23LinkedContractsFactory",
+      // V2 has the same ABI as V1 (only the proxy salt differs)
+      lsp23linkedcontractsfactoryv2: "LSP23LinkedContractsFactory",
       erc20: "ERC20",
       erc721: "ERC721",
       erc1155: "ERC1155",
@@ -2278,9 +2283,9 @@ function toBaseUnits(amount, decimals, what = "amount") {
     intPart += take;
     frac = frac.slice(exp);
   } else if (exp < 0) {
-    const pad5 = intPart.padStart(-exp + 1, "0");
-    frac = pad5.slice(pad5.length + exp) + frac;
-    intPart = pad5.slice(0, pad5.length + exp);
+    const pad6 = intPart.padStart(-exp + 1, "0");
+    frac = pad6.slice(pad6.length + exp) + frac;
+    intPart = pad6.slice(0, pad6.length + exp);
   }
   frac = frac.replace(/0+$/, "");
   if (frac.length > decimals) throw bad(what, `"${amount}" has more than ${decimals} decimal places`, decimals === 0 ? "this asset is indivisible: use a whole number" : void 0);
@@ -6385,6 +6390,7 @@ var multichain_exports = {};
 __export(multichain_exports, {
   DIRECT_ACTION_GAS: () => DIRECT_ACTION_GAS,
   chainLabel: () => chainLabel,
+  deploymentUnconfirmed: () => deploymentUnconfirmed,
   describeChainStatus: () => describeChainStatus,
   formatAmount: () => formatAmount2,
   formatProfileStatus: () => formatProfileStatus,
@@ -6466,6 +6472,7 @@ async function readChainStatus(ctx, identity, chainId, opts = {}) {
       key ? ctx.rpc.request(chainId, "eth_gasPrice", []).then((x) => BigInt(x), () => void 0) : Promise.resolve(void 0)
     ]);
     s.deployed = deployed;
+    if (deployed && !s.linked && deploymentUnconfirmed(await readProfileRecord(ctx.home, identity), s.profile, chainId)) s.unconfirmed = true;
     let perms;
     if (deployed) {
       const [lsp0, balance] = await Promise.all([supportsInterface(ctx, chainId, s.profile, INTERFACE_IDS2.LSP0ERC725Account), getBalance(ctx, chainId, s.profile)]);
@@ -6499,7 +6506,7 @@ async function readChainStatus(ctx, identity, chainId, opts = {}) {
     s.error = e.message;
     s.errorCode = e instanceof UpError ? e.code : void 0;
   }
-  s.ready = !s.error && s.deployed && s.isUniversalProfile !== false && !!s.keyManager && !!s.controller?.isController && (s.relayUsable || !s.controller.lowGas);
+  s.ready = !s.error && s.deployed && !s.unconfirmed && s.isUniversalProfile !== false && !!s.keyManager && !!s.controller?.isController && (s.relayUsable || !s.controller.lowGas);
   s.nextSteps = nextStepsFor(s);
   return s;
 }
@@ -6536,6 +6543,12 @@ function nextStepsFor(s) {
     return [
       `your profile is not deployed on ${where} yet and this agent has no deployment manifest to replay: ask the human to deploy it there with the same inputs (same address, e.g. with the app or relayer that created it), or, if it exists there at another address, link that address: up profile link <address> --chain ${arg}`,
       keep
+    ];
+  }
+  if (s.unconfirmed) {
+    return [
+      `there is a contract at your profile's address on ${where}, but this agent did not create it there: before acting or sending anything there, check that it is really your profile: up account deploy --chain ${arg} --dry-run compares the deployment with the saved one, then without --dry-run it records it (no transaction when it is already there); if it says someone else took the address, never use it`,
+      `do not send assets to ${s.profile} on ${s.chain} until it is confirmed`
     ];
   }
   if (s.isUniversalProfile === false || !s.keyManager) {
@@ -6613,10 +6626,26 @@ async function saveStatusSnapshot(home, identity, statuses) {
   }
   await updateProfileRecord(home, identity, (latest) => ({ status: { checkedAt, chains: { ...latest.status?.chains ?? {}, ...fresh } } }));
 }
+function deploymentUnconfirmed(record, profile, chainId) {
+  const m = record?.deployment;
+  if (!m || typeof m.profile !== "string" || !isAddress12(m.profile, { strict: false }) || getAddress17(m.profile) !== getAddress17(profile)) return false;
+  const status = m.deployments?.[String(chainId)]?.status;
+  if (status === "deployed" || status === "already-deployed") return false;
+  if (Array.isArray(m.chains) && m.chains.includes(chainId)) return false;
+  const listed = (chains) => Array.isArray(chains) && chains.some((c) => Number(c?.chainId) === chainId);
+  return !listed(record.imported?.chains) && !listed(record.joined?.chains);
+}
 async function preflightProfileOnChain(ctx, chainId, profile, signer) {
   const l = chainLabel(ctx, chainId);
   const where = onChain(l);
   if (!await hasCode(ctx, chainId, profile)) throw await notDeployedError(ctx, l, profile, signer);
+  const record = await readProfileRecord(ctx.home, profile).catch(() => ({}));
+  if (deploymentUnconfirmed(record, profile, chainId)) {
+    throw new UpError("NOT_SUPPORTED", `there is a contract at your profile's address ${profile} on ${where}, but this agent did not create it there and has not checked that it is your profile`, {
+      hint: `before acting there, check it: up account deploy --chain ${l.arg} --dry-run compares the contract's deployment with the saved one; the same command without --dry-run also records it as your profile (no transaction is sent when it is already there). If it reports details.reason address-taken, someone else took the address there: never use it. Do not send anything to ${profile} on ${l.name} until then`,
+      details: { reason: "deployment-unconfirmed", chainId, profile }
+    });
+  }
   const km = await resolveKeyManager(ctx, chainId, profile);
   if (!km.keyManager) {
     const why = km.ownerKind === "none" ? "it has no owner (ownership was renounced)" : km.ownerKind === "eoa" ? `its owner ${km.owner} is an EOA, not a Key Manager` : `its owner ${km.owner} is not an LSP6 Key Manager linked to it`;
@@ -6861,8 +6890,11 @@ async function deploymentCostWei(ctx, chainId, from) {
   try {
     const { planDeployment: planDeployment2, DEFAULT_IMPL_VERSION: DEFAULT_IMPL_VERSION2 } = await Promise.resolve().then(() => (init_lsp23(), lsp23_exports));
     const { getPreset: getPreset2, toBytes32: toBytes322 } = await Promise.resolve().then(() => (init_permissions(), permissions_exports));
+    const { LSP: LSP2 } = await Promise.resolve().then(() => (init_registry(), registry_exports));
+    const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports));
     const salt = keccak25612(toHex2(`funding-estimate-${from}`));
-    const plan = planDeployment2({ salt, controller: from, permissions: toBytes322(getPreset2("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION2 });
+    const factory = await hasCode2(ctx, chainId, LSP2.LSP23_FACTORY_V2) ? LSP2.LSP23_FACTORY_V2 : LSP2.LSP23_FACTORY;
+    const plan = planDeployment2({ salt, controller: from, permissions: toBytes322(getPreset2("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION2, factory });
     const g = await gasCheck(ctx, from, { chainId, to: plan.factory, data: plan.deployCalldata });
     return g.maxCostWei;
   } catch {
@@ -6998,16 +7030,21 @@ var init_funding = __esm({
 var lsp23_exports = {};
 __export(lsp23_exports, {
   DEFAULT_IMPL_VERSION: () => DEFAULT_IMPL_VERSION,
+  LSP23_V2_DEPLOY_GUIDE: () => LSP23_V2_DEPLOY_GUIDE,
+  adoptionRefusal: () => adoptionRefusal,
   buildInitialData: () => buildInitialData,
   candidateSalts: () => candidateSalts,
+  checkExistingDeployment: () => checkExistingDeployment,
   checkPrerequisites: () => checkPrerequisites,
   computeERC1167Addresses: () => computeERC1167Addresses,
   computeOnChain: () => computeOnChain,
   deployFromManifest: () => deployFromManifest,
   erc1167InitCode: () => erc1167InitCode,
+  factoryVersion: () => factoryVersion,
   loadManifest: () => loadManifest,
   manifestFromPlan: () => manifestFromPlan,
   planDeployment: () => planDeployment,
+  planFactory: () => planFactory,
   readProfileRecord: () => readProfileRecord,
   resolveImplementations: () => resolveImplementations,
   saveManifest: () => saveManifest,
@@ -7015,7 +7052,13 @@ __export(lsp23_exports, {
   verifyManifest: () => verifyManifest,
   writeProfileRecord: () => writeProfileRecord
 });
-import { concat as concat3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData12, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25613 } from "./vendor-viem.mjs";
+import { concat as concat3, decodeEventLog as decodeEventLog3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData12, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25613, pad as pad2, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
+function factoryVersion(factory) {
+  return factory.toLowerCase() === LSP.LSP23_FACTORY_V2.toLowerCase() ? "v2" : "v1";
+}
+function planFactory(plan) {
+  return getAddress24(plan.factory ?? LSP.LSP23_FACTORY);
+}
 function erc1167InitCode(implementation) {
   return concat3(["0x3d602d80600a3d3981f3363d3d373d3d3d363d73", getAddress24(implementation), "0x5af43d82803e903d91602b57fd5bf3"]);
 }
@@ -7027,7 +7070,8 @@ function resolveImplementations(inputs) {
   if (!upInit || !kmInit || !urd) throw new UpError("BAD_ARGS", `no canonical UP/KM/URD implementation for version ${v}`, { hint: `known versions: ${Object.keys(LSP.UP_INIT).join(", ")}` });
   return {
     version: v,
-    factory: getAddress24(inputs.factory ?? LSP.LSP23_FACTORY),
+    // new profiles: V2. An existing profile passes its stored factory (planFactory) and keeps it.
+    factory: getAddress24(inputs.factory ?? LSP.LSP23_FACTORY_V2),
     postDeploymentModule: getAddress24(inputs.postDeploymentModule ?? LSP.UP_INIT_POST_DEPLOYMENT_MODULE),
     upInit: getAddress24(upInit),
     kmInit: getAddress24(kmInit),
@@ -7105,7 +7149,10 @@ function planDeployment(inputs) {
 }
 function computeERC1167Addresses(factory, primary, secondary, postDeploymentModule, postDeploymentModuleCalldata) {
   const generatedSalt = keccak25613(
-    encodeAbiParameters2(
+    factoryVersion(factory) === "v2" ? encodeAbiParameters2(
+      [{ type: "bytes32" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }, { type: "bool" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }],
+      [primary.salt, primary.initializationCalldata, secondary.implementationContract, secondary.initializationCalldata, secondary.addPrimaryContractAddress, secondary.extraInitializationParams, postDeploymentModule, postDeploymentModuleCalldata]
+    ) : encodeAbiParameters2(
       [{ type: "bytes32" }, { type: "address" }, { type: "bytes" }, { type: "bool" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }],
       [primary.salt, secondary.implementationContract, secondary.initializationCalldata, secondary.addPrimaryContractAddress, secondary.extraInitializationParams, postDeploymentModule, postDeploymentModuleCalldata]
     )
@@ -7122,7 +7169,7 @@ function candidateSalts(seed, count, offset = 0) {
 async function computeOnChain(ctx, chainId, plan) {
   const p = { ...plan.primaryContractDeploymentInit, fundingAmount: 0n };
   const s = { ...plan.secondaryContractDeploymentInit, fundingAmount: 0n };
-  const [profile, keyManager] = await read2(ctx, chainId, plan.factory, LSP23_ABI, "computeERC1167Addresses", [p, s, plan.postDeploymentModule, plan.postDeploymentModuleCalldata]);
+  const [profile, keyManager] = await read2(ctx, chainId, planFactory(plan), LSP23_ABI, "computeERC1167Addresses", [p, s, plan.postDeploymentModule, plan.postDeploymentModuleCalldata]);
   return { profile: getAddress24(profile), keyManager: getAddress24(keyManager) };
 }
 function manifestFromPlan(inputs, plan, extra = {}) {
@@ -7146,7 +7193,7 @@ function manifestFromPlan(inputs, plan, extra = {}) {
     chains: [],
     deployments: {},
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
-    note: "Replaying deployCalldata through the LSP23 factory on another chain yields the same profile and Key Manager addresses. Changing ANY input (controller, permissions, salt, versions, LSP3 value) changes the address."
+    note: "Replaying deployCalldata through the same LSP23 factory (plan.factory) on another chain yields the same profile and Key Manager addresses. The factory is part of the address: never replay through another one. Changing ANY input (factory, controller, permissions, salt, versions, LSP3 value) changes the address."
   };
 }
 async function loadManifest(home, profile) {
@@ -7156,13 +7203,16 @@ async function loadManifest(home, profile) {
 async function saveManifest(home, m) {
   await updateProfileRecord(home, m.profile, (latest) => {
     const cur = latest.deployment;
+    if (cur?.plan && getAddress24(cur.profile) === getAddress24(m.profile) && planFactory(cur.plan) !== planFactory(m.plan)) {
+      throw new UpError("INTERNAL", `the saved deployment of ${m.profile} was made with the LSP23 factory ${planFactory(cur.plan)}; it is never replaced by another factory (${planFactory(m.plan)})`, { hint: "do not edit manifests by hand" });
+    }
     if (!cur || cur.profile !== m.profile || cur.deployCalldata !== m.deployCalldata) return { deployment: m };
     return { deployment: { ...m, chains: [.../* @__PURE__ */ new Set([...cur.chains ?? [], ...m.chains])], deployments: { ...cur.deployments ?? {}, ...m.deployments } } };
   });
 }
 function verifyManifest(m) {
   const p = m.plan;
-  const c = computeERC1167Addresses(p.factory, p.primaryContractDeploymentInit, p.secondaryContractDeploymentInit, p.postDeploymentModule, p.postDeploymentModuleCalldata);
+  const c = computeERC1167Addresses(planFactory(p), p.primaryContractDeploymentInit, p.secondaryContractDeploymentInit, p.postDeploymentModule, p.postDeploymentModuleCalldata);
   const deploy = encodeFunctionData12({
     abi: LSP23_ABI,
     functionName: "deployERC1167Proxies",
@@ -7172,8 +7222,9 @@ function verifyManifest(m) {
   return { ok, profile: c.profile, keyManager: c.keyManager };
 }
 async function checkPrerequisites(ctx, chainId, plan) {
+  const factory = planFactory(plan);
   const req = {
-    LSP23LinkedContractsFactory: plan.factory,
+    [factoryVersion(factory) === "v2" ? "LSP23LinkedContractsFactoryV2" : "LSP23LinkedContractsFactory"]: factory,
     UniversalProfileInitPostDeploymentModule: plan.postDeploymentModule,
     UniversalProfileInit: plan.implementations.universalProfileInit.address,
     LSP6KeyManagerInit: plan.implementations.keyManagerInit.address,
@@ -7198,11 +7249,113 @@ async function verifyDeployment(ctx, chainId, m) {
     universalReceiverDelegateSet: urd.toLowerCase() === m.plan.implementations.universalReceiverDelegate.address.toLowerCase()
   };
 }
-async function deployFromManifest(ctx, signer, m, chainId, verb = "account deploy") {
+async function checkExistingDeployment(ctx, chainId, m, opts = {}) {
+  const factory = planFactory(m.plan);
+  const version = factoryVersion(factory);
+  const p = m.plan;
+  const mismatches = [];
+  const canonicalInit = encodeFunctionData12({ abi: UP_INIT_ABI, functionName: "initialize", args: [LSP.UP_INIT_POST_DEPLOYMENT_MODULE] }).toLowerCase();
+  const out = (event2, extra = {}) => ({ ok: false, factory, factoryVersion: version, event: event2, mismatches, ...extra });
+  if (p.primaryContractDeploymentInit.initializationCalldata.toLowerCase() !== canonicalInit || getAddress24(p.postDeploymentModule) !== getAddress24(LSP.UP_INIT_POST_DEPLOYMENT_MODULE)) {
+    mismatches.push("the saved deployment does not initialize the profile with the canonical post-deployment module");
+    return out("unavailable", { reason: "unverified" });
+  }
+  let event = "committed-by-address";
+  let txHash;
+  if (version === "v1") {
+    const topic0 = keccak25613(new TextEncoder().encode("DeployedERC1167Proxies(address,address,(bytes32,uint256,address,bytes),(uint256,address,bytes,bool,bytes),address,bytes)"));
+    const knownTx = opts.creationTx ?? m.deployments?.[String(chainId)]?.txHash;
+    let logs;
+    try {
+      if (knownTx) {
+        const r = await ctx.rpc.request(chainId, "eth_getTransactionReceipt", [knownTx]);
+        logs = (r?.logs ?? []).filter((l) => l.topics?.[0]?.toLowerCase() === topic0 && l.topics?.[1]?.toLowerCase() === pad2(getAddress24(m.profile)).toLowerCase());
+      } else logs = [];
+      if (!logs.length) {
+        logs = await ctx.rpc.request(chainId, "eth_getLogs", [{ address: factory, fromBlock: "0x0", toBlock: "latest", topics: [topic0, pad2(getAddress24(m.profile)).toLowerCase()] }]);
+      }
+    } catch (e) {
+      mismatches.push(`the deployment event could not be read: ${e.message}`);
+      return out("unavailable", { reason: "unverified" });
+    }
+    logs = (logs ?? []).filter((l) => l.address && getAddress24(l.address) === factory);
+    if (!logs.length) {
+      mismatches.push(`no deployment of ${m.profile} by the factory ${factory} was found`);
+      return out("not-found", { reason: "unverified" });
+    }
+    if (logs.length > 1) mismatches.push(`${logs.length} deployment events for one address`);
+    for (const l of logs) {
+      txHash = l.transactionHash;
+      let d;
+      try {
+        d = decodeEventLog3({ abi: LSP23_ABI, eventName: "DeployedERC1167Proxies", topics: l.topics, data: l.data }).args;
+      } catch {
+        mismatches.push("the deployment event could not be decoded");
+        continue;
+      }
+      const eq = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+      const ep = d.primaryContractDeploymentInit;
+      const es = d.secondaryContractDeploymentInit;
+      const mp = p.primaryContractDeploymentInit;
+      const ms = p.secondaryContractDeploymentInit;
+      if (!eq(ep.initializationCalldata, canonicalInit)) mismatches.push("the profile was initialized differently (primary initializationCalldata)");
+      if (!eq(d.secondaryContract, m.keyManager)) mismatches.push("another Key Manager");
+      if (!eq(ep.salt, mp.salt)) mismatches.push("primary salt");
+      if (!eq(ep.implementationContract, mp.implementationContract)) mismatches.push("profile implementation");
+      if (!eq(es.implementationContract, ms.implementationContract)) mismatches.push("Key Manager implementation");
+      if (!eq(es.initializationCalldata, ms.initializationCalldata)) mismatches.push("Key Manager initializationCalldata");
+      if (es.addPrimaryContractAddress !== ms.addPrimaryContractAddress) mismatches.push("addPrimaryContractAddress");
+      if (!eq(es.extraInitializationParams, ms.extraInitializationParams)) mismatches.push("extraInitializationParams");
+      if (!eq(d.postDeploymentModule, p.postDeploymentModule)) mismatches.push("post-deployment module");
+      if (!eq(d.postDeploymentModuleCalldata, p.postDeploymentModuleCalldata)) mismatches.push("post-deployment data (controllers, permissions, profile data)");
+      if (BigInt(ep.fundingAmount) !== BigInt(mp.fundingAmount) || BigInt(es.fundingAmount) !== BigInt(ms.fundingAmount)) mismatches.push("funding amount");
+    }
+    event = mismatches.length ? "mismatch" : "matches";
+  }
+  let pendingOwner;
+  try {
+    pendingOwner = getAddress24(await read2(ctx, chainId, m.profile, UP_ABI, "pendingOwner"));
+  } catch (e) {
+    mismatches.push(`pendingOwner() could not be read: ${e.message}`);
+    return out(event, { reason: event === "mismatch" ? "address-taken" : "unverified", txHash });
+  }
+  if (pendingOwner !== zeroAddress5) mismatches.push(`a pending owner ${pendingOwner} is waiting to take the profile over`);
+  return { ok: mismatches.length === 0, ...mismatches.length ? { reason: "address-taken" } : {}, factory, factoryVersion: version, event, pendingOwner, mismatches, ...txHash ? { txHash } : {} };
+}
+function adoptionRefusal(ctx, chainId, profile, check) {
+  const chain = chainNameOf(ctx, chainId);
+  if (check.reason === "unverified") {
+    const explorer = (() => {
+      try {
+        const e = ctx.registry.chain(chainId).explorers?.[0]?.url;
+        return e ? `${e}/address/${profile}` : void 0;
+      } catch {
+        return void 0;
+      }
+    })();
+    return new UpError("NOT_SUPPORTED", `there is already a contract at the profile's address ${profile} on ${chain}, and it could not be confirmed to be this profile: ${check.mismatches.join("; ")}`, {
+      hint: `do not use, fund or link this address on ${chain}. Most public RPCs cannot search the whole event history: find the transaction that created ${profile}${explorer ? ` (${explorer})` : " in a block explorer"} and run the same command with --creation-tx <hash> (it is checked on chain), or use an RPC that serves the full history (up chains rpc find ${chainId}). If it still cannot be confirmed, tell the human details.say`,
+      details: { reason: "adoption-unverified", chainId, profile, check, say: `There is already something at my profile's address on ${chain}, and I couldn't confirm that it's really my profile. Until I can, please don't send anything to ${profile} on ${chain}. My profile on the other networks is not affected.` }
+    });
+  }
+  return new UpError("NOT_SUPPORTED", `the profile's address ${profile} on ${chain} was taken by someone else: the contract there was set up differently (${check.mismatches.join("; ")})`, {
+    hint: `tell the human details.say. Never use, fund or link this address on ${chain}, and never record it as this profile`,
+    details: { reason: "address-taken", chainId, profile, check, say: `Someone else has taken my profile's address on ${chain}. The contract there is not my profile and is not controlled by us, so it must not be used: please never send anything to ${profile} on ${chain}. My profile on the other networks is not affected.` }
+  });
+}
+async function deployFromManifest(ctx, signer, m, chainId, verb = "account deploy", opts = {}) {
   const v = verifyManifest(m);
   if (!v.ok) throw new UpError("INTERNAL", "deployment manifest is inconsistent (stored addresses/calldata do not re-derive)", { hint: "do not edit manifests by hand; re-run up account precompute", details: v });
+  const factory = planFactory(m.plan);
   const prerequisites = await checkPrerequisites(ctx, chainId, m.plan);
   const missing = Object.entries(prerequisites).filter(([, ok]) => !ok).map(([n]) => n);
+  if (missing.includes("LSP23LinkedContractsFactoryV2")) {
+    const chain = chainNameOf(ctx, chainId);
+    throw new UpError("NOT_DEPLOYED", `the LSP23 factory V2 (${factory}), which this profile is created with, is not deployed on ${chain} yet`, {
+      hint: `anyone can deploy it there, at the same address, through Nick's factory with the published salt and code (${LSP23_V2_DEPLOY_GUIDE}); or create the profile on a network that has it (LUKSO does; up chains verify <id> shows it for any chain). The older V1 factory is not used for new profiles. Tell the human details.say`,
+      details: { reason: "factory-v2-missing", chainId, factory, prerequisites, guide: LSP23_V2_DEPLOY_GUIDE, say: `${chain} doesn't have the contract yet that I need to create my profile safely there. Anyone can add it (it's free to use, only the gas for adding it costs something), and then I can create the profile there with the same address. Until then I can create it on LUKSO.` }
+    });
+  }
   if (missing.length) {
     throw new UpError("NOT_DEPLOYED", `the canonical LSP contracts are missing on chain ${chainId}: ${missing.join(", ")}`, {
       hint: "these are deployed through Nick's factory with fixed salts; check: up chains verify " + chainId,
@@ -7219,7 +7372,8 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
     chainId,
     profile: m.profile,
     keyManager: m.keyManager,
-    factory: m.plan.factory,
+    factory,
+    factoryVersion: factoryVersion(factory),
     gasPayer: `controller EOA ${signer.address}`,
     initialController: m.controller,
     controllerPermissions: { hex: m.permissions, names: m.permissionNames, preset: m.preset },
@@ -7230,15 +7384,17 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
     calldata: m.deployCalldata
   };
   if (await hasCode(ctx, chainId, m.profile)) {
+    const adoption = await checkExistingDeployment(ctx, chainId, m, opts);
+    if (!adoption.ok) throw adoptionRefusal(ctx, chainId, m.profile, adoption);
     const verified2 = await verifyDeployment(ctx, chainId, m);
     const rec = { chainId, status: "already-deployed", deployedAt: (/* @__PURE__ */ new Date()).toISOString(), verified: verified2 };
     m.deployments[String(chainId)] = { ...m.deployments[String(chainId)] ?? {}, ...rec };
     if (!m.chains.includes(chainId)) m.chains.push(chainId);
     if (!ctx.flags.dryRun) await saveManifest(ctx.home, m);
-    return { chainId, profile: m.profile, keyManager: m.keyManager, status: "already-deployed", verified: verified2, onChainCompute, prerequisites, confirmation };
+    return { chainId, profile: m.profile, keyManager: m.keyManager, status: "already-deployed", verified: verified2, adoption, onChainCompute, prerequisites, confirmation };
   }
-  await simulate(ctx, { chainId, from: signer.address, to: m.plan.factory, data: m.deployCalldata });
-  const g = await gasCheck(ctx, signer.address, { chainId, to: m.plan.factory, data: m.deployCalldata });
+  await simulate(ctx, { chainId, from: signer.address, to: factory, data: m.deployCalldata });
+  const g = await gasCheck(ctx, signer.address, { chainId, to: factory, data: m.deployCalldata });
   const symbol = await (async () => {
     try {
       const { displaySymbol: displaySymbol2 } = await Promise.resolve().then(() => (init_funding(), funding_exports));
@@ -7255,9 +7411,9 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
       details: { reason: "needs-gas", gas: gasInfo }
     });
   }
-  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation, value: 0n, target: m.plan.factory, selector: m.deployCalldata.slice(0, 10) });
+  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) });
   if (ctx.flags.dryRun) return { chainId, profile: m.profile, keyManager: m.keyManager, status: "dry-run", onChainCompute, prerequisites, confirmation, gas: gasInfo };
-  const tx = await sendTx(ctx, signer, { chainId, to: m.plan.factory, data: m.deployCalldata });
+  const tx = await sendTx(ctx, signer, { chainId, to: factory, data: m.deployCalldata });
   const verified = await verifyDeployment(ctx, chainId, m);
   const allOk = Object.values(verified).every(Boolean);
   m.deployments[String(chainId)] = { chainId, status: "deployed", txHash: tx.hash, blockNumber: tx.blockNumber, deployedAt: (/* @__PURE__ */ new Date()).toISOString(), deployer: signer.address, verified };
@@ -7268,7 +7424,7 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
   }
   return { chainId, profile: m.profile, keyManager: m.keyManager, status: "deployed", txHash: tx.hash, blockNumber: tx.blockNumber, gasUsed: tx.gasUsed, explorerUrl: tx.explorerUrl, verified, onChainCompute, prerequisites, confirmation };
 }
-var DEFAULT_IMPL_VERSION;
+var DEFAULT_IMPL_VERSION, LSP23_V2_DEPLOY_GUIDE, chainNameOf;
 var init_lsp23 = __esm({
   "src/lsp/lsp23.ts"() {
     init_errors();
@@ -7281,6 +7437,14 @@ var init_lsp23 = __esm({
     init_read2();
     init_profile();
     DEFAULT_IMPL_VERSION = "0.14.0";
+    LSP23_V2_DEPLOY_GUIDE = "https://github.com/lukso-network/lsp-smart-contracts/blob/main/packages/lsp23-contracts/README.md#deploy-the-factory-on-a-new-chain";
+    chainNameOf = (ctx, chainId) => {
+      try {
+        return ctx.registry.chain(chainId).name;
+      } catch {
+        return `chain ${chainId}`;
+      }
+    };
   }
 });
 
@@ -7628,8 +7792,8 @@ import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-vie
 import { existsSync as existsSync12, accessSync, constants } from "node:fs";
 
 // src/version.ts
-var VERSION = true ? "0.3.1" : "0.0.0-dev";
-var SOURCE = true ? "7232dd9b76f1" : "source";
+var VERSION = true ? "1.0.0" : "0.0.0-dev";
+var SOURCE = true ? "126e25e5443a" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -7993,7 +8157,9 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     const health = await ctx.rpc.verify(chainId);
     const targets = {
+      // V1: profiles created before V2 (only they replay through it); V2: new profiles
       LSP23LinkedContractsFactory: LSP.LSP23_FACTORY,
+      LSP23LinkedContractsFactoryV2: LSP.LSP23_FACTORY_V2,
       UniversalProfileInitPostDeploymentModule: LSP.UP_INIT_POST_DEPLOYMENT_MODULE,
       "UniversalProfileInit v0.14.0": LSP.UP_INIT["0.14.0"],
       "LSP6KeyManagerInit v0.14.0": LSP.KM_INIT["0.14.0"],
@@ -10632,6 +10798,7 @@ init_auto();
 init_constants();
 init_permissions();
 init_lsp23();
+init_registry();
 init_profile_record();
 init_profile();
 init_controllers();
@@ -11397,6 +11564,9 @@ defineVerb({
     if (chainArg) {
       try {
         const chainId = ctx.chainId(chainArg);
+        if (!await hasCode(ctx, chainId, first.factory)) {
+          throw new Error(`the LSP23 factory V2 that new profiles are created with is not deployed on chain ${chainId} yet, so the profile cannot be created there until someone deploys it (${LSP23_V2_DEPLOY_GUIDE})`);
+        }
         const r = await computeOnChain(ctx, chainId, first);
         onChain3 = { chainId, ...r, matches: r.profile === first.profile && r.keyManager === first.keyManager };
         if (!onChain3.matches) warnings.push(`the LSP23 factory on chain ${chainId} computes a different address — do not deploy there`);
@@ -11433,6 +11603,7 @@ defineVerb({
         permissions: { hex: d.hex, names: d.names },
         implementations: first.implementations,
         factory: first.factory,
+        factoryVersion: factoryVersion(first.factory),
         postDeploymentModule: first.postDeploymentModule,
         candidates,
         choices,
@@ -11470,6 +11641,8 @@ async function manifestFor(ctx, a, chainId) {
     const plan = planDeployment(inputs);
     const existing = await loadManifest(ctx.home, plan.profile);
     if (existing && verifyManifest(existing).ok) return existing;
+    const v1 = await loadManifest(ctx.home, planDeployment({ ...inputs, factory: LSP.LSP23_FACTORY }).profile);
+    if (v1 && verifyManifest(v1).ok && factoryVersion(planFactory(v1.plan)) === "v1") return v1;
     return manifestFromPlan(inputs, plan, { seed, candidateIndex });
   }
   const profile = await ctx.identity(a.profile);
@@ -11485,23 +11658,25 @@ defineVerb({
   name: "account deploy",
   group: "account",
   summary: "Deploy the agent's Universal Profile via LSP23 (UP + Key Manager + URD in one transaction), or replay a saved manifest on another chain (same address).",
-  description: "J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain: the same profile, the same address, one more chain. Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.",
+  description: "J1: the agent's controller becomes the main controller with agent-owner permissions (ALL_PERMISSIONS). New profiles use the LSP23 factory V2 (on a chain without it, it stops with NOT_DEPLOYED details.reason factory-v2-missing, never falling back to V1; up chains verify shows whether a chain has it). Verifies that the deployed addresses equal the precomputed ones and runs smoke reads (owner = KM, KM.target() = UP, permissions, URD). The agent's key for that chain pays gas. Without --salt/--seed it replays the saved manifest of the profile on --chain through the factory it was created with (V1 for profiles created before V2): the same profile, the same address, one more chain. If the address already holds a contract there, it is accepted only when the factory's deployment event matches the manifest byte for byte and pendingOwner() is zero; otherwise NOT_SUPPORTED details.reason address-taken (tell the human details.say; never use that address there). Afterwards, recommend adding a human controller: up controller add <human> --preset human-admin.",
   risk: "write",
   params: [
     { name: "salt", type: "string", description: "32-byte salt of the chosen candidate." },
     { name: "seed", type: "string", description: "Seed from up account precompute (with --candidate)." },
     { name: "candidate", type: "integer", description: "Candidate index for --seed." },
+    { name: "creation-tx", type: "string", description: "Only when the profile's address on --chain already holds a contract that could not be confirmed (details.reason adoption-unverified): the hash of the transaction that created it there, from a block explorer. Its receipt is read from the chain and checked like any other; it never makes a mismatch acceptable." },
     ...LSP23_PARAMS
   ],
   async run(ctx, a) {
     await ctx.config();
     const chainId = ctx.chainId(a.chain);
+    if (a["creation-tx"] !== void 0 && !/^0x[0-9a-fA-F]{64}$/.test(a["creation-tx"])) throw new UpError("BAD_ARGS", "--creation-tx must be a 32-byte transaction hash");
     const m = await manifestFor(ctx, a, chainId);
     if ((BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n) && !ctx.flags.dryRun) {
       requireLockApproval(ctx.flags.approval);
     }
     const signer = await ctx.signer(chainId);
-    const out = await deployFromManifest(ctx, signer, m, chainId);
+    const out = await deployFromManifest(ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
     const warnings = [];
     if (getAddress27(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress27(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress27(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress27(m.controller)} --chain ${chainId}`);
@@ -11572,7 +11747,8 @@ defineVerb({
     const m = await loadManifest(ctx.home, profile);
     if (!m) throw new UpError("BAD_ARGS", `no deployment manifest stored for ${profile}`, { hint: "only profiles deployed (or precomputed + deployed) by this skill have one" });
     const v = verifyManifest(m);
-    return { data: { manifest: m, consistent: v.ok }, text: `profile ${m.profile}, key manager ${m.keyManager}, controller ${m.controller} (${m.permissionNames.join(", ")}), deployed on chain(s): ${m.chains.join(", ") || "none yet"}; manifest ${v.ok ? "consistent" : "INCONSISTENT"}` };
+    const factory = { address: planFactory(m.plan), version: factoryVersion(planFactory(m.plan)) };
+    return { data: { manifest: m, consistent: v.ok, factory }, text: `profile ${m.profile}, key manager ${m.keyManager}, controller ${m.controller} (${m.permissionNames.join(", ")}), LSP23 factory ${factory.version.toUpperCase()} ${factory.address} (kept on every chain), deployed on chain(s): ${m.chains.join(", ") || "none yet"}; manifest ${v.ok ? "consistent" : "INCONSISTENT"}` };
   }
 });
 defineVerb({
@@ -12495,7 +12671,7 @@ defineVerb({
 });
 
 // src/lsp/verbs-permissions.ts
-import { encodeFunctionData as encodeFunctionData13, getAddress as getAddress30, keccak256 as keccak25616, toBytes as toBytes6, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData13, getAddress as getAddress30, keccak256 as keccak25616, toBytes as toBytes6, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
 init_tx();
@@ -12811,8 +12987,8 @@ defineVerb({
   params: [],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    const pending = getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "pendingOwner") ?? zeroAddress5);
-    if (pending === zeroAddress5) throw new UpError("BAD_ARGS", `no pending ownership transfer on ${profile} (chain ${chainId})`);
+    const pending = getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "pendingOwner") ?? zeroAddress6);
+    if (pending === zeroAddress6) throw new UpError("BAD_ARGS", `no pending ownership transfer on ${profile} (chain ${chainId})`);
     const signer = await ctx.signer(chainId);
     const accept = encodeFunctionData13({ abi: UP_ABI, functionName: "acceptOwnership" });
     let to;
@@ -12833,7 +13009,7 @@ defineVerb({
     await simulate(ctx, { chainId, from: signer.address, to, data });
     await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10) });
     const tx = await sendTx(ctx, signer, { chainId, to, data });
-    const owner = tx.status === "success" ? getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "owner") ?? zeroAddress5) : void 0;
+    const owner = tx.status === "success" ? getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "owner") ?? zeroAddress6) : void 0;
     return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };
   }
 });
@@ -13249,14 +13425,14 @@ import { encodeFunctionData as encodeFunctionData19, getAddress as getAddress39,
 // src/erc4337/constants.ts
 init_assets();
 init_registry();
-import { concat as concat4, pad as pad2, parseAbi as parseAbi5 } from "./vendor-viem.mjs";
+import { concat as concat4, pad as pad3, parseAbi as parseAbi5 } from "./vendor-viem.mjs";
 import { entryPoint06Abi } from "./vendor-viem.mjs";
 var ENTRYPOINT_V06 = LSP.ENTRYPOINT_V06;
 var NICK_FACTORY = LSP.NICK_FACTORY;
 var NICK_FACTORY_RUNTIME = "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 var VALIDATE_USER_OP_SELECTOR = "0x3a871cdd";
 var LSP17_EXTENSION_PREFIX = "0xcee78b4094da860110960000";
-var EXTENSION_4337_KEY2 = concat4([LSP17_EXTENSION_PREFIX, VALIDATE_USER_OP_SELECTOR, pad2("0x", { size: 16 })]);
+var EXTENSION_4337_KEY2 = concat4([LSP17_EXTENSION_PREFIX, VALIDATE_USER_OP_SELECTOR, pad3("0x", { size: 16 })]);
 var UP_ABI2 = parseAbi5([
   "function execute(uint256 operationType, address target, uint256 value, bytes data) payable returns (bytes)",
   "function executeBatch(uint256[] operationsType, address[] targets, uint256[] values, bytes[] datas) payable returns (bytes[])",
@@ -13491,18 +13667,18 @@ import { encodeFunctionData as encodeFunctionData17, getAddress as getAddress37,
 
 // src/erc4337/lsp6.ts
 init_errors();
-import { concat as concat7, getAddress as getAddress35, isAddress as isAddress16, isHex as isHex5, pad as pad3, size as size2, slice as slice3, toHex as toHex3 } from "./vendor-viem.mjs";
+import { concat as concat7, getAddress as getAddress35, isAddress as isAddress16, isHex as isHex5, pad as pad4, size as size2, slice as slice3, toHex as toHex3 } from "./vendor-viem.mjs";
 var permissionsKey2 = (a) => concat7([KEY_PREFIX_PERMISSIONS, a.toLowerCase()]);
 var allowedCallsKey2 = (a) => concat7([KEY_PREFIX_ALLOWED_CALLS, a.toLowerCase()]);
 var allowedDataKeysKey2 = (a) => concat7([KEY_PREFIX_ALLOWED_DATA_KEYS, a.toLowerCase()]);
 var arrayLengthKey = KEY_ADDRESS_PERMISSIONS_ARRAY;
-var arrayIndexKey = (i) => concat7([KEY_ADDRESS_PERMISSIONS_ARRAY_PREFIX, pad3(toHex3(BigInt(i)), { size: 16 })]);
-var encodePermissions2 = (bits) => pad3(toHex3(bits), { size: 32 });
+var arrayIndexKey = (i) => concat7([KEY_ADDRESS_PERMISSIONS_ARRAY_PREFIX, pad4(toHex3(BigInt(i)), { size: 16 })]);
+var encodePermissions2 = (bits) => pad4(toHex3(bits), { size: 32 });
 function decodePermissions2(v) {
   if (!v || v === "0x") return 0n;
   return BigInt(v);
 }
-var encodeArrayLength = (n) => pad3(toHex3(n), { size: 16 });
+var encodeArrayLength = (n) => pad4(toHex3(n), { size: 16 });
 function decodeArrayLength(v) {
   if (!v || v === "0x") return 0n;
   return BigInt(v);
@@ -13525,7 +13701,7 @@ function encodeCompactBytesArray(items) {
     items.flatMap((it) => {
       const n = size2(it);
       if (n > 65535) throw new UpError("BAD_ARGS", `CompactBytesArray item too long (${n} bytes)`);
-      return [pad3(toHex3(n), { size: 2 }), it];
+      return [pad4(toHex3(n), { size: 2 }), it];
     })
   );
 }
@@ -13573,7 +13749,7 @@ function encodeAllowedCalls2(entries) {
       const std = four(e.standard, "standard");
       const fn = four(e.function, "function");
       if (addr2 === WILD20 && std === WILD4 && fn === WILD4) throw new UpError("BAD_ARGS", "an AllowedCalls entry cannot wildcard address, standard and function at once (LSP6 rejects it: InvalidWhitelistedCall); use --ep-scope super instead");
-      return concat7([pad3(toHex3(ct), { size: 4 }), addr2, std, fn]);
+      return concat7([pad4(toHex3(ct), { size: 4 }), addr2, std, fn]);
     })
   );
 }
@@ -13632,7 +13808,7 @@ init_errors();
 init_tx();
 import {
   decodeErrorResult as decodeErrorResult3,
-  decodeEventLog as decodeEventLog3,
+  decodeEventLog as decodeEventLog4,
   encodeAbiParameters as encodeAbiParameters4,
   encodeFunctionData as encodeFunctionData16,
   getAddress as getAddress36,
@@ -14038,7 +14214,7 @@ function decodeUserOpLogs(logs, userOpHash, entryPoint) {
   for (const l of logs) {
     if (l.address.toLowerCase() !== entryPoint.toLowerCase()) continue;
     try {
-      const ev = decodeEventLog3({ abi: entryPoint06Abi, data: l.data, topics: l.topics });
+      const ev = decodeEventLog4({ abi: entryPoint06Abi, data: l.data, topics: l.topics });
       const a = ev.args;
       if (ev.eventName === "UserOperationEvent" && a.userOpHash.toLowerCase() === userOpHash.toLowerCase()) {
         out.event = { userOpHash: a.userOpHash, sender: a.sender, paymaster: a.paymaster, nonce: a.nonce, success: a.success, actualGasCost: a.actualGasCost, actualGasUsed: a.actualGasUsed };
@@ -15299,6 +15475,9 @@ var KNOWN_RUNTIME_CODEHASHES = {
   },
   // ERC-4337 EntryPoint v0.6
   "0x5ff137d4b0fdcd49dca30c7cf57e578a026d2789": { name: "EntryPointV06", hashes: ["0xc93c806e738300b5357ecdc2e971d6438d34d8e4e17b99b758b1f9cac91c8e70"] },
+  // LSP23 Linked Contracts Factory V2 (new profiles); verified 2026-12-03 on LUKSO 42 and 4201 (and the same code on 44 more chains), the
+  // keccak256 of the `bytecode` in lsp-smart-contracts deployments/contracts.json (PR #1155)
+  "0x2302222d55e2087a5e092e57e1d35ed24c4123e3": { name: "LSP23LinkedContractsFactoryV2", hashes: ["0xa8f444941c6f3b4e70b52b82647b82564824b69b4d4056379371c7d6087274cb"] },
   // Nick's deterministic deployment proxy
   "0x4e59b44847b379578588920ca78fbf26c0b4956c": { name: "NickFactory", hashes: ["0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989"] }
 };
@@ -16788,7 +16967,7 @@ init_assets2();
 // src/tokens/plan.ts
 init_errors();
 init_detect();
-import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress43, maxUint256, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress43, maxUint256, zeroAddress as zeroAddress7 } from "./vendor-viem.mjs";
 init_read();
 init_codec();
 init_assets2();
@@ -16826,7 +17005,7 @@ async function hasExtension(ctx, chainId, account, selector) {
 async function planTransfer(ctx, chainId, profile, asset, o) {
   const to = getAddress43(o.to);
   if (to.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "recipient is the profile itself");
-  if (to === zeroAddress6) throw new UpError("BAD_ARGS", "refusing to transfer to the zero address (that is a burn)");
+  if (to === zeroAddress7) throw new UpError("BAD_ARGS", "refusing to transfer to the zero address (that is a burn)");
   const data = o.data ?? "0x";
   const label = assetLabel(asset);
   const rcpt = await inspectRecipient(ctx, chainId, to);
@@ -16934,7 +17113,7 @@ function unsupported(asset, mode) {
 }
 async function planApprove(ctx, chainId, profile, asset, o) {
   const op = getAddress43(o.operator);
-  if (op === zeroAddress6) throw new UpError("BAD_ARGS", "operator must not be the zero address");
+  if (op === zeroAddress7) throw new UpError("BAD_ARGS", "operator must not be the zero address");
   if (op.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "the profile cannot be its own operator");
   const data = o.data ?? "0x";
   const label = assetLabel(asset);
@@ -16996,7 +17175,7 @@ async function planApprove(ctx, chainId, profile, asset, o) {
       if (o.mode === "authorize" || o.mode === "revoke") {
         const id = parseUintTokenId(o.tokenId);
         details.tokenId = id.toString();
-        const target = o.mode === "authorize" ? op : zeroAddress6;
+        const target = o.mode === "authorize" ? op : zeroAddress7;
         return plan(call2(asset.address, ERC721_ABI, "approve", [target, id]), o.mode === "authorize" ? `approve ${op} for ${label} token #${id}` : `clear the approval of ${label} token #${id}`);
       }
       if (o.mode === "all") {
@@ -17027,7 +17206,7 @@ init_read();
 init_detect();
 init_signature();
 init_assets2();
-import { getAddress as getAddress44, pad as pad4 } from "./vendor-viem.mjs";
+import { getAddress as getAddress44, pad as pad5 } from "./vendor-viem.mjs";
 import { encodeArrayKey as encodeArrayKey3 } from "./vendor-erc725.mjs";
 var LSP5_ARRAY_KEY = "0x6460ee3c0aac563ccbf76d6e1d07bada78e3a9514e6382b736ed3f478ab7b90b";
 var LSP5_MAP_PREFIX = "0x812c4334633eb816c80d0000";
@@ -17179,7 +17358,7 @@ var ERC20_TRANSFER = {
 async function logScanHoldings(ctx, chainId, holder, blocks) {
   const latest = Number(BigInt(await ctx.rpc.request(chainId, "eth_blockNumber", [])));
   const fromBlock = Math.max(0, latest - Math.max(1, blocks) + 1);
-  const holderTopic = pad4(holder.toLowerCase(), { size: 32 });
+  const holderTopic = pad5(holder.toLowerCase(), { size: 32 });
   const evs = transferEvents();
   const byAsset = /* @__PURE__ */ new Map();
   const errors = [];

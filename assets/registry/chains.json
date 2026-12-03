@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-10-10T05:22:51.555Z",
+  "generatedAt": "2026-12-03T12:32:42.713Z",
   "source": {
     "repository": "https://github.com/lukso-network/lsp-smart-contracts",
-    "commit": "16ab2441a79c34da56386c30caa00c33379ce06f",
+    "commit": "bd547e05df23330a15e1c2e720979638b0a7029b",
     "files": [
       "deployments/chains-mainnet.json",
       "deployments/chains-testnet.json",
@@ -3517,6 +3517,9 @@
             "0.14.0"
           ],
           "LSP23LinkedContractsFactory": [
+            "singleton"
+          ],
+          "LSP23LinkedContractsFactoryV2": [
             "singleton"
           ],
           "UniversalProfilePostDeploymentModule": [
@@ -7587,6 +7590,9 @@
             "0.14.0"
           ],
           "LSP23LinkedContractsFactory": [
+            "singleton"
+          ],
+          "LSP23LinkedContractsFactoryV2": [
             "singleton"
           ],
           "UniversalProfilePostDeploymentModule": [
