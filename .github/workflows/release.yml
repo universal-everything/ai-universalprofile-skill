@@ -4,28 +4,43 @@ name: release
 #  - to branch `main` with SKILL.md at the repository root, through a pull request: build/publish-main.mjs
 #    pushes one commit whose tree is skills/universal-profile/ plus main's `test` check
 #    (.github/workflows/test.yml, .github/scripts/verify-skill.mjs) to branch publish/v<version> and opens
-#    the pull request to main, which a code owner squash-merges once `test` is green (the organisation
-#    ruleset on main allows no direct push). Then
+#    the pull request to main, which an approver from the required reviewer team squash-merges once `test` is
+#    green (the organisation ruleset on main allows no direct push). Then
 #    `openclaw skills install git:universal-everything/ai-universalprofile-skill` and
 #    `npx skills add universal-everything/ai-universalprofile-skill` install exactly the skill, and
 #  - as a GitHub release asset universal-profile-<version>.tar.gz + SHA256SUMS
 #    (used by agents inside cloud VMs, e.g. Meta Muse, to fetch and verify).
+#
+# Two jobs: `build` installs and runs the dev dependencies (tests, build, package gate) with a read-only token and no
+# stored credentials, and uploads the release files; `publish` holds the write permissions, runs only Node.js
+# built-ins (build/publish-main.mjs, no npm ci) and `gh`, and creates the GitHub release even if publishing to main
+# fails.
+#
+# Prerequisites and limits of GITHUB_TOKEN:
+#  - It may not push a commit that adds or changes .github/workflows/test.yml (no `workflows` permission). For such a
+#    release (1.0.1 included: it adds test.yml to main; later, any change of build/main-ci/test.yml), a maintainer runs
+#    `npm run publish:main -- --push --pr` with their own credentials BEFORE pushing the tag (AGENTS.md, step 7). This
+#    workflow then finds publish/v<version> already holding the tree, reuses it without pushing and updates the pull
+#    request; otherwise publish-main.mjs stops with an error before pushing (the GitHub release is still created).
+#  - Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" (repository or
+#    organisation settings, Actions, General). Without it, publish-main.mjs prints a notice with the manual command
+#    instead of failing. The setting does not lower main: the bot is not in the required reviewer team.
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write # push publish/v<version>, create the GitHub release
-  pull-requests: write # open the pull request to main
-  actions: write # start test.yml on the pull request's branch
+  contents: read
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -40,14 +55,42 @@ jobs:
           node build/gen-verb-docs.mjs
           git diff --exit-code -- skills/universal-profile
       - run: npm run verify:skill
-      # Outside the checkout: publish-main.mjs (next step) refuses a working tree with untracked files. SHA256SUMS
-      # lists the bare file name, so `sha256sum -c SHA256SUMS` works next to the downloaded archive.
+      # Outside the checkout: publish-main.mjs refuses a working tree with untracked files. SHA256SUMS lists the bare
+      # file name, so `sha256sum -c SHA256SUMS` works next to the downloaded archive.
       - name: tarball + checksums
         run: |
           V="${GITHUB_REF_NAME#v}"
           mkdir -p "$RUNNER_TEMP/release"
           tar -C skills -czf "$RUNNER_TEMP/release/universal-profile-$V.tar.gz" universal-profile
           (cd "$RUNNER_TEMP/release" && sha256sum "universal-profile-$V.tar.gz" > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/release/universal-profile-*.tar.gz
+            ${{ runner.temp }}/release/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push publish/v<version>, create the GitHub release
+      pull-requests: write # open the pull request to main
+      actions: write # start test.yml on the pull request's branch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Outside the checkout, as in `build`: publish-main.mjs refuses a working tree with untracked files.
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release
+      # Node.js built-ins only (publish-main.mjs, verify-skill.mjs, version.mjs): no npm ci in the job with write access.
       # Outputs branch, commit, tree and pr; all empty when main already publishes this tree (then no pull request).
       - name: publish the skill to main through a pull request (SKILL.md at the repository root)
         id: publish
@@ -60,7 +103,8 @@ jobs:
       # A pull request opened with GITHUB_TOKEN starts no pull_request workflows. A workflow_dispatch run of
       # test.yml on the pull request's branch reports the same `test` check on its head commit. GitHub starts
       # workflow_dispatch only for workflows on the default branch (main), so on the first release after test.yml
-      # was added a maintainer closes and reopens the pull request once instead.
+      # was added it fails: a pull request a maintainer opened (step 7 by hand) already ran `test`; one the workflow
+      # opened is closed and reopened once by a maintainer.
       - name: start the test check on the pull request
         if: steps.publish.outputs.branch != ''
         env:
@@ -70,11 +114,13 @@ jobs:
           PR: ${{ steps.publish.outputs.pr }}
         run: |
           if gh workflow run test.yml --ref "$BRANCH"; then
-            echo "started test.yml on $BRANCH for $PR"
+            echo "started test.yml on $BRANCH for ${PR:-the pull request from $BRANCH}"
           else
-            echo "::notice title=start the test check by hand::test.yml could not be started on $BRANCH (it is not on main yet: the first release after the test check was added). A maintainer must close and reopen $PR once to start the 'test' check."
+            echo "::notice title=start the test check by hand::test.yml could not be started on $BRANCH (it is not on main yet: the first release after the test check was added). If the workflow opened ${PR:-the pull request from $BRANCH}, a maintainer closes and reopens it once to start the 'test' check; a pull request a maintainer opened has run it already."
           fi
+      # Also when publishing to main failed: the release files come from the `build` job, not from that step.
       - uses: softprops/action-gh-release@v2
+        if: ${{ !cancelled() && needs.build.result == 'success' }}
         with:
           files: |
             ${{ runner.temp }}/release/universal-profile-*.tar.gz

@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const MAIN_CI = readFileSync(join(ROOT, "build", "main-ci", "test.yml"), "utf8");
@@ -69,12 +69,14 @@ function repo(): Repo {
   git("push", "-q", "origin", "source");
   return { root, base: b, env, git, origin };
 }
-const publish = (r: Repo, ...args: string[]) => {
+const publish = (r: Repo, ...args: string[]) => publishWith(r, {}, ...args);
+/** Runs the publish script with extra environment variables (GITHUB_ACTIONS, the `gh` stub on PATH). */
+function publishWith(r: Repo, extra: NodeJS.ProcessEnv, ...args: string[]) {
   const out = join(r.base, `github-output-${Math.random().toString(36).slice(2)}`);
   writeFileSync(out, "");
-  const p = spawnSync(process.execPath, [join("build", "publish-main.mjs"), ...args], { cwd: r.root, env: { ...r.env, GITHUB_OUTPUT: out }, encoding: "utf8" });
+  const p = spawnSync(process.execPath, [join("build", "publish-main.mjs"), ...args], { cwd: r.root, env: { ...r.env, ...extra, GITHUB_OUTPUT: out }, encoding: "utf8" });
   return { ...p, output: readFileSync(out, "utf8") };
-};
+}
 const commitAll = (r: Repo, message: string) => {
   r.git("add", "-A");
   r.git("commit", "-q", "-m", message);
@@ -196,6 +198,160 @@ describe.skipIf(!TOOLS)("publish-main.mjs: main's tree is the skill plus its tes
     expect(p.status).toBe(1);
     expect(p.stderr).toMatch(/skills\/universal-profile\/\.github\/ is not allowed/);
   });
+
+  // GITHUB_TOKEN may not push a commit that adds or changes a workflow file (no `workflows` permission).
+  it("in GitHub Actions: stops before pushing a publish commit that adds .github/workflows/test.yml; reuses the branch a maintainer pushed", () => {
+    const r = repo();
+    const ci = publishWith(r, { GITHUB_ACTIONS: "true" }, "--push");
+    expect(ci.status).toBe(1);
+    expect(ci.stdout).toMatch(/^::error title=publish main by hand before tagging::[^\n]*\.github\/workflows\/test\.yml[^\n]*`npm run publish:main -- --push --pr` with their own credentials before tagging/m);
+    expect(ci.stderr).toMatch(/✗ not pushed/);
+    expect(r.origin("for-each-ref", "--format=%(refname)")).toBe("refs/heads/source");
+    expect(ci.output).toBe("");
+    expect(publish(r).stdout).toMatch(/! the publish commit changes \.github\/workflows\/test\.yml on main/); // the dry run says so
+
+    expect(publish(r, "--push").status).toBe(0); // a maintainer, with their own credentials
+    const head = r.origin("rev-parse", "publish/v9.8.7");
+    const again = publishWith(r, { GITHUB_ACTIONS: "true" }, "--push");
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toMatch(/publish\/v9\.8\.7 already holds this tree/);
+    expect(again.output).toBe(`branch=publish/v9.8.7\ncommit=${head}\ntree=${r.origin("rev-parse", `${head}^{tree}`)}\npr=\n`);
+  });
+
+  it("in GitHub Actions: pushes when main already has the same test.yml, stops again when build/main-ci/test.yml changes", () => {
+    const r = repo();
+    expect(publish(r, "--push").status).toBe(0);
+    squashMerge(r);
+    put(r.root, "skills/universal-profile/CHANGELOG.md", "# Changelog\n\n## [9.8.7] — Unreleased\n\nmore\n");
+    commitAll(r, "skill change");
+    const p = publishWith(r, { GITHUB_ACTIONS: "true" }, "--push");
+    expect(p.status, p.stderr).toBe(0);
+    expect(p.stdout).toMatch(/✓ pushed [0-9a-f]{7} to publish\/v9\.8\.7/);
+    expect(p.stdout).not.toMatch(/::error|! the publish commit changes/);
+
+    put(r.root, "build/main-ci/test.yml", `${MAIN_CI}# changed on source\n`);
+    commitAll(r, "test.yml change");
+    const before = r.origin("rev-parse", "publish/v9.8.7");
+    const q = publishWith(r, { GITHUB_ACTIONS: "true" }, "--push");
+    expect(q.status).toBe(1);
+    expect(q.stdout).toMatch(/^::error title=publish main by hand before tagging::/m);
+    expect(r.origin("rev-parse", "publish/v9.8.7")).toBe(before);
+  });
+});
+
+/** A stand-in for the GitHub CLI: logs every call, answers `pr list` with `prs`, `pr create` with a URL (or fails). */
+const GH_STUB = `import { appendFileSync, readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.GH_STUB_LOG, JSON.stringify(args) + "\\n");
+const [cmd, sub] = args;
+if (cmd === "pr" && sub === "list") process.stdout.write(readFileSync(process.env.GH_STUB_PRS, "utf8"));
+else if (cmd === "pr" && sub === "edit") process.stdout.write("");
+else if (cmd === "pr" && sub === "create" && process.env.GH_STUB_CREATE_FAIL) {
+  process.stderr.write("GraphQL: GitHub Actions is not permitted to create or approve pull requests (createPullRequest)\\n");
+  process.exit(1);
+} else if (cmd === "pr" && sub === "create") process.stdout.write("https://github.com/example-org/skill/pull/42\\n");
+else {
+  process.stderr.write("unexpected gh call\\n");
+  process.exit(2);
+}
+`;
+type Pr = { number: number; url: string; isCrossRepository: boolean; headRepositoryOwner: { login: string } };
+function ghStub(r: Repo, prs: Pr[], { createFails = false } = {}) {
+  const bin = join(r.base, `gh-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(bin);
+  const log = join(bin, "calls.jsonl");
+  writeFileSync(log, "");
+  writeFileSync(join(bin, "prs.json"), JSON.stringify(prs));
+  writeFileSync(join(bin, "gh.mjs"), GH_STUB);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, "gh.mjs")}" "$@"\n`, { mode: 0o755 });
+  const env: NodeJS.ProcessEnv = {
+    PATH: `${bin}${delimiter}${r.env.PATH ?? ""}`,
+    GH_STUB_LOG: log,
+    GH_STUB_PRS: join(bin, "prs.json"),
+    GITHUB_REPOSITORY: "example-org/skill",
+    ...(createFails ? { GH_STUB_CREATE_FAIL: "1" } : {}),
+  };
+  const calls = () =>
+    readFileSync(log, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as string[]);
+  return { env, calls, call: (sub: string) => calls().filter((c) => c[0] === "pr" && c[1] === sub) };
+}
+const OWN: Pr = { number: 7, url: "https://github.com/example-org/skill/pull/7", isCrossRepository: false, headRepositoryOwner: { login: "Example-Org" } };
+const FORK: Pr = { number: 8, url: "https://github.com/example-org/skill/pull/8", isCrossRepository: true, headRepositoryOwner: { login: "attacker" } };
+/** Inconsistent data (not cross-repository, but another owner): never trusted either. */
+const ODD: Pr = { number: 9, url: "https://github.com/example-org/skill/pull/9", isCrossRepository: false, headRepositoryOwner: { login: "attacker" } };
+const arg = (call: string[], name: string) => call[call.indexOf(name) + 1];
+
+describe.skipIf(!TOOLS)("publish-main.mjs --push --pr: the pull request to main (GitHub CLI stubbed on PATH)", () => {
+  it("no pull request yet: lists every open one from publish/v9.8.7 (with its head repository, no --limit 1), opens one with the publish title and body; output pr is its URL", () => {
+    const r = repo();
+    const gh = ghStub(r, []);
+    const p = publishWith(r, gh.env, "--push", "--pr");
+    expect(p.status, p.stderr).toBe(0);
+    expect(gh.call("list")).toEqual([
+      ["pr", "list", "--repo", "example-org/skill", "--head", "publish/v9.8.7", "--base", "main", "--state", "open", "--json", "number,url,isCrossRepository,headRepositoryOwner", "--limit", "1000"],
+    ]);
+    expect(gh.call("edit")).toEqual([]);
+    const [create] = gh.call("create");
+    expect(create.slice(0, 8)).toEqual(["pr", "create", "--repo", "example-org/skill", "--base", "main", "--head", "publish/v9.8.7"]);
+    const source = r.git("rev-parse", "HEAD");
+    const commit = r.origin("rev-parse", "publish/v9.8.7");
+    const tree = r.origin("rev-parse", `${commit}^{tree}`);
+    expect(arg(create, "--title")).toBe(`publish universal-profile v9.8.7 from source ${source.slice(0, 7)}`);
+    const body = arg(create, "--body");
+    expect(body).toContain("- Tag: `v9.8.7`");
+    expect(body).toContain(`- Source commit: [\`${source.slice(0, 7)}\`](https://github.com/example-org/skill/commit/${source}) (\`${source}\`)`);
+    expect(body).toContain(`- Tree: \`${tree}\``);
+    expect(body).toContain(`- Publish commit: \`${commit}\` on \`publish/v9.8.7\`, parent none (first publish)`);
+    expect(body).toContain("Merge after approval from the required reviewer team once `test` is green, keeping the title.");
+    expect(body).not.toMatch(/code.owner/i);
+    expect(p.stdout).toMatch(/✓ opened pull request https:\/\/github\.com\/example-org\/skill\/pull\/42/);
+    expect(p.output).toBe(`branch=publish/v9.8.7\ncommit=${commit}\ntree=${tree}\npr=https://github.com/example-org/skill/pull/42\n`);
+  });
+
+  it("a fork's pull request from a branch of the same name is ignored (never edited or output) and a new one is opened", () => {
+    const r = repo();
+    const gh = ghStub(r, [FORK, ODD]);
+    const p = publishWith(r, gh.env, "--push", "--pr");
+    expect(p.status, p.stderr).toBe(0);
+    expect(gh.call("edit")).toEqual([]);
+    expect(gh.call("create")).toHaveLength(1);
+    expect(p.stderr).toMatch(/! ignored 2 open pull request\(s\) to main from another repository \(a fork\) with the head branch publish\/v9\.8\.7/);
+    expect(`${p.stdout}${p.stderr}${p.output}`).not.toMatch(/\/pull\/(8|9)\b/);
+    expect(p.output).toMatch(/\npr=https:\/\/github\.com\/example-org\/skill\/pull\/42\n$/);
+  });
+
+  it("this repository's pull request is reused and updated (title, body), also when a fork's is listed first", () => {
+    const r = repo();
+    const gh = ghStub(r, [FORK, OWN]);
+    const p = publishWith(r, gh.env, "--push", "--pr");
+    expect(p.status, p.stderr).toBe(0);
+    expect(gh.call("create")).toEqual([]);
+    const edits = gh.call("edit");
+    expect(edits).toHaveLength(1);
+    expect(edits[0].slice(0, 5)).toEqual(["pr", "edit", "7", "--repo", "example-org/skill"]);
+    expect(arg(edits[0], "--title")).toBe(`publish universal-profile v9.8.7 from source ${r.git("rev-parse", "--short=7", "HEAD")}`);
+    expect(arg(edits[0], "--body")).toContain("- Tag: `v9.8.7`");
+    expect(p.stdout).toMatch(/✓ updated pull request https:\/\/github\.com\/example-org\/skill\/pull\/7/);
+    expect(p.output).toMatch(/\npr=https:\/\/github\.com\/example-org\/skill\/pull\/7\n$/);
+    expect(`${p.stdout}${p.stderr}${p.output}`).not.toMatch(/\/pull\/8\b/);
+  });
+
+  it("gh pr create failing: in GitHub Actions a notice with the command to run by hand (empty pr), elsewhere an error", () => {
+    const r = repo();
+    expect(publish(r, "--push").status).toBe(0); // test.yml is new on main: a maintainer pushes the branch
+    const gh = ghStub(r, [], { createFails: true });
+    const ci = publishWith(r, { ...gh.env, GITHUB_ACTIONS: "true" }, "--push", "--pr");
+    expect(ci.status, ci.stderr).toBe(0);
+    expect(ci.stdout).toMatch(/^::notice title=open the pull request by hand::[^\n]*Allow GitHub Actions to create and approve pull requests[^\n]*`npm run publish:main -- --push --pr`/m);
+    expect(ci.output).toMatch(/^branch=publish\/v9\.8\.7\n[\s\S]*\npr=\n$/);
+
+    const local = publishWith(r, gh.env, "--push", "--pr");
+    expect(local.status).toBe(1);
+    expect(local.stderr).toMatch(/✗ gh pr create failed/);
+  });
 });
 
 /** A checkout of main as the `test` job sees it: the skill at the root, .github/ with the workflow and the gate. */
@@ -263,10 +419,36 @@ describe.skipIf(!TOOLS)("build/main-ci/test.yml: the `test` check of main", () =
     expect(gate.stdout).toMatch(/✗ version: newest CHANGELOG\.md entry 9\.8\.8 \(SKILL\.md: 9\.8\.7\)/);
   });
 
-  it("the package gate still applies to the published files (e.g. a local path), never to .github/", () => {
+  it("the hygiene checks (no local paths, no secrets, text only) also apply to .github/, which is not counted as package files", () => {
+    const clean = mainCheckout();
+    put(clean, ".github/notes.md", "nothing local here\n");
+    const ok = runMainSteps(clean)[0];
+    expect(ok.status, ok.stdout).toBe(0);
+    expect(ok.stdout).toMatch(/skill files: 7, .*\(\+3 in \.github\/, not part of the skill\)/);
+
+    const local = mainCheckout();
+    put(local, ".github/notes.md", "built in /Users/someone/work\n");
+    const l = runMainSteps(local)[0];
+    expect(l.status).not.toBe(0);
+    expect(l.stdout).toMatch(/skill files: 7, .*\(\+3 in \.github\//);
+    expect(l.stdout).toMatch(/✗ absolute local path in \.github\/notes\.md/);
+
+    const secret = mainCheckout();
+    put(secret, ".github/workflows/leak.yml", `env:\n  TOKEN: ghp_${"a".repeat(36)}\n`);
+    const s = runMainSteps(secret)[0];
+    expect(s.status).not.toBe(0);
+    expect(s.stdout).toMatch(/✗ secret-like string in \.github\/workflows\/leak\.yml/);
+
+    const binary = mainCheckout();
+    put(binary, ".github/logo.png", Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    const b = runMainSteps(binary)[0];
+    expect(b.status).not.toBe(0);
+    expect(b.stdout).toMatch(/✗ non-text file type: \.github\/logo\.png/);
+    expect(b.stdout).toMatch(/✗ binary content: \.github\/logo\.png/);
+  });
+
+  it("the package gate still applies to the published files (e.g. a local path)", () => {
     const dir = mainCheckout();
-    put(dir, ".github/notes.md", "built in /Users/someone/work\n");
-    expect(runMainSteps(dir)[0].status).toBe(0);
     put(dir, "references/notes.md", "built in /Users/someone/work\n");
     const gate = runMainSteps(dir)[0];
     expect(gate.status).not.toBe(0);

@@ -2,12 +2,14 @@
 //
 // `main` holds only the built skill (so every installer finds SKILL.md at the root and installs stay within the
 // 256-file / 8 MiB skill bundle limits); development happens on `source`. An organisation ruleset protects `main`:
-// changes only through a reviewed pull request (squash or rebase, code-owner approval) with a green `test` check.
+// changes only through a reviewed pull request (squash or rebase, approval from the required reviewer team) with a
+// green `test` check.
 // So this script makes ONE commit on top of origin/main whose tree is
 //   the committed `skills/universal-profile/` of the current source commit
 //   + .github/workflows/test.yml          (from build/main-ci/test.yml: the `test` check, run on main)
 //   + .github/scripts/verify-skill.mjs    (from build/verify-skill.mjs: the package gate that check runs)
-// and pushes it to the branch `publish/v<version>`, never to `main`. A code owner squash-merges the pull request.
+// and pushes it to the branch `publish/v<version>`, never to `main`. An approver from the required reviewer team
+// squash-merges the pull request.
 // The two .github/ files are not part of the skill package (tarball, skills/universal-profile/, verify-skill). It
 // never rewrites main's history and never touches the working tree or the real index.
 //
@@ -17,6 +19,16 @@
 //
 // With --push in GitHub Actions, the step outputs (GITHUB_OUTPUT) are branch, commit, tree and pr; all are empty
 // when main already publishes this tree.
+//
+// In GitHub Actions (the release workflow):
+//  - GITHUB_TOKEN may not push a commit that adds or changes a file under .github/workflows/. When the publish commit
+//    would change .github/workflows/test.yml against main, the script stops before pushing: a maintainer runs
+//    `npm run publish:main -- --push --pr` with their own credentials before tagging; the workflow then finds
+//    publish/v<version> already holding this tree, reuses it without pushing and continues.
+//  - `gh pr create` needs the setting "Allow GitHub Actions to create and approve pull requests". When it fails, the
+//    script prints a notice with the command to open the pull request by hand and continues (output pr is empty).
+// --pr adopts only a pull request whose head branch is in this repository: a fork may open a pull request from a
+// branch of the same name, which is never edited, reused or output.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +39,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const PREFIX = "skills/universal-profile";
 const REPO = process.env.GITHUB_REPOSITORY || "universal-everything/ai-universalprofile-skill";
+const OWNER = REPO.split("/")[0].toLowerCase();
+const ACTIONS = process.env.GITHUB_ACTIONS === "true";
 /** Files of `main` outside the skill package: [path on main, committed source path]. */
 const MAIN_CI = [
   [".github/workflows/test.yml", "build/main-ci/test.yml"],
@@ -142,6 +156,12 @@ console.log(`main tree: ${files.length + MAIN_CI.length} files, tree ${tree.slic
 for (const line of git("ls-tree", tree).split("\n")) console.log(`  ${line}`);
 for (const line of git("ls-tree", "-r", ciTree).split("\n")) console.log(`  ${line.replace("\t", "\t.github/")}`);
 console.log(`parent: ${parent ? `origin/main ${parent.slice(0, 7)}` : "none (first publish)"}`);
+// Workflow files the publish commit adds or changes against main: GITHUB_TOKEN may not push those.
+const workflowChanges = MAIN_CI.map(([p]) => p)
+  .filter((p) => p.startsWith(".github/workflows/"))
+  .filter((p) => (parent ? tryGit("rev-parse", "--verify", "--quiet", `${parent}:${p}`) : "") !== git("rev-parse", `${tree}:${p}`));
+const byHand = `a maintainer must run \`npm run publish:main -- --push --pr\` with their own credentials before tagging (the release workflow then finds ${branch} and its pull request and continues)`;
+if (workflowChanges.length) console.log(`! the publish commit changes ${workflowChanges.join(", ")} on main: GitHub Actions' token cannot push it, so ${byHand}`);
 
 if (!push) {
   console.log(`dry run: re-run with --push to push it to branch ${branch} (and --pr to open the pull request to main)`);
@@ -155,6 +175,10 @@ if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-p
   commit = existing;
   console.log(`✓ ${branch} already holds this tree on top of main: ${commit.slice(0, 7)}`);
 } else {
+  if (ACTIONS && workflowChanges.length) {
+    console.log(`::error title=publish main by hand before tagging::The publish commit adds or changes ${workflowChanges.join(", ")} on main, which GITHUB_TOKEN may not push: ${byHand}.`);
+    fail(`not pushed: the publish commit changes ${workflowChanges.join(", ")}; ${byHand}`);
+  }
   commit = execFileSync("git", ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
   execFileSync("git", ["push", "origin", `+${commit}:refs/heads/${branch}`], { cwd: root, stdio: "inherit" });
   console.log(`✓ pushed ${commit.slice(0, 7)} to ${branch}`);
@@ -172,17 +196,31 @@ if (pr) {
     `- Tree: \`${tree}\` = \`${PREFIX}/\` (\`${skillTree}\`) + ${MAIN_CI.map(([p, from]) => `\`${p}\` (from \`${from}\`)`).join(" + ")}`,
     `- Publish commit: \`${commit}\` on \`${branch}\`, parent ${parent ? `\`${parent}\` (main)` : "none (first publish)"}`,
     "",
-    "Written by `build/publish-main.mjs`. Merge after code-owner review once `test` is green, keeping the title.",
+    "Written by `build/publish-main.mjs`. Merge after approval from the required reviewer team once `test` is green, keeping the title.",
   ].join("\n");
   const gh = (...a) => execFileSync("gh", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
-  const open = JSON.parse(gh("pr", "list", "--repo", REPO, "--head", branch, "--base", "main", "--state", "open", "--json", "number,url", "--limit", "1") || "[]")[0];
-  if (open) {
-    gh("pr", "edit", String(open.number), "--repo", REPO, "--title", title, "--body", body);
-    url = open.url;
+  // `--head <branch>` also matches pull requests from forks with a branch of that name. List them all (no --limit 1:
+  // a fork hit must not hide the real one) and adopt only the one whose head is this repository's branch.
+  const listed = JSON.parse(gh("pr", "list", "--repo", REPO, "--head", branch, "--base", "main", "--state", "open", "--json", "number,url,isCrossRepository,headRepositoryOwner", "--limit", "1000") || "[]");
+  const own = listed.filter((p) => p.isCrossRepository === false && String(p.headRepositoryOwner?.login ?? "").toLowerCase() === OWNER);
+  if (listed.length > own.length) console.warn(`! ignored ${listed.length - own.length} open pull request(s) to main from another repository (a fork) with the head branch ${branch}`);
+  if (own[0]) {
+    gh("pr", "edit", String(own[0].number), "--repo", REPO, "--title", title, "--body", body);
+    url = own[0].url;
     console.log(`✓ updated pull request ${url}`);
   } else {
-    url = gh("pr", "create", "--repo", REPO, "--base", "main", "--head", branch, "--title", title, "--body", body).split("\n").pop() ?? "";
-    console.log(`✓ opened pull request ${url}`);
+    try {
+      url = gh("pr", "create", "--repo", REPO, "--base", "main", "--head", branch, "--title", title, "--body", body).split("\n").pop() ?? "";
+      console.log(`✓ opened pull request ${url}`);
+    } catch (e) {
+      if (!ACTIONS) fail(`gh pr create failed (${e.message.split("\n")[0]}); open the pull request from ${branch} to main by hand`);
+      // Needs "Allow GitHub Actions to create and approve pull requests" (repository or organisation setting).
+      url = "";
+      console.log(
+        `::notice title=open the pull request by hand::The workflow could not open the pull request from ${branch} to main (is "Allow GitHub Actions to create and approve pull requests" off?). ` +
+          `A maintainer runs \`npm run publish:main -- --push --pr\` with their own credentials in a clean worktree of ${short} (it reuses ${branch}).`,
+      );
+    }
   }
 }
 output({ branch, commit, tree, pr: url });

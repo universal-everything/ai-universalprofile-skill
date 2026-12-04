@@ -14,7 +14,8 @@
 //                                        repository; the copies of the version inside the folder must agree. The
 //                                        folder's top-level .git/ and .github/ are not part of the skill package and
 //                                        are left out of the checks above; .github/ still counts towards the file and
-//                                        size limits of the folder as a whole.
+//                                        size limits of the folder as a whole, and its files must pass the hygiene
+//                                        checks too (text only, no symlinks, no local paths, no secrets).
 import { readFileSync, readdirSync, lstatSync, existsSync } from "node:fs";
 import { dirname, join, relative, extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,11 +53,9 @@ const files = top.filter((n) => !(standalone && OUTSIDE_PACKAGE.has(n))).flatMap
   return lstatSync(p).isDirectory() ? walk(p) : [p];
 });
 const TEXT = new Set([".md", ".json", ".mjs", ".js", ".txt", ".yaml", ".yml", ".sh", ".ps1", ""]);
-let total = 0;
-for (const f of files) {
+/** Text only, no local paths, no secrets: for the package files and for .github/ of a standalone folder. */
+function hygiene(f, buf) {
   const r = rel(f);
-  const buf = readFileSync(f);
-  total += buf.length;
   if (/(^|\/)(\.DS_Store|Thumbs\.db)$/.test(r)) problems.push(`OS junk file: ${r}`);
   if (!TEXT.has(extname(f)) && !r.endsWith("LICENSE")) problems.push(`non-text file type: ${r}`);
   if (buf.includes(0)) problems.push(`binary content: ${r}`);
@@ -64,17 +63,31 @@ for (const f of files) {
   const txt = buf.toString("utf8");
   if (/\/Users\/[a-z]|\/home\/[a-z]+\/|C:\\Users\\/i.test(txt)) problems.push(`absolute local path in ${r}`);
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk_live_[0-9a-zA-Z]{8,}|\bghp_[0-9A-Za-z]{20,}|\bAKIA[0-9A-Z]{16}\b/.test(txt)) problems.push(`secret-like string in ${r}`);
+  return txt;
+}
+let total = 0;
+for (const f of files) {
+  const r = rel(f);
+  const buf = readFileSync(f);
+  total += buf.length;
+  const txt = hygiene(f, buf);
   if ((extname(f) === ".mjs" || extname(f) === ".js") && txt.split("\n").some((l) => l.length > 2000 && !/^\s*(\/\/|\*)/.test(l) && !/"0x[0-9a-f]{1000,}"/i.test(l))) warn.push(`very long code line (minified?) in ${r}`);
 }
 if (files.length > 256) problems.push(`too many files: ${files.length} > 256`);
 if (total > 8 * 1024 * 1024) problems.push(`total size ${total} > 8 MiB`);
 
-// <dir> as a whole (a `git:` install clones it with .github/, never with .git/) stays within the same limits
+// <dir> as a whole (a `git:` install clones it with .github/, never with .git/) stays within the same limits, and the
+// files of .github/ pass the same hygiene checks (not counted as package files)
 let extraFiles = 0;
 if (standalone && top.includes(".github") && lstatSync(join(skill, ".github")).isDirectory()) {
   const extra = walk(join(skill, ".github"));
   extraFiles = extra.length;
-  const extraBytes = extra.reduce((n, f) => n + lstatSync(f).size, 0);
+  let extraBytes = 0;
+  for (const f of extra) {
+    const buf = readFileSync(f);
+    extraBytes += buf.length;
+    hygiene(f, buf);
+  }
   if (files.length + extra.length > 256) problems.push(`too many files with .github/: ${files.length + extra.length} > 256`);
   if (total + extraBytes > 8 * 1024 * 1024) problems.push(`total size with .github/ ${total + extraBytes} > 8 MiB`);
 }

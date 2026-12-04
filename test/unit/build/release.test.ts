@@ -1,5 +1,6 @@
-// .github/workflows/release.yml makes the release files (universal-profile-<version>.tar.gz and SHA256SUMS) and then
-// runs build/publish-main.mjs, whose first guard refuses a working tree with any change or untracked file. So the files
+// .github/workflows/release.yml makes the release files (universal-profile-<version>.tar.gz and SHA256SUMS) in its
+// `build` job; its `publish` job downloads them to $RUNNER_TEMP/release again and runs build/publish-main.mjs, whose
+// first guard refuses a working tree with any change or untracked file. So the files
 // go to $RUNNER_TEMP/release, outside the checkout: the v0.2.0 run wrote them into the repository root and stopped at
 // that guard. On a small git repository these tests run the workflow's own step, then the real publish-main.mjs (dry
 // run), and check the checksum file, the archive and the files the GitHub release uploads.
@@ -136,5 +137,52 @@ describe.skipIf(!TOOLS)("release.yml: the release files are made outside the che
     const publish = publishMain(c);
     expect(publish.status).toBe(1);
     expect(publish.stderr).toMatch(/✗ working tree is not clean/);
+  });
+});
+
+/** The lines of job `name` of release.yml, without comment lines. */
+function job(name: string): string {
+  const start = WORKFLOW.indexOf(`  ${name}:`);
+  expect(start, `release.yml has a job "${name}"`).toBeGreaterThan(0);
+  const next = WORKFLOW.findIndex((line, i) => i > start && /^ {2}\S/.test(line));
+  return WORKFLOW.slice(start, next < 0 ? undefined : next)
+    .filter((line) => !line.trim().startsWith("#"))
+    .join("\n");
+}
+
+describe("release.yml: a read-only `build` job and a `publish` job that runs no dev dependencies", () => {
+  it("the workflow's default token is read-only", () => {
+    expect(WORKFLOW.join("\n")).toMatch(/^permissions:\n {2}contents: read\n\njobs:\n/m);
+  });
+
+  it("build: read-only token, no stored credentials; installs, tests, builds and gates; uploads the release files", () => {
+    const build = job("build");
+    expect(build).toMatch(/^ {4}permissions:\n {6}contents: read\n {4}steps:\n/m);
+    expect(build).not.toMatch(/: write\b/);
+    expect(build).toMatch(/- uses: actions\/checkout@v4\n {8}with:\n {10}persist-credentials: false\n/);
+    for (const step of ["- run: npm ci", 'node build/version.mjs check --release --tag "$GITHUB_REF_NAME"', "- run: npm run typecheck && npm test", "git diff --exit-code -- skills/universal-profile", "- run: npm run verify:skill", "- name: tarball + checksums"]) expect(build).toContain(step);
+    expect(build).toMatch(/- uses: actions\/upload-artifact@v4\n {8}with:\n {10}name: release-files\n {10}path: \|\n {12}\$\{\{ runner\.temp \}\}\/release\/universal-profile-\*\.tar\.gz\n {12}\$\{\{ runner\.temp \}\}\/release\/SHA256SUMS\n {10}if-no-files-found: error/);
+    expect(build).not.toMatch(/publish-main|action-gh-release|gh workflow/);
+  });
+
+  it("publish: needs build, holds the write scopes, runs no npm; publishes, starts test, and creates the release even if publishing to main failed", () => {
+    const publish = job("publish");
+    expect(publish).toMatch(/^ {4}needs: build\n/m);
+    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\b.*\n {6}pull-requests: write\b.*\n {6}actions: write\b.*\n {4}steps:\n/m);
+    expect(publish).toMatch(/- uses: actions\/checkout@v4\n {8}with:\n {10}fetch-depth: 0\n/);
+    expect(publish).not.toMatch(/\bnpm\b|\bnpx\b|cache: npm/);
+    expect(publish).toMatch(/- uses: actions\/download-artifact@v4\n {8}with:\n {10}name: release-files\n {10}path: \$\{\{ runner\.temp \}\}\/release\n/);
+    expect(publish).toContain("node build/publish-main.mjs --push --pr");
+    expect(publish).toMatch(/- uses: softprops\/action-gh-release@v2\n {8}if: \$\{\{ !cancelled\(\) && needs\.build\.result == 'success' \}\}\n/);
+    const order = ["download-artifact", "build/publish-main.mjs", "gh workflow run test.yml", "softprops/action-gh-release"].map((s) => publish.indexOf(s));
+    expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), order.join(",")).toBe(true);
+  });
+
+  it("the scripts the publish job runs import Node.js built-ins only (no node_modules there)", () => {
+    for (const file of ["publish-main.mjs", "verify-skill.mjs", "version.mjs"]) {
+      const src = readFileSync(join(ROOT, "build", file), "utf8");
+      for (const m of src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gm)) expect(m[1], file).toMatch(/^node:/);
+      for (const m of src.matchAll(/\bimport\(\s*"([^"]+)"\s*\)/g)) expect(m[1], file).toMatch(/^(node:|\.\/[\w-]+\.mjs$)/);
+    }
   });
 });

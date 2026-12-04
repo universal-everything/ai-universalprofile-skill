@@ -41,18 +41,23 @@ Commit the rebuilt `skills/universal-profile/scripts/` together with the source 
 
 ## Publish to `main`
 
-`main` holds only the built skill, plus its `test` check in `.github/` (not part of the skill package). An organisation ruleset protects `main`: every change arrives through a pull request that a code owner squash-merges once the required `test` check is green; nothing is pushed to `main` directly. To publish the committed state of `skills/universal-profile/` from a clean, pushed `source` checkout (no untracked files either; the package gate reads every file in the skill folder, so in a checkout with local files, e.g. tool databases, verify and publish from a clean temporary worktree: `git worktree add --detach <dir> <commit>`):
+`main` holds only the built skill, plus its `test` check in `.github/` (not part of the skill package). An organisation ruleset protects `main`: every change arrives through a pull request that an approver from the required reviewer team squash-merges once the required `test` check is green; nothing is pushed to `main` directly. To publish the committed state of `skills/universal-profile/` from a clean, pushed `source` checkout (no untracked files either; the package gate reads every file in the skill folder, so in a checkout with local files, e.g. tool databases, verify and publish from a clean temporary worktree: `git worktree add --detach <dir> <commit>`):
 
 ```bash
 npm run publish:main                 # checks, then shows the tree that would be published (dry run)
 npm run publish:main -- --push       # one commit on top of main, pushed to branch publish/v<version>
-npm run publish:main -- --push --pr  # also opens (or updates) the pull request "publish universal-profile v<version> from source <short>" to main (GitHub CLI)
+npm run publish:main -- --push --pr  # also opens (or updates) the pull request "publish universal-profile v<version> from source <short>" to main (GitHub CLI; only a pull request from this repository's branch, never a fork's)
 # Direct edits on main (e.g. a README fix merged in the GitHub UI) are never dropped: publishing stops until they are ported into skills/universal-profile/.
 ```
 
 The published tree is `skills/universal-profile/` plus two files that only `main` gets: `.github/workflows/test.yml` (from [`build/main-ci/test.yml`](build/main-ci/test.yml)) and `.github/scripts/verify-skill.mjs` (a copy of `build/verify-skill.mjs`). The `test` job runs on pull requests to `main`, on pushes to `main` and by hand; offline and without `npm install`, it runs the package gate on the published files (`node .github/scripts/verify-skill.mjs .`), checks that `node scripts/up.mjs --version` prints the version in `SKILL.md` and `scripts/BUILD.json`, and that every bundled entry script loads on Node.js 22. Change these files on `source`, never on `main`.
 
-A version tag (`v*`) on `source` runs the release workflow: full tests, reproducible build, package gate, the same publish as `--push --pr` (skipped when `main` already has the tree), a run of `test` on the pull request's branch (pull requests opened by the workflow's own token start no workflows; on the first release after `test.yml` was added, it is not on `main` yet, and a maintainer closes and reopens the pull request once instead), and a GitHub release with `universal-profile-<version>.tar.gz` + `SHA256SUMS`.
+A version tag (`v*`) on `source` runs the release workflow. Its `build` job (read-only token, no stored credentials) runs the full tests, the reproducible build and the package gate and makes the release files. Its `publish` job (write permissions, Node.js built-ins only, no `npm ci`) does the same publish as `--push --pr` (skipped when `main` already has the tree), starts a run of `test` on the pull request's branch (pull requests opened by the workflow's own token start no workflows; on the first release after `test.yml` was added, it is not on `main` yet, and a maintainer closes and reopens such a pull request once instead), and creates a GitHub release with `universal-profile-<version>.tar.gz` + `SHA256SUMS`, also when publishing to `main` failed.
+
+Two limits of the workflow's `GITHUB_TOKEN`:
+
+- It may not push a commit that adds or changes `.github/workflows/test.yml`. For such a release (1.0.1 included, which adds the file; later, any change to `build/main-ci/test.yml`), a maintainer runs `npm run publish:main -- --push --pr` with their own credentials **before** pushing the tag. The workflow then finds `publish/v<version>` already holding the tree, reuses it without pushing and updates the pull request; otherwise it stops before pushing with an error that says so.
+- It can open the pull request only when "Allow GitHub Actions to create and approve pull requests" is enabled (repository or organisation settings, Actions, General). Without it, the workflow prints a notice with the command to run by hand instead of failing. Enabling it does not lower `main`: the bot is not in the required reviewer team and cannot approve its own pull request.
 
 ## Versioning and releases
 
@@ -76,7 +81,7 @@ npm run version:check               # every copy agrees (also part of build and 
 npm run version:release -- --date YYYY-MM-DD    # on the publish day only: dates the CHANGELOG entry
 ```
 
-The release steps, in order, are in [`AGENTS.md`](AGENTS.md) ("Release checklist"). A version tag (`v*`) publishes, so it is pushed only after review and only for the version in `package.json`; the release workflow refuses a tag that does not match or an undated CHANGELOG entry. Publishing means a pull request to `main` ("publish universal-profile v<version> from source <short>") that a code owner squash-merges once `test` is green. Afterwards `main` equals the tag's `skills/universal-profile/` plus the two injected `.github/` files (`build/main-ci/test.yml` and `build/verify-skill.mjs` of the tag), which `npm run publish:main` in a worktree of the tag confirms ("main already publishes this tree").
+The release steps, in order, are in [`AGENTS.md`](AGENTS.md) ("Release checklist"). A version tag (`v*`) publishes, so it is pushed only after review and only for the version in `package.json`; the release workflow refuses a tag that does not match or an undated CHANGELOG entry. Publishing means a pull request to `main` ("publish universal-profile v<version> from source <short>") that an approver from the required reviewer team squash-merges once `test` is green. Afterwards `main` equals the tag's `skills/universal-profile/` plus the two injected `.github/` files (`build/main-ci/test.yml` and `build/verify-skill.mjs` of the tag), which `npm run publish:main` in a worktree of the tag confirms ("main already publishes this tree").
 
 ## License
 
