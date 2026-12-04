@@ -1,0 +1,62 @@
+name: test
+
+# The `test` check of `main`, which the repository ruleset requires before a pull request may be merged into it.
+# `main` holds only the published skill, with SKILL.md at the root. build/publish-main.mjs writes this file to main's
+# .github/workflows/test.yml (and build/verify-skill.mjs to .github/scripts/verify-skill.mjs) from the `source`
+# branch: change it in build/main-ci/test.yml on `source`, never on main. Neither file is part of the skill package.
+# It checks exactly the files being published, offline: no npm install, no network.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: skill package gate (files, sizes, no symlinks, text only, no local paths or secrets, SKILL.md, BUILD.json, version)
+        run: node .github/scripts/verify-skill.mjs .
+      - name: scripts/up.mjs --version prints the version of SKILL.md and scripts/BUILD.json
+        shell: bash
+        run: |
+          want="$(node -p 'JSON.parse(require("fs").readFileSync("scripts/BUILD.json", "utf8")).version')"
+          if ! grep -qxF "  version: \"$want\"" SKILL.md; then
+            echo "::error::SKILL.md metadata.version is not $want (scripts/BUILD.json)"
+            exit 1
+          fi
+          got="$(node scripts/up.mjs --version </dev/null)"
+          if [ "$got" != "$want" ]; then
+            echo "::error::scripts/up.mjs --version printed '$got', expected $want"
+            exit 1
+          fi
+          echo "up.mjs --version: $got"
+      - name: every bundled entry script loads on Node.js 22 (--version or --help exits 0)
+        shell: bash
+        run: |
+          export UP_HOME="$RUNNER_TEMP/up-home"
+          echo "node $(node --version)"
+          status=0
+          for f in scripts/*.mjs; do
+            if node "$f" --version </dev/null >/dev/null; then echo "ok  $f --version"
+            elif node "$f" --help </dev/null >/dev/null; then echo "ok  $f --help"
+            else echo "::error::$f does not load (--version and --help both failed)"; status=1
+            fi
+          done
+          reply="$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"main-test","version":"1"}}}' | node scripts/up-mcp.mjs)" || true
+          if [[ "$reply" == *universal-profile* ]]; then echo "ok  scripts/up-mcp.mjs answers initialize"
+          else echo "::error::scripts/up-mcp.mjs did not answer initialize"; status=1
+          fi
+          exit "$status"

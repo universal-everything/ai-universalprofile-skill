@@ -1,6 +1,7 @@
 {
   "order": [
     "LSP23LinkedContractsFactory",
+    "LSP23LinkedContractsFactoryV2",
     "UniversalProfileInitPostDeploymentModule",
     "UniversalProfilePostDeploymentModule",
     "UniversalProfileInit",
@@ -12,5 +13,5 @@
     "LSP8CustomizableTokenInit",
     "ERCTokenCallbacks"
   ],
-  "sourceSha256": "21b7f83d5df8d08f57fae4f35a3e2c437c097407e3df2f9ea42cbd1c238bb6fd"
+  "sourceSha256": "7e942ae52ff1328fcc746b4e1322d42952253bfb510fc606dae7e2b96451904b"
 }

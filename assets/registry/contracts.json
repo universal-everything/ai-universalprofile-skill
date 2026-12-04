@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-10-10T05:22:51.555Z",
-  "source": "https://raw.githubusercontent.com/lukso-network/lsp-smart-contracts/16ab2441a79c34da56386c30caa00c33379ce06f/deployments/contracts.json",
+  "generatedAt": "2026-12-03T12:32:42.713Z",
+  "source": "https://raw.githubusercontent.com/lukso-network/lsp-smart-contracts/bd547e05df23330a15e1c2e720979638b0a7029b/deployments/contracts.json",
   "note": "Same address on every chain where deployed (CREATE2). Presence per chain: chains.json lsp.versions; always verify code at runtime.",
   "contracts": {
     "LSP23LinkedContractsFactory": {
@@ -9,6 +9,15 @@
         "singleton": {
           "address": "0x2300000A84D25dF63081feAa37ba6b62C4c89a30",
           "salt": "0x12a6712f113536d8b01d99f72ce168c7e1090124db54cd16f03c20000022178c"
+        }
+      }
+    },
+    "LSP23LinkedContractsFactoryV2": {
+      "type": "Singleton",
+      "versions": {
+        "singleton": {
+          "address": "0x2302222D55e2087a5e092E57e1D35Ed24C4123E3",
+          "salt": "0x00000000000000000000000000000000000000000000000000000000038e431c"
         }
       }
     },

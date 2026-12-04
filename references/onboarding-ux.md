@@ -34,6 +34,7 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 - **Message:**
   > I'll start on LUKSO. Do you also want me on other networks? Good choices are Ethereum, Base, Arbitrum, BNB Chain and Polygon. It's the same profile and the same address on each one, and you can add more any time.
   > Reply with the networks, or "just LUKSO".
+- **A network that cannot create new profiles yet:** a new profile is created with the LSP23 factory V2; `up chains verify <id>` shows whether a network has it (`LSP23LinkedContractsFactoryV2`). For a chosen network without it, say: *"I can't create my profile on <network> yet. I'll add it there later, at the same address, as soon as it supports it."* Ask for gas only on networks where the profile can be created now.
 - **Attach:** nothing.
 - **Expected reply:** network names. Default: just LUKSO.
 - **Never:** list 70 networks; mention testnets; mention chain ids.
