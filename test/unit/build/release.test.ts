@@ -37,7 +37,7 @@ function checkout(): Checkout {
   const root = join(base, "repo");
   const temp = join(base, "runner-temp");
   mkdirSync(temp);
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_") && name !== "GITHUB_OUTPUT"));
   const env = { ...inherited, XDG_CONFIG_HOME: base, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid" };
   put(root, "skills/universal-profile/SKILL.md", "---\nname: universal-profile\n---\n\n# Universal Profile\n");
   put(root, "skills/universal-profile/scripts/BUILD.json", '{ "version": "9.8.7" }\n');
@@ -45,6 +45,7 @@ function checkout(): Checkout {
   put(root, ".gitignore", readFileSync(join(ROOT, ".gitignore")));
   put(root, "build/publish-main.mjs", readFileSync(join(ROOT, "build", "publish-main.mjs")));
   put(root, "build/verify-skill.mjs", "// stands in for the package gate, which publish-main.mjs runs after its clean-tree guard\n");
+  put(root, "build/main-ci/test.yml", readFileSync(join(ROOT, "build", "main-ci", "test.yml")));
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
   git("init", "-q", "-b", "source");
   git("add", "-A");
@@ -81,7 +82,7 @@ function releaseFiles(): string[] {
   expect(at, "release.yml uploads files: with softprops/action-gh-release").toBeGreaterThan(0);
   return block(at).map((line) => line.trim()).filter(Boolean);
 }
-/** build/publish-main.mjs as the step after the release files runs it, here as a dry run (the workflow adds --push). */
+/** build/publish-main.mjs as the step after the release files runs it, here as a dry run (the workflow adds --push --pr). */
 const publishMain = (c: Checkout) => spawnSync(process.execPath, [join("build", "publish-main.mjs")], { cwd: c.root, env: c.env, encoding: "utf8" });
 /** Every file under `dir`, by its relative path, with its bytes as hex. */
 const filesIn = (dir: string) =>

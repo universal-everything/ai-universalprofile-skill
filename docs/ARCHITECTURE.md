@@ -2,7 +2,7 @@
 
 The repository has two branches: `main` is exactly the shipped skill (`SKILL.md` at the root, what every installer fetches), and `source` (this branch) contains:
 
-1. **The shipped Agent Skill** in [`skills/universal-profile/`](../skills/universal-profile) — `SKILL.md`, `references/`, `assets/` (ABIs, registry, bytecode) and the pre-built, unminified tools in `scripts/`. This folder is what users and catalogues install; `build/publish-main.mjs` publishes it as the tree of `main` (one commit per publish, no history rewrite). It needs only Node.js ≥ 22; it has no `node_modules`.
+1. **The shipped Agent Skill** in [`skills/universal-profile/`](../skills/universal-profile) — `SKILL.md`, `references/`, `assets/` (ABIs, registry, bytecode) and the pre-built, unminified tools in `scripts/`. This folder is what users and catalogues install; `build/publish-main.mjs` publishes it as the tree of `main` (one commit per publish, no history rewrite), together with `main`'s `test` check (`.github/workflows/test.yml` from `build/main-ci/test.yml` and `.github/scripts/verify-skill.mjs`, not part of the skill), through a pull request to `main`. It needs only Node.js ≥ 22; it has no `node_modules`.
 2. **The source** in `src/` (TypeScript), the generators in `build/`, and the tests in `test/`. `npm ci && npm run build` reproduces `skills/universal-profile/scripts/` byte-for-byte (checked in CI). The source fingerprint stamped into the bundles and `scripts/BUILD.json` (`build/fingerprint.mjs`) covers exactly the files the build reads: the modules esbuild bundled, the build scripts and the package manifests. Local files that nothing imports (`.DS_Store`, tool databases) cannot change it.
 
 ## Runtime layout (shipped)
@@ -46,7 +46,7 @@ The on-demand chunks bundle only the modules app.mjs does not contain and read e
 | `build/gen-abis.mjs --lsp-repo <checkout>` | `assets/abis/**`, `test/fixtures/bytecode/**` | compiled lsp-smart-contracts artifacts (ABI only shipped), viem reference ABIs |
 | `build/gen-4337-bytecode.mjs` | `assets/bytecode/**` | EntryPoint v0.6 + Extension4337 creation code (deterministic deployment) |
 | `build/gen-verb-docs.mjs` | `references/verbs.md` | the verb registry in the built bundle |
-| `build/verify-skill.mjs` | — | release gate: spec, sizes, text-only, no local paths/secrets, manifest hashes, version consistency |
+| `build/verify-skill.mjs` | — | release gate: spec, sizes, text-only, no local paths/secrets, manifest hashes, version consistency; with a folder argument standalone (Node.js built-ins only), shipped to `main` as `.github/scripts/verify-skill.mjs` for its `test` check (`build/main-ci/test.yml`) |
 | `build/version.mjs` | version copies (`set` / `release`), checks (`check`) | `package.json` `version` (canonical) → lockfile root, SKILL.md metadata, plugin.json, CHANGELOG, README version blocks; `check` also BUILD.json and the bundles |
 
 ## Tests

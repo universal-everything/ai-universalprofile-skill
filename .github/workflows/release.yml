@@ -1,8 +1,11 @@
 name: release
 
 # On a version tag (pushed on the `source` branch): rebuild, verify, then publish the shipped skill
-#  - to branch `main` with SKILL.md at the repository root (build/publish-main.mjs adds one
-#    commit whose tree is skills/universal-profile/), so
+#  - to branch `main` with SKILL.md at the repository root, through a pull request: build/publish-main.mjs
+#    pushes one commit whose tree is skills/universal-profile/ plus main's `test` check
+#    (.github/workflows/test.yml, .github/scripts/verify-skill.mjs) to branch publish/v<version> and opens
+#    the pull request to main, which a code owner squash-merges once `test` is green (the organisation
+#    ruleset on main allows no direct push). Then
 #    `openclaw skills install git:universal-everything/ai-universalprofile-skill` and
 #    `npx skills add universal-everything/ai-universalprofile-skill` install exactly the skill, and
 #  - as a GitHub release asset universal-profile-<version>.tar.gz + SHA256SUMS
@@ -12,7 +15,9 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: write # push publish/v<version>, create the GitHub release
+  pull-requests: write # open the pull request to main
+  actions: write # start test.yml on the pull request's branch
 
 jobs:
   release:
@@ -43,11 +48,32 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           tar -C skills -czf "$RUNNER_TEMP/release/universal-profile-$V.tar.gz" universal-profile
           (cd "$RUNNER_TEMP/release" && sha256sum "universal-profile-$V.tar.gz" > SHA256SUMS)
-      - name: publish the skill to main (SKILL.md at the repository root)
+      # Outputs branch, commit, tree and pr; all empty when main already publishes this tree (then no pull request).
+      - name: publish the skill to main through a pull request (SKILL.md at the repository root)
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "release-bot"
           git config user.email "release-bot@users.noreply.github.com"
-          node build/publish-main.mjs --push
+          node build/publish-main.mjs --push --pr
+      # A pull request opened with GITHUB_TOKEN starts no pull_request workflows. A workflow_dispatch run of
+      # test.yml on the pull request's branch reports the same `test` check on its head commit. GitHub starts
+      # workflow_dispatch only for workflows on the default branch (main), so on the first release after test.yml
+      # was added a maintainer closes and reopens the pull request once instead.
+      - name: start the test check on the pull request
+        if: steps.publish.outputs.branch != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ steps.publish.outputs.branch }}
+          PR: ${{ steps.publish.outputs.pr }}
+        run: |
+          if gh workflow run test.yml --ref "$BRANCH"; then
+            echo "started test.yml on $BRANCH for $PR"
+          else
+            echo "::notice title=start the test check by hand::test.yml could not be started on $BRANCH (it is not on main yet: the first release after the test check was added). A maintainer must close and reopen $PR once to start the 'test' check."
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           files: |

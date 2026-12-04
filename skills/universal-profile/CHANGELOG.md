@@ -2,6 +2,11 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [1.0.1] — Unreleased
+
+### Changed
+- Publishing to main now goes through a reviewed pull request with a test check; no change to the skill itself.
+
 ## [1.0.0] — 2026-12-03
 
 Major version: profiles created with this version use the LSP23 factory V2, and 0.3.1 and earlier cannot add such a profile to another network or restore it from a backup. Profiles created before (V1) keep their address and keep working; writes on a network the skill never recorded first need `account deploy --chain` to confirm it.

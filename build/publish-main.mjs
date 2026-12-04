@@ -1,28 +1,70 @@
-// Publishes the shipped skill to the `main` branch, with SKILL.md at the repository root.
+// Publishes the shipped skill to the `main` branch, with SKILL.md at the repository root, through a pull request.
 //
-// `main` holds only the built skill (so every installer finds SKILL.md at the root and
-// installs stay within the 256-file / 8 MiB skill bundle limits); development happens on
-// `source`. This script adds ONE commit on top of origin/main whose tree is exactly the
-// committed `skills/universal-profile/` directory of the current source commit. It never
-// rewrites main's history and never touches the working tree.
+// `main` holds only the built skill (so every installer finds SKILL.md at the root and installs stay within the
+// 256-file / 8 MiB skill bundle limits); development happens on `source`. An organisation ruleset protects `main`:
+// changes only through a reviewed pull request (squash or rebase, code-owner approval) with a green `test` check.
+// So this script makes ONE commit on top of origin/main whose tree is
+//   the committed `skills/universal-profile/` of the current source commit
+//   + .github/workflows/test.yml          (from build/main-ci/test.yml: the `test` check, run on main)
+//   + .github/scripts/verify-skill.mjs    (from build/verify-skill.mjs: the package gate that check runs)
+// and pushes it to the branch `publish/v<version>`, never to `main`. A code owner squash-merges the pull request.
+// The two .github/ files are not part of the skill package (tarball, skills/universal-profile/, verify-skill). It
+// never rewrites main's history and never touches the working tree or the real index.
 //
-//   node build/publish-main.mjs          checks + dry run (prints what would be published)
-//   node build/publish-main.mjs --push   creates the commit and pushes it to origin/main
+//   node build/publish-main.mjs              checks + dry run (prints the tree that would be published)
+//   node build/publish-main.mjs --push       creates the publish commit and pushes it to branch publish/v<version>
+//   node build/publish-main.mjs --push --pr  also opens (or updates) the pull request to main (GitHub CLI `gh`)
+//
+// With --push in GitHub Actions, the step outputs (GITHUB_OUTPUT) are branch, commit, tree and pr; all are empty
+// when main already publishes this tree.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const push = process.argv.includes("--push");
+const args = process.argv.slice(2);
 const PREFIX = "skills/universal-profile";
+const REPO = process.env.GITHUB_REPOSITORY || "universal-everything/ai-universalprofile-skill";
+/** Files of `main` outside the skill package: [path on main, committed source path]. */
+const MAIN_CI = [
+  [".github/workflows/test.yml", "build/main-ci/test.yml"],
+  [".github/scripts/verify-skill.mjs", "build/verify-skill.mjs"],
+];
 
-const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const tryGit = (...a) => {
+  try {
+    return git(...a);
+  } catch {
+    return "";
+  }
+};
 const fail = (msg) => {
   console.error(`✗ ${msg}`);
   process.exit(1);
 };
+/** Runs `fn(env)` with a throwaway GIT_INDEX_FILE, so the real index and working tree stay untouched. */
+function withIndex(fn) {
+  const dir = mkdtempSync(join(tmpdir(), "up-publish-"));
+  try {
+    return fn({ ...process.env, GIT_INDEX_FILE: join(dir, "index") });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const gitWith = (env, a, input) => execFileSync("git", a, { cwd: root, env, encoding: "utf8", input, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] }).trim();
+const output = (values) => {
+  if (!process.env.GITHUB_OUTPUT) return;
+  appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(values).map(([k, v]) => `${k}=${v}\n`).join(""));
+};
+
+const unknown = args.filter((a) => a !== "--push" && a !== "--pr");
+if (unknown.length) fail(`unknown option ${unknown.join(" ")} (usage: node build/publish-main.mjs [--push [--pr]])`);
+const push = args.includes("--push");
+const pr = args.includes("--pr");
+if (pr && !push) fail("--pr needs --push: the pull request is opened from the pushed branch publish/v<version>");
 
 // 1) The skill must be committed exactly as built and verified.
 if (git("status", "--porcelain", "--", ".")) fail("working tree is not clean; commit (including the rebuilt scripts) first");
@@ -30,63 +72,117 @@ execFileSync("node", [join(root, "build", "verify-skill.mjs")], { cwd: root, std
 
 const head = git("rev-parse", "HEAD");
 const short = head.slice(0, 7);
-const tree = git("rev-parse", `HEAD:${PREFIX}`);
-const files = git("ls-tree", "-r", "--name-only", tree).split("\n").filter(Boolean);
+const skillTree = git("rev-parse", `HEAD:${PREFIX}`);
+const files = git("ls-tree", "-r", "--name-only", skillTree).split("\n").filter(Boolean);
 if (!files.includes("SKILL.md")) fail(`${PREFIX}/SKILL.md is not committed`);
+if (files.some((f) => f.startsWith(".github/"))) fail(`${PREFIX}/.github/ is not allowed: publishing writes .github/ of main from build/main-ci/`);
 
-// 2) The source commit should be on the remote, so the published commit can point to it.
+// 2) The tree of main: the skill tree plus the MAIN_CI files, built in a throwaway index.
+const tree = withIndex((env) => {
+  gitWith(env, ["read-tree", skillTree]);
+  for (const [path, from] of MAIN_CI) {
+    const blob = tryGit("rev-parse", "--verify", "--quiet", `HEAD:${from}`);
+    if (!blob) fail(`${from} is not committed`);
+    gitWith(env, ["update-index", "--add", "--cacheinfo", `100644,${blob},${path}`]);
+  }
+  return gitWith(env, ["write-tree"]);
+});
+const ciTree = git("rev-parse", `${tree}:.github`);
+
+// 3) The source commit should be on the remote, so the published commit can point to it.
 git("fetch", "--quiet", "origin");
 const onRemote = git("branch", "-r", "--contains", head);
 if (!onRemote) console.warn(`! source commit ${short} is not on any remote branch yet; push it first so the publish commit links to published source`);
 
-let parent = "";
-try {
-  parent = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main");
-} catch {}
+const parent = tryGit("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main");
 if (parent && git("rev-parse", `${parent}^{tree}`) === tree) {
-  console.log(`main already publishes this skill tree (${tree.slice(0, 12)}); nothing to do.`);
+  console.log(`main already publishes this tree (${tree.slice(0, 12)}: ${PREFIX}/ + .github/); nothing to do.`);
+  if (push) output({ branch: "", commit: "", tree: "", pr: "" });
   process.exit(0);
 }
 
-// 3) Never drop edits made directly on main (e.g. a README fix in the GitHub UI): every file
-//    changed on main since the last publish must already be identical in the tree to publish.
+// 4) Never drop edits made directly on main (e.g. a README fix in the GitHub UI): every file changed on main since the
+//    last publish must already be identical in the tree to publish. main's .github/ is written by this script: it is
+//    left out of the check only when main already holds exactly what publish writes there.
 if (parent) {
   const lastPublish = git("log", parent, "--grep=^publish universal-profile ", "-1", "--format=%H");
   if (lastPublish && lastPublish !== parent) {
-    // The main-side edits are "contained" when their patch applies in reverse onto the tree to
-    // publish (checked in a throwaway index; the real index and working tree are untouched).
-    const patch = execFileSync("git", ["diff", "--binary", lastPublish, parent], { cwd: root, encoding: "utf8" });
-    const indexFile = join(mkdtempSync(join(tmpdir(), "up-publish-")), "index");
-    const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+    const scope = tryGit("rev-parse", "--verify", "--quiet", `${parent}:.github`) === ciTree ? ["--", ".", ":(exclude).github"] : [];
+    // The main-side edits are "contained" when their patch applies in reverse onto the tree to publish.
+    const patch = execFileSync("git", ["diff", "--binary", lastPublish, parent, ...scope], { cwd: root, encoding: "utf8" });
     let contained = true;
-    try {
-      execFileSync("git", ["read-tree", tree], { cwd: root, env, stdio: "ignore" });
-      execFileSync("git", ["apply", "--cached", "--reverse", "--check", "-"], { cwd: root, env, input: patch, stdio: ["pipe", "ignore", "ignore"] });
-    } catch {
-      contained = false;
-    } finally {
-      rmSync(dirname(indexFile), { recursive: true, force: true });
+    if (patch.trim()) {
+      withIndex((env) => {
+        try {
+          gitWith(env, ["read-tree", tree]);
+          gitWith(env, ["apply", "--cached", "--reverse", "--check", "-"], patch);
+        } catch {
+          contained = false;
+        }
+      });
     }
     if (!contained) {
-      const changed = git("diff", "--name-only", lastPublish, parent).split("\n").filter(Boolean);
+      const changed = git("diff", "--name-only", lastPublish, parent, ...scope).split("\n").filter(Boolean);
+      const ci = changed.filter((f) => f.startsWith(".github/"));
       fail(
-        `main has direct edits since the last publish (${lastPublish.slice(0, 7)}..${parent.slice(0, 7)}) that ${PREFIX}/ does not contain yet:\n  ${changed.join("\n  ")}\n` +
-          `  port them first: git diff ${lastPublish.slice(0, 7)} ${parent.slice(0, 7)} | git apply --directory=${PREFIX}, then rebuild, commit and push`,
+        `main has direct edits since the last publish (${lastPublish.slice(0, 7)}..${parent.slice(0, 7)}) that the tree to publish does not contain yet:\n  ${changed.join("\n  ")}\n` +
+          `  port them first: git diff ${lastPublish.slice(0, 7)} ${parent.slice(0, 7)} -- . ':(exclude).github' | git apply --directory=${PREFIX}, then rebuild, commit and push` +
+          (ci.length ? `\n  .github/ of main is written from ${MAIN_CI.map(([p, from]) => `${from} (${p})`).join(" and ")}: port changes there` : ""),
       );
     }
   }
 }
 
 const version = JSON.parse(git("show", `HEAD:${PREFIX}/scripts/BUILD.json`)).version;
-const message = `publish universal-profile v${version} from source ${short}\n\nTree: ${PREFIX}/ of https://github.com/universal-everything/ai-universalprofile-skill/commit/${head}`;
-console.log(`skill: ${files.length} files, tree ${tree.slice(0, 12)}, version ${version}, source ${short}`);
+const branch = `publish/v${version}`;
+const title = `publish universal-profile v${version} from source ${short}`;
+const message = `${title}\n\nTree: ${PREFIX}/ of https://github.com/${REPO}/commit/${head}\nplus ${MAIN_CI.map(([p, from]) => `${p} (${from})`).join(" and ")}`;
+console.log(`skill: ${files.length} files, tree ${skillTree.slice(0, 12)}, version ${version}, source ${short}`);
+console.log(`main tree: ${files.length + MAIN_CI.length} files, tree ${tree.slice(0, 12)} = ${PREFIX}/ + ${MAIN_CI.map(([p]) => p).join(" + ")}`);
+for (const line of git("ls-tree", tree).split("\n")) console.log(`  ${line}`);
+for (const line of git("ls-tree", "-r", ciTree).split("\n")) console.log(`  ${line.replace("\t", "\t.github/")}`);
 console.log(`parent: ${parent ? `origin/main ${parent.slice(0, 7)}` : "none (first publish)"}`);
 
 if (!push) {
-  console.log("dry run: re-run with --push to publish to origin/main");
+  console.log(`dry run: re-run with --push to push it to branch ${branch} (and --pr to open the pull request to main)`);
   process.exit(0);
 }
 
-const commit = execFileSync("git", ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
-execFileSync("git", ["push", "origin", `${commit}:refs/heads/main`], { cwd: root, stdio: "inherit" });
-console.log(`✓ published ${commit.slice(0, 7)} to main`);
+// 5) Push to publish/v<version> (the only branch this script force-updates); reuse it when it already holds this tree.
+const existing = tryGit("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`);
+let commit;
+if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-parse", "--verify", "--quiet", `${existing}^`) === parent) {
+  commit = existing;
+  console.log(`✓ ${branch} already holds this tree on top of main: ${commit.slice(0, 7)}`);
+} else {
+  commit = execFileSync("git", ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
+  execFileSync("git", ["push", "origin", `+${commit}:refs/heads/${branch}`], { cwd: root, stdio: "inherit" });
+  console.log(`✓ pushed ${commit.slice(0, 7)} to ${branch}`);
+}
+
+// 6) The pull request to main. Its title keeps the "publish universal-profile " prefix: step 4 finds the last publish
+//    on main by it (a squash merge takes the pull request's title as its subject).
+let url = "";
+if (pr) {
+  const body = [
+    `Publishes universal-profile **v${version}** to \`main\` (SKILL.md at the repository root).`,
+    "",
+    `- Tag: \`v${version}\``,
+    `- Source commit: [\`${short}\`](https://github.com/${REPO}/commit/${head}) (\`${head}\`)`,
+    `- Tree: \`${tree}\` = \`${PREFIX}/\` (\`${skillTree}\`) + ${MAIN_CI.map(([p, from]) => `\`${p}\` (from \`${from}\`)`).join(" + ")}`,
+    `- Publish commit: \`${commit}\` on \`${branch}\`, parent ${parent ? `\`${parent}\` (main)` : "none (first publish)"}`,
+    "",
+    "Written by `build/publish-main.mjs`. Merge after code-owner review once `test` is green, keeping the title.",
+  ].join("\n");
+  const gh = (...a) => execFileSync("gh", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+  const open = JSON.parse(gh("pr", "list", "--repo", REPO, "--head", branch, "--base", "main", "--state", "open", "--json", "number,url", "--limit", "1") || "[]")[0];
+  if (open) {
+    gh("pr", "edit", String(open.number), "--repo", REPO, "--title", title, "--body", body);
+    url = open.url;
+    console.log(`✓ updated pull request ${url}`);
+  } else {
+    url = gh("pr", "create", "--repo", REPO, "--base", "main", "--head", branch, "--title", title, "--body", body).split("\n").pop() ?? "";
+    console.log(`✓ opened pull request ${url}`);
+  }
+}
+output({ branch, commit, tree, pr: url });
