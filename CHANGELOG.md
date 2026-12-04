@@ -2,6 +2,31 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [1.0.1] — 2026-12-04
+
+### Changed
+- Publishing to main now goes through a reviewed pull request with a test check; no change to the skill itself.
+
+## [1.0.0] — 2026-12-03
+
+Major version: profiles created with this version use the LSP23 factory V2, and 0.3.1 and earlier cannot add such a profile to another network or restore it from a backup. Profiles created before (V1) keep their address and keep working; writes on a network the skill never recorded first need `account deploy --chain` to confirm it.
+
+### Added
+- The LSP23 Linked Contracts Factory V2 (`0x2302222D55e2087a5e092E57e1D35Ed24C4123E3`, the same address on every network) in the bundled registry: `contracts.json`, the mirrored `lsp-deployments/` (contract entry, ABI, DEPLOYED_CHAINS) from lukso-network/lsp-smart-contracts at `bd547e05` (PR #1155), and `chains.json`, where it is listed for LUKSO (42) and LUKSO Testnet (4201) as upstream records it. Whether a network has V2 is decided by the code there, not by this list (it is already deployed on many more networks); its runtime code hash is pinned, and its ABI resolves to the bundled LSP23 ABI (identical). `chains verify` also checks it (`LSP23LinkedContractsFactoryV2`). `build/gen-registry.mjs --keep-rpcs` updates the deployments without fetching new RPC lists.
+- `account deploy --creation-tx <hash>`: when the profile's address on a network already holds a contract that could not be confirmed (most public RPCs cannot search the whole event history), the transaction that created it, from a block explorer. Its receipt is read from the network and checked like any other.
+- `account deploy` now reports `data.adoption` when adopting an existing contract, and `factoryVersion` in the deployment confirmation summary.
+
+### Changed
+- New profiles are created with the LSP23 factory V2. V1 calculates a profile's address without the profile's own initialization data, so anyone could put a differently set up contract (for example with a hidden pending owner or another controller) at a profile's address on a network where it does not exist yet; V2 includes that data, so the address belongs to exactly one setup. `account precompute` shows V2 addresses (`data.factoryVersion`) and warns when the chosen network does not have V2.
+- A profile keeps the factory it was created with, forever: its saved deployment (`plan.factory`) and its backup file (`factoryAddress`) record it, and adding it to another network replays its original deployment through that same factory. Profiles created before this version stay V1 everywhere; a saved deployment without a factory is read as V1 and never rewritten; saving a deployment with a different factory for the same profile is refused. Older backup files without `factoryAddress` are treated as V1 at read time and restored only if their address checks out under V1; backups naming an unknown factory are refused. `account deploy --seed/--salt` finds a saved V1 profile with the same settings and replays it instead of creating a new V2 profile. `account manifest show` reports `data.factory`.
+- On a network without V2, `account deploy` of a new profile stops with `NOT_DEPLOYED` (`details.reason` `factory-v2-missing`, with a plain message for the human and the upstream guide to deploying V2, which anyone can do through Nick's factory) instead of creating the profile with V1.
+- `funding suggest` estimates the deployment cost with V2 where it exists and with V1 elsewhere.
+- Earlier versions cannot add a profile created with V2 to another network, from its saved deployment or from a backup: they calculate its address with V1 and report the deployment data as inconsistent.
+
+### Security
+- Before `account deploy` accepts a contract that already exists at the profile's address on a network (also in a dry run), it checks the factory's `DeployedERC1167Proxies` event for that address: the profile's initialization calldata must be exactly `initialize(<UniversalProfileInitPostDeploymentModule>)`, and the Key Manager, implementations, post-deployment module and its data and the funding amounts must equal the saved deployment byte for byte; `pendingOwner()` must be zero. For V2 the address itself commits to these fields, so only `pendingOwner()` is read. Otherwise it stops with `NOT_SUPPORTED`: `details.reason` `address-taken` (with `details.say`: "Someone else has taken my profile's address on …; it must not be used") or `adoption-unverified` (the event could not be found or read). Nothing is sent or recorded then. Before, such a contract was recorded as the profile after state reads that miss some of these setups.
+- Every write first checks the network it runs on: where a contract sits at the address of a profile this agent created, but the agent never deployed or confirmed it there (and no restored backup or profile join lists that network), it stops with `NOT_SUPPORTED` (`details.reason` `deployment-unconfirmed`) and points to `account deploy --chain <id>`, which runs the check above and records the profile. `profile status` shows such a network as `unconfirmed` and not ready, with that step. Networks recorded by earlier versions keep counting as confirmed.
+
 ## [0.3.1] — 2026-11-10
 
 ### Changed

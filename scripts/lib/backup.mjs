@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v0.3.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7232dd9b76f1 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.0.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 717a8259da12 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s0, $s1, $s2, $s3, $s4, $s5, $s6, $s7, $s10, $s14, $s15, $s16, $s17, $s18, $s20, $s21, $s22, $s23, $s24 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -54,7 +54,7 @@ const { UpError: UpError5 } = $s2;
 const { paths: paths2 } = $s3;
 const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s5;
 const { hasCode } = $s18;
-const { verifyManifest: verifyManifest2 } = $s15;
+const { planFactory, verifyManifest: verifyManifest2 } = $s15;
 const { readControllers } = $s17;
 const { internalBackend } = $s20;
 const { chainControllerList, controllerFor } = $s23;
@@ -62,6 +62,7 @@ const { keptKeys } = $s24;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
+const { LSP } = $s1;
 const { UpError: UpError3 } = $s2;
 const { PERMISSION_NAMES } = $s14;
 const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s6;
@@ -348,7 +349,7 @@ function parseBackup(text) {
     const at = `LSP23CrossChainDeployment[${i}]`;
     if (!isObj2(it)) return error("bad-shape", `${at} is not an object`), [];
     const profile = address(it.profileAddress, `${at}.profileAddress`);
-    const factory = address(it.factoryAddress, `${at}.factoryAddress`);
+    const factory = it.factoryAddress === void 0 ? (warn("missing-factory", `${at}.factoryAddress is missing; assuming LSP23 factory V1`), LSP.LSP23_FACTORY) : address(it.factoryAddress, `${at}.factoryAddress`);
     const calldata = hex(it.deploymentCalldata, `${at}.deploymentCalldata`);
     if (!isNonNegInt(it.initialChainID) || it.initialChainID === 0) error("bad-chain", `${at}.initialChainID is not a positive integer`);
     const salt = it.salt === void 0 ? void 0 : hex(it.salt, `${at}.salt`);
@@ -410,7 +411,7 @@ function parseBackup(text) {
 
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
-const { LSP } = $s1;
+const { LSP: LSP2 } = $s1;
 const { LSP23_ABI } = $s10;
 const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s14;
 const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s15;
@@ -440,7 +441,8 @@ function decodeDeployment(item) {
   } catch {
     return unsupported("the calldata could not be decoded");
   }
-  const derived = computeERC1167Addresses(item.factoryAddress, primary, secondary, module, moduleData);
+  const factory = item.factoryAddress ? getAddress3(item.factoryAddress) : LSP2.LSP23_FACTORY;
+  const derived = computeERC1167Addresses(factory, primary, secondary, module, moduleData);
   const perms = /* @__PURE__ */ new Map();
   const calls = /* @__PURE__ */ new Map();
   const dataKeys = /* @__PURE__ */ new Map();
@@ -469,12 +471,12 @@ function decodeDeployment(item) {
   const initialControllers = [...perms.values()].map((c) => ({ ...c, allowedCalls: calls.get(c.address) ?? "0x", allowedERC725YDataKeys: dataKeys.get(c.address) ?? "0x", isUrd: urd !== void 0 && sameAddress(c.address, urd) }));
   const versionOf = (table, a) => Object.entries(table).find(([, x]) => sameAddress(x, a))?.[0] ?? "imported";
   const plan = urd ? {
-    factory: getAddress3(item.factoryAddress),
+    factory,
     postDeploymentModule: getAddress3(module),
     implementations: {
-      universalProfileInit: { version: versionOf(LSP.UP_INIT, primary.implementationContract), address: getAddress3(primary.implementationContract) },
-      keyManagerInit: { version: versionOf(LSP.KM_INIT, secondary.implementationContract), address: getAddress3(secondary.implementationContract) },
-      universalReceiverDelegate: { version: versionOf(LSP.URD, urd), address: urd }
+      universalProfileInit: { version: versionOf(LSP2.UP_INIT, primary.implementationContract), address: getAddress3(primary.implementationContract) },
+      keyManagerInit: { version: versionOf(LSP2.KM_INIT, secondary.implementationContract), address: getAddress3(secondary.implementationContract) },
+      universalReceiverDelegate: { version: versionOf(LSP2.URD, urd), address: urd }
     },
     dataKeys: dataKeyList,
     dataValues: dataValueList,
@@ -496,7 +498,8 @@ function decodeDeployment(item) {
     derivedProfile: derived.profile,
     derivedKeyManager: derived.keyManager,
     rederives: sameAddress(derived.profile, item.profileAddress),
-    canonicalFactory: sameAddress(item.factoryAddress, LSP.LSP23_FACTORY),
+    // V1 (profiles created before V2) and V2 (new profiles) are both canonical; the file's factory is kept as it is
+    canonicalFactory: sameAddress(factory, LSP2.LSP23_FACTORY) || sameAddress(factory, LSP2.LSP23_FACTORY_V2),
     initialControllers,
     ...urd ? { urd } : {},
     ...lsp3 ? { lsp3 } : {},
@@ -526,6 +529,7 @@ function permissionMismatch(c) {
 function manifestFromBackup(item, dec, heldKeys) {
   if (!dec.supported || !dec.plan) return { reason: dec.reason ?? "the deployment data has no Universal Receiver Delegate" };
   if (!dec.rederives) return { reason: "the calldata does not derive the profile address stated in the file" };
+  if (!dec.canonicalFactory) return { reason: "the factory address is not a canonical LSP23 factory (V1 or V2)" };
   const controllers = dec.initialControllers.filter((c) => !c.isUrd);
   if (!controllers.length) return { reason: "the calldata has no controller" };
   if (controllers.some((c) => !c.permissionsValid)) return { reason: "a controller's permission value is not a valid permission set" };
@@ -751,7 +755,7 @@ async function collectProfiles(ctx, cfg, warnings, opts = {}) {
     chainIds = [...new Set(chainIds)];
     const recorded = manifest ? Object.values(manifest.deployments ?? {}).filter((d) => d?.status === "deployed" || d?.status === "already-deployed") : [];
     const importedHere = imported.filter((c) => !linkedChains.has(c.chainId));
-    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: manifest.plan.factory, deploymentCalldata: manifest.deployCalldata }) : void 0;
+    const dec = manifest ? decodeDeployment({ profileAddress: manifest.profile, factoryAddress: planFactory(manifest.plan), deploymentCalldata: manifest.deployCalldata }) : void 0;
     const controllers = {};
     for (const c of chainIds) controllers[c] = establishedFor(c, manifest, dec, record, onChain[c] ?? []);
     const first = [...recorded].sort((a, b) => a.deployedAt.localeCompare(b.deployedAt))[0]?.chainId;
@@ -819,7 +823,7 @@ function buildBackup(ctx, cfg, state, mode, now = /* @__PURE__ */ new Date()) {
   const accounts = [];
   const lsp23 = [];
   for (const p of state.profiles) {
-    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: p.manifest.plan.factory, deploymentCalldata: p.manifest.deployCalldata }) : void 0;
+    const dec = p.manifest ? decodeDeployment({ profileAddress: p.manifest.profile, factoryAddress: planFactory(p.manifest.plan), deploymentCalldata: p.manifest.deployCalldata }) : void 0;
     const networks = [...p.chainIds].sort((a, b) => a === 42 ? -1 : b === 42 ? 1 : a - b).map((chainID) => {
       const active = controllerFor(cfg, chainID)?.address;
       const controllers = [];
@@ -842,7 +846,8 @@ function buildBackup(ctx, cfg, state, mode, now = /* @__PURE__ */ new Date()) {
       lsp23.push({
         profileAddress: p.manifest.profile,
         initialChainID: p.initialChainId,
-        factoryAddress: p.manifest.plan.factory,
+        // the factory the profile was created with (V1 or V2), never a newer default
+        factoryAddress: planFactory(p.manifest.plan),
         deploymentCalldata: p.manifest.deployCalldata,
         salt: p.manifest.salt,
         initialControllers: initialControllersFor(dec, indexOf)
@@ -950,8 +955,8 @@ function analyseAccounts(opened, localKeys) {
     const heldControllers = [...listed].filter((a) => held.has(a)).map((a) => getAddress5(a));
     const heldByChain = /* @__PURE__ */ new Map();
     const fileKeys = opened.keys.filter((k) => indices.has(k.index) || listed.has(k.address.toLowerCase()));
-    const proof = items.some((it) => it.decoded.rederives && it.decoded.initialControllers.some((c) => !c.isUrd && c.hasPermissions && held.has(c.address.toLowerCase())));
-    const forged = items.some((i) => i.decoded.supported && !i.decoded.rederives);
+    const proof = items.some((it) => it.decoded.rederives && it.decoded.canonicalFactory && it.decoded.initialControllers.some((c) => !c.isUrd && c.hasPermissions && held.has(c.address.toLowerCase())));
+    const forged = items.some((i) => i.decoded.supported && (!i.decoded.rederives || !i.decoded.canonicalFactory));
     const chains = [.../* @__PURE__ */ new Set([...account.networks.map((n) => n.chainID), ...account.networks.length ? [] : items.map((i) => i.item.initialChainID)])];
     for (const chainId of chains) {
       const here = /* @__PURE__ */ new Set();
@@ -1400,7 +1405,7 @@ ${issues.map((i) => `- ${i.message}`).join("\n")}`, warnings: [] };
     if (!it.decoded.supported) allIssues.push({ level: "warn", code: "unsupported-deployment", message: `deployment data for ${it.item.profileAddress}: ${it.decoded.reason}` });
     else {
       if (!it.decoded.rederives) allIssues.push({ level: "error", code: "profile-mismatch", message: `the deployment data for ${it.item.profileAddress} derives a different profile address (${it.decoded.derivedProfile}): the file may be forged` });
-      if (!it.decoded.canonicalFactory) allIssues.push({ level: "warn", code: "non-canonical-factory", message: `deployment data for ${it.item.profileAddress} uses a factory that is not the canonical LSP23 factory` });
+      if (!it.decoded.canonicalFactory) allIssues.push({ level: "error", code: "non-canonical-factory", message: `deployment data for ${it.item.profileAddress} uses a factory that is not a canonical LSP23 factory (V1 or V2)` });
     }
     for (const n of it.permissionNotes) allIssues.push({ level: "warn", code: "decoded-permissions", message: `decodedPermissions disagrees with the permissions value: ${n}` });
   }
