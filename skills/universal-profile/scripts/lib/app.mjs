@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d386aca76de6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 1347723de3f3 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -20,6 +20,14 @@ var __export = (target, all) => {
 };
 
 // src/core/assets.ts
+var assets_exports = {};
+__export(assets_exports, {
+  assetExists: () => assetExists,
+  assetJson: () => assetJson,
+  assetText: () => assetText,
+  assetsDir: () => assetsDir,
+  skillDir: () => skillDir
+});
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +51,12 @@ function assetJson(...rel) {
   const file2 = join(assetsDir(), ...rel);
   if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync(file2, "utf8")));
   return jsonCache.get(file2);
+}
+function assetText(...rel) {
+  return readFileSync(join(assetsDir(), ...rel), "utf8");
+}
+function assetExists(...rel) {
+  return existsSync(join(assetsDir(), ...rel));
 }
 var cached, jsonCache;
 var init_assets = __esm({
@@ -1091,6 +1105,11 @@ var init_registry = __esm({
 });
 
 // src/abi/http.ts
+var http_exports = {};
+__export(http_exports, {
+  httpJson: () => httpJson,
+  readCapped: () => readCapped
+});
 function retryAfter(h) {
   if (!h) return void 0;
   const s = Number(h);
@@ -1797,6 +1816,18 @@ var init_tx = __esm({
 });
 
 // src/abi/read.ts
+var read_exports = {};
+__export(read_exports, {
+  MULTICALL3: () => MULTICALL3,
+  codeHash: () => codeHash,
+  ethCall: () => ethCall,
+  getCode: () => getCode,
+  getStorageAt: () => getStorageAt,
+  read: () => read,
+  readMany: () => readMany,
+  resetReadCaches: () => resetReadCaches,
+  tryRead: () => tryRead
+});
 import { decodeFunctionResult, encodeFunctionData, keccak256 as keccak2562 } from "./vendor-viem.mjs";
 async function getCode(ctx, chainId, address, block = "latest") {
   const code = await ctx.rpc.request(chainId, "eth_getCode", [address, block]);
@@ -1878,6 +1909,9 @@ async function parallel(ctx, chainId, reqs) {
   await Promise.all(Array.from({ length: Math.min(8, reqs.length) }, worker));
   return out;
 }
+function resetReadCaches() {
+  multicallPresent.clear();
+}
 var MULTICALL3, AGGREGATE3_ABI, multicallPresent;
 var init_read = __esm({
   "src/abi/read.ts"() {
@@ -1918,6 +1952,17 @@ var init_read = __esm({
 });
 
 // src/abi/detect.ts
+var detect_exports = {};
+__export(detect_exports, {
+  ERC165_ABI: () => ERC165_ABI,
+  ERC20_PROBE_ABI: () => ERC20_PROBE_ABI,
+  ERC725Y_GETDATA_ABI: () => ERC725Y_GETDATA_ABI,
+  INTERFACE_IDS: () => INTERFACE_IDS,
+  LSP4_KEYS: () => LSP4_KEYS,
+  LSP4_TOKEN_TYPES: () => LSP4_TOKEN_TYPES,
+  detectStandards: () => detectStandards,
+  supportsLsp1: () => supportsLsp1
+});
 async function detectStandards(ctx, chainId, address, code) {
   const c = code ?? await getCode(ctx, chainId, address);
   const det = { address, chainId, kind: "contract", codeSize: (c.length - 2) / 2, erc165: false, interfaces: {}, standards: [], notes: [] };
@@ -2066,6 +2111,17 @@ var init_detect = __esm({
 });
 
 // src/abi/signature.ts
+var signature_exports = {};
+__export(signature_exports, {
+  canonicalSignature: () => canonicalSignature,
+  canonicalType: () => canonicalType,
+  humanSignature: () => humanSignature,
+  isReadOnly: () => isReadOnly,
+  selectorOf: () => selectorOf,
+  selectorOfSignature: () => selectorOfSignature,
+  topicOf: () => topicOf,
+  topicOfSignature: () => topicOfSignature
+});
 import { keccak256 as keccak2563, slice, stringToHex } from "./vendor-viem.mjs";
 function canonicalType(p) {
   if (p.type.startsWith("tuple")) {
@@ -2262,6 +2318,31 @@ var init_bundled = __esm({
 });
 
 // src/abi/codec.ts
+var codec_exports = {};
+__export(codec_exports, {
+  coerceAddress: () => coerceAddress,
+  coerceArgs: () => coerceArgs2,
+  coerceValue: () => coerceValue,
+  decodeCalldata: () => decodeCalldata,
+  decodeErrorData: () => decodeErrorData,
+  decodeLog: () => decodeLog,
+  decodeParams: () => decodeParams,
+  decodeReturn: () => decodeReturn,
+  describeCall: () => describeCall,
+  encodeCall: () => encodeCall,
+  encodeParams: () => encodeParams,
+  fromBaseUnits: () => fromBaseUnits,
+  functionsOf: () => functionsOf,
+  jsonSafe: () => jsonSafe,
+  namedValues: () => namedValues,
+  parseAbiInput: () => parseAbiInput,
+  parseFragments: () => parseFragments,
+  parseInteger: () => parseInteger,
+  parseTypes: () => parseTypes,
+  requireHex: () => requireHex,
+  resolveFunction: () => resolveFunction,
+  toBaseUnits: () => toBaseUnits
+});
 import { existsSync as existsSync5, readFileSync as readFileSync4, statSync } from "node:fs";
 import {
   decodeAbiParameters,
@@ -2379,9 +2460,9 @@ function toBaseUnits(amount, decimals, what = "amount") {
     intPart += take;
     frac = frac.slice(exp);
   } else if (exp < 0) {
-    const pad6 = intPart.padStart(-exp + 1, "0");
-    frac = pad6.slice(pad6.length + exp) + frac;
-    intPart = pad6.slice(0, pad6.length + exp);
+    const pad5 = intPart.padStart(-exp + 1, "0");
+    frac = pad5.slice(pad5.length + exp) + frac;
+    intPart = pad5.slice(0, pad5.length + exp);
   }
   frac = frac.replace(/0+$/, "");
   if (frac.length > decimals) throw bad(what, `"${amount}" has more than ${decimals} decimal places`, decimals === 0 ? "this asset is indivisible: use a whole number" : void 0);
@@ -2684,7 +2765,41 @@ var init_codec = __esm({
 });
 
 // src/tokens/assets.ts
+var assets_exports2 = {};
+__export(assets_exports2, {
+  APPROVE_MODES: () => APPROVE_MODES,
+  ASSET_STANDARDS: () => ASSET_STANDARDS,
+  ERC1155_ABI: () => ERC1155_ABI,
+  ERC20_ABI: () => ERC20_ABI,
+  ERC721_ABI: () => ERC721_ABI,
+  LSP7_ABI: () => LSP7_ABI,
+  LSP8_ABI: () => LSP8_ABI,
+  LSP8_FORMATS: () => LSP8_FORMATS,
+  abiFor: () => abiFor,
+  assetLabel: () => assetLabel,
+  formatAmount: () => formatAmount,
+  formatLsp8TokenId: () => formatLsp8TokenId,
+  isFungible: () => isFungible,
+  parseAmount: () => parseAmount,
+  parseLsp8TokenId: () => parseLsp8TokenId,
+  parseUintTokenId: () => parseUintTokenId,
+  resolveAsset: () => resolveAsset
+});
 import { bytesToString, getAddress as getAddress2, hexToBytes, isHex as isHex2, pad, parseAbi as parseAbi2, stringToHex as stringToHex2 } from "./vendor-viem.mjs";
+function abiFor(std) {
+  switch (std) {
+    case "LSP7":
+      return LSP7_ABI();
+    case "LSP8":
+      return LSP8_ABI();
+    case "ERC20":
+      return ERC20_ABI;
+    case "ERC721":
+      return ERC721_ABI;
+    case "ERC1155":
+      return ERC1155_ABI;
+  }
+}
 function decodeUtf8(v) {
   if (typeof v !== "string" || v === "0x" || !isHex2(v)) return void 0;
   try {
@@ -2756,6 +2871,9 @@ async function resolveAsset(ctx, chainId, address, override = "auto") {
   }
   return info;
 }
+function isFungible(std) {
+  return std === "LSP7" || std === "ERC20";
+}
 function assetLabel(a) {
   return a.symbol ? `"${a.symbol.slice(0, 32)}" (${a.standard} ${a.address})` : `${a.standard} ${a.address}`;
 }
@@ -2809,7 +2927,7 @@ function parseUintTokenId(input) {
   if (v < 0n || v >= 1n << 256n) throw new UpError("BAD_ARGS", "--token-id must be a uint256");
   return v;
 }
-var ASSET_STANDARDS, lsp7, lsp8, LSP7_ABI, LSP8_ABI, ERC20_ABI, ERC721_ABI, ERC1155_ABI, LSP8_FORMATS;
+var ASSET_STANDARDS, lsp7, lsp8, LSP7_ABI, LSP8_ABI, ERC20_ABI, ERC721_ABI, ERC1155_ABI, LSP8_FORMATS, APPROVE_MODES;
 var init_assets2 = __esm({
   "src/tokens/assets.ts"() {
     init_errors();
@@ -2852,6 +2970,7 @@ var init_assets2 = __esm({
       "function safeTransferFrom(address from, address to, uint256 id, uint256 value, bytes data)"
     ]);
     LSP8_FORMATS = { 0: "Number", 1: "String", 2: "Address", 3: "Unique ID (bytes32)", 4: "Hash (bytes32)" };
+    APPROVE_MODES = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];
   }
 });
 
@@ -5107,8 +5226,8 @@ var init_profile_record = __esm({
 });
 
 // src/lsp/read.ts
-var read_exports = {};
-__export(read_exports, {
+var read_exports2 = {};
+__export(read_exports2, {
   assertRpcChainId: () => assertRpcChainId,
   ethCall: () => ethCall2,
   getBalance: () => getBalance,
@@ -7000,7 +7119,7 @@ async function deploymentCostWei(ctx, chainId, from) {
     const { planDeployment: planDeployment2, DEFAULT_IMPL_VERSION: DEFAULT_IMPL_VERSION2 } = await Promise.resolve().then(() => (init_lsp23(), lsp23_exports));
     const { getPreset: getPreset2, toBytes32: toBytes322 } = await Promise.resolve().then(() => (init_permissions(), permissions_exports));
     const { LSP: LSP2 } = await Promise.resolve().then(() => (init_registry(), registry_exports));
-    const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports));
+    const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports2));
     const salt = keccak25612(toHex2(`funding-estimate-${from}`));
     const factory = await hasCode2(ctx, chainId, LSP2.LSP23_FACTORY_V2) ? LSP2.LSP23_FACTORY_V2 : LSP2.LSP23_FACTORY;
     const plan = planDeployment2({ salt, controller: from, permissions: toBytes322(getPreset2("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION2, factory });
@@ -7905,7 +8024,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "d386aca76de6" : "source";
+var SOURCE = true ? "1347723de3f3" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -9735,8 +9854,8 @@ function decodeProfilePayload(payload) {
   const a = d.args ?? [];
   switch (d.functionName) {
     case "execute": {
-      const call3 = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
-      return { kind: "execute", totalValue: call3.value, targets: [call3.to], innerSelectors: [innerSel(call3.data)], calls: [call3], risk: "write", selector };
+      const call2 = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
+      return { kind: "execute", totalValue: call2.value, targets: [call2.to], innerSelectors: [innerSel(call2.data)], calls: [call2], risk: "write", selector };
     }
     case "executeBatch": {
       const [ops, tos, values, datas] = a;
@@ -13555,8 +13674,8 @@ defineVerb({
     else if (cfg.defaultChain) chainIds = [cfg.defaultChain];
     else throw new UpError("BAD_ARGS", "pass --chains: the relayer publishes no capability document");
     if (caps.supportedChainIds) {
-      const unsupported2 = chainIds.filter((c) => !caps.supportedChainIds.includes(c));
-      if (unsupported2.length) throw new UpError("BAD_ARGS", `relayer capabilities do not list chain(s) ${unsupported2.join(", ")} (supported: ${caps.supportedChainIds.join(", ")})`);
+      const unsupported = chainIds.filter((c) => !caps.supportedChainIds.includes(c));
+      if (unsupported.length) throw new UpError("BAD_ARGS", `relayer capabilities do not list chain(s) ${unsupported.join(", ")} (supported: ${caps.supportedChainIds.join(", ")})`);
     }
     if (caps.legacy && chainIds.length > 1) warnings.push("legacy relayer (no capability document): one base URL normally serves exactly one chain");
     if (profile === "lukso-live") warnings.push("LUKSO's live relayer only serves registered profiles; quota checks need a LUKSO account (JWT), which this skill does not use");
@@ -15733,6 +15852,18 @@ function codeHashMatches(address, hash) {
 init_detect();
 
 // src/abi/proxy.ts
+var proxy_exports = {};
+__export(proxy_exports, {
+  EIP1967_SLOTS: () => EIP1967_SLOTS,
+  ERC1822_SLOT: () => ERC1822_SLOT,
+  WELL_KNOWN_EXTENSION_SELECTORS: () => WELL_KNOWN_EXTENSION_SELECTORS,
+  dispatcherSelectors: () => dispatcherSelectors,
+  lsp17ExtensionKey: () => lsp17ExtensionKey,
+  lsp17Extensions: () => lsp17Extensions,
+  parseErc1167: () => parseErc1167,
+  resolveProxy: () => resolveProxy,
+  slotAddress: () => slotAddress
+});
 init_read();
 init_detect();
 import { getAddress as getAddress40 } from "./vendor-viem.mjs";
@@ -16553,18 +16684,18 @@ async function resolveCall(ctx, chainId, target, o) {
     hint: 'pass the full signature, e.g. --fn "transfer(address,uint256)", or an ABI with --abi; list known functions with: up abi functions <address>'
   });
 }
-function enforceTrustPolicy(ctx, call3, value, raw) {
-  const moving = valueMovingReason(call3.fn, value, raw.data);
-  const trusted = call3.trust !== "unknown" && isSignableTrust(call3.trust);
+function enforceTrustPolicy(ctx, call2, value, raw) {
+  const moving = valueMovingReason(call2.fn, value, raw.data);
+  const trusted = call2.trust !== "unknown" && isSignableTrust(call2.trust);
   let reason;
-  if (call3.trust === "guessed") reason = "the function was identified from a selector database guess";
-  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call3.trust}" (needs bundled/onchain/exact/partial/proxy)`;
+  if (call2.trust === "guessed") reason = "the function was identified from a selector database guess";
+  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call2.trust}" (needs bundled/onchain/exact/partial/proxy)`;
   if (!reason) return { requiresApproval: false };
   if (ctx.flags.dryRun) return { requiresApproval: true, reason };
   if (!ctx.flags.approval || ctx.flags.approval.trim().length < 3) {
     throw new UpError("ABI_UNTRUSTED", `human approval required: ${reason}`, {
       hint: 'show the human the decoded call, raw calldata and trust label below; if they approve, re-run with --approval "<their exact words>"',
-      details: { confirmation: { target: raw.to, value: value.toString(), call: call3.encoded.description, signature: call3.encoded.signature, calldata: raw.data, trust: call3.trust, abiSource: call3.source, warnings: call3.warnings } }
+      details: { confirmation: { target: raw.to, value: value.toString(), call: call2.encoded.description, signature: call2.encoded.signature, calldata: raw.data, trust: call2.trust, abiSource: call2.source, warnings: call2.warnings } }
     });
   }
   return { requiresApproval: true, reason };
@@ -17082,22 +17213,22 @@ defineVerb({
   async run(ctx, a) {
     const chainId = await chainOf(ctx, a);
     const target = checksum(a.address);
-    const call3 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
     const from = a.from === "profile" ? await ctx.profile(a.profile, chainId) : a.from ? checksum(a.from) : void 0;
     const block = /^\d+$/.test(String(a.block)) ? `0x${BigInt(a.block).toString(16)}` : String(a.block);
     let raw;
     try {
-      raw = await ethCall(ctx, chainId, target, call3.encoded.data, { from, block });
+      raw = await ethCall(ctx, chainId, target, call2.encoded.data, { from, block });
     } catch (e) {
-      throw new UpError("SIMULATION_REVERTED", `${call3.encoded.signature} reverted: ${e.message}`, { details: { calldata: call3.encoded.data } });
+      throw new UpError("SIMULATION_REVERTED", `${call2.encoded.signature} reverted: ${e.message}`, { details: { calldata: call2.encoded.data } });
     }
-    const warnings = [...call3.warnings];
-    if (!call3.readOnly) warnings.push(`${call3.encoded.signature} is ${call3.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
-    const outputs = call3.fn.outputs?.length ? decodeReturn(call3.fn, raw) : void 0;
+    const warnings = [...call2.warnings];
+    if (!call2.readOnly) warnings.push(`${call2.encoded.signature} is ${call2.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
+    const outputs = call2.fn.outputs?.length ? decodeReturn(call2.fn, raw) : void 0;
     return {
-      data: { chainId, target, function: call3.encoded.fragment, args: call3.encoded.args, trust: call3.trust, abiSource: call3.source, block, outputs, raw },
-      text: `${call3.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
-${trustNote(call3.trust)} (${call3.source})`,
+      data: { chainId, target, function: call2.encoded.fragment, args: call2.encoded.args, trust: call2.trust, abiSource: call2.source, block, outputs, raw },
+      text: `${call2.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
+${trustNote(call2.trust)} (${call2.source})`,
       warnings: warnings.length ? warnings : void 0
     };
   }
@@ -17114,32 +17245,32 @@ defineVerb({
     const profile = await ctx.profile(a.profile, chainId);
     const target = checksum(a.address);
     const value = parseNativeValue(a.value);
-    const call3 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
-    if (call3.readOnly) throw new UpError("BAD_ARGS", `${call3.encoded.signature} is ${call3.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
-    if (value > 0n && call3.trust !== "guessed" && call3.fn.stateMutability !== "payable") {
-      throw new UpError("BAD_ARGS", `${call3.encoded.signature} is not payable but --value is ${value} wei`);
+    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    if (call2.readOnly) throw new UpError("BAD_ARGS", `${call2.encoded.signature} is ${call2.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
+    if (value > 0n && call2.trust !== "guessed" && call2.fn.stateMutability !== "payable") {
+      throw new UpError("BAD_ARGS", `${call2.encoded.signature} is not payable but --value is ${value} wei`);
     }
-    const policy = enforceTrustPolicy(ctx, call3, value, { to: target, data: call3.encoded.data });
+    const policy = enforceTrustPolicy(ctx, call2, value, { to: target, data: call2.encoded.data });
     let symbol = "native";
     try {
       symbol = ctx.registry.chain(chainId).nativeSymbol;
     } catch {
     }
-    const description = `${target}.${call3.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call3.trust} via ${call3.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
-    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call3.encoded.data }], description }, a);
-    const warnings = [...call3.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : []];
+    const description = `${target}.${call2.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call2.trust} via ${call2.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
+    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call2.encoded.data }], description }, a);
+    const warnings = [...call2.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : []];
     return {
       data: {
         chainId,
         profile,
         target,
-        function: call3.encoded.fragment,
-        signature: call3.encoded.signature,
-        args: call3.encoded.args,
+        function: call2.encoded.fragment,
+        signature: call2.encoded.signature,
+        args: call2.encoded.args,
         value: value.toString(),
-        calldata: call3.encoded.data,
-        trust: call3.trust,
-        abiSource: call3.source,
+        calldata: call2.encoded.data,
+        trust: call2.trust,
+        abiSource: call2.source,
         approvalRequired: policy.requiresApproval,
         approvalReason: policy.reason,
         outcome
@@ -17201,485 +17332,11 @@ defineVerb({
 // src/tokens/verbs.ts
 init_verbs();
 init_errors();
-import { getAddress as getAddress45 } from "./vendor-viem.mjs";
+import { getAddress as getAddress43 } from "./vendor-viem.mjs";
 init_read();
 init_codec();
 init_assets2();
-
-// src/tokens/plan.ts
-init_errors();
-init_detect();
-import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress43, maxUint256, zeroAddress as zeroAddress7 } from "./vendor-viem.mjs";
-init_read();
-init_codec();
-init_assets2();
-function call2(to, abi2, functionName, args, value = 0n) {
-  const data = encodeFunctionData20({ abi: abi2, functionName, args });
-  const fn = abi2.find((x) => x.type === "function" && x.name === functionName && x.inputs.length === args.length);
-  return { exec: { operation: 0, to, value, data }, decoded: fn ? describeCall(fn, args) : `${functionName}(…)` };
-}
-async function inspectRecipient(ctx, chainId, to) {
-  const d = await detectStandards(ctx, chainId, to);
-  return { address: to, kind: d.kind, lsp1: supportsLsp1(d), isProfile: !!d.interfaces.LSP0ERC725Account, detection: d };
-}
-function decideForce(r, explicit) {
-  if (explicit !== void 0) {
-    if (!explicit && !r.lsp1) {
-      throw new UpError("BAD_ARGS", `--force false will revert: ${r.address} is ${r.kind === "contract" ? "a contract without LSP1 UniversalReceiver" : "an EOA"}`, {
-        hint: "force=false only works for recipients implementing LSP1 (e.g. Universal Profiles); use --force true to send anyway"
-      });
-    }
-    return { force: explicit, reason: explicit ? "force=true requested: any recipient accepted, no LSP1 check" : "force=false requested: recipient implements LSP1 and is notified" };
-  }
-  if (r.kind !== "contract") return { force: true, reason: `recipient is ${r.kind === "eoa" ? "an EOA" : "a delegated EOA"}: force=true is required (EOAs cannot implement LSP1)` };
-  if (r.lsp1) return { force: false, reason: `recipient implements LSP1${r.isProfile ? " (Universal Profile)" : ""}: force=false (safe; recipient is notified)` };
-  throw new UpError("BAD_ARGS", `recipient ${r.address} is a contract that does not implement LSP1 UniversalReceiver; the tokens could be stuck there`, {
-    hint: "double-check the recipient; if it can really handle the tokens, re-run with --force true"
-  });
-}
-async function hasExtension(ctx, chainId, account, selector) {
-  try {
-    return (await lsp17Extensions(ctx, chainId, account, [selector])).length > 0;
-  } catch {
-    return false;
-  }
-}
-async function planTransfer(ctx, chainId, profile, asset, o) {
-  const to = getAddress43(o.to);
-  if (to.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "recipient is the profile itself");
-  if (to === zeroAddress7) throw new UpError("BAD_ARGS", "refusing to transfer to the zero address (that is a burn)");
-  const data = o.data ?? "0x";
-  const label = assetLabel(asset);
-  const rcpt = await inspectRecipient(ctx, chainId, to);
-  const warnings = [...asset.warnings];
-  const details = { asset: asset.address, standard: asset.standard, recipient: to, recipientKind: rcpt.kind, recipientIsProfile: rcpt.isProfile, recipientLsp1: rcpt.lsp1 };
-  switch (asset.standard) {
-    case "LSP7": {
-      const amount = parseAmount(o.amount, asset.decimals, o.raw);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: LSP7_ABI(), functionName: "balanceOf", args: [profile] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance: profile holds ${formatAmount(bal, asset.decimals)}, transfer needs ${formatAmount(amount, asset.decimals)}`, { details: { balance: bal, amount } });
-      const f = decideForce(rcpt, o.force);
-      warnings.push(f.reason);
-      const c = call2(asset.address, LSP7_ABI(), "transfer", [profile, to, amount, f.force, data]);
-      Object.assign(details, { amount: amount.toString(), amountFormatted: formatAmount(amount, asset.decimals), decimals: asset.decimals, force: f.force });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${formatAmount(amount, asset.decimals)} ${label} from ${profile} to ${to} (force=${f.force})`, warnings, details };
-    }
-    case "LSP8": {
-      const tokenId = parseLsp8TokenId(o.tokenId, asset.tokenIdFormat);
-      const owner = await tryRead(ctx, chainId, { address: asset.address, abi: LSP8_ABI(), functionName: "tokenOwnerOf", args: [tokenId] });
-      if (!owner.ok) throw new UpError("BAD_ARGS", `token id ${tokenId} does not exist on ${asset.address}`, { details: { error: owner.error } });
-      if (owner.value.toLowerCase() !== profile.toLowerCase()) throw new UpError("BAD_ARGS", `token id ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} is owned by ${owner.value}, not by the profile`);
-      const f = decideForce(rcpt, o.force);
-      warnings.push(f.reason);
-      const c = call2(asset.address, LSP8_ABI(), "transfer", [profile, to, tokenId, f.force, data]);
-      Object.assign(details, { tokenId, tokenIdReadable: formatLsp8TokenId(tokenId, asset.tokenIdFormat), force: f.force });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} from ${profile} to ${to} (force=${f.force})`, warnings, details };
-    }
-    case "ERC20": {
-      if (o.force !== void 0) warnings.push("--force has no meaning for ERC-20 and was ignored");
-      const amount = parseAmount(o.amount, asset.decimals, o.raw);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: ERC20_ABI, functionName: "balanceOf", args: [profile] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance: profile holds ${formatAmount(bal, asset.decimals)}, transfer needs ${formatAmount(amount, asset.decimals)}`, { details: { balance: bal, amount } });
-      if (rcpt.kind === "contract" && !rcpt.isProfile) warnings.push("recipient is a contract: ERC-20 has no receiver hook, tokens sent to a contract that cannot move them are lost");
-      const c = call2(asset.address, ERC20_ABI, "transfer", [to, amount]);
-      Object.assign(details, { amount: amount.toString(), amountFormatted: formatAmount(amount, asset.decimals), decimals: asset.decimals });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${formatAmount(amount, asset.decimals)} ${label} from ${profile} to ${to}`, warnings, details };
-    }
-    case "ERC721": {
-      const id = parseUintTokenId(o.tokenId);
-      const owner = await tryRead(ctx, chainId, { address: asset.address, abi: ERC721_ABI, functionName: "ownerOf", args: [id] });
-      if (!owner.ok) throw new UpError("BAD_ARGS", `token id ${id} does not exist on ${asset.address}`);
-      if (owner.value.toLowerCase() !== profile.toLowerCase()) throw new UpError("BAD_ARGS", `token id ${id} is owned by ${owner.value}, not by the profile`);
-      const safe2 = o.safe ?? true;
-      if (safe2 && rcpt.kind === "contract") {
-        if (rcpt.isProfile) {
-          if (!await hasExtension(ctx, chainId, to, "0x150b7a02")) {
-            throw new UpError("BAD_ARGS", `safeTransferFrom to Universal Profile ${to} will revert: it has no onERC721Received LSP17 extension (ERCTokenCallbacks) registered`, {
-              hint: "ask the recipient to register the ERCTokenCallbacks extension, or use --safe false (transferFrom, no receiver check)"
-            });
-          }
-          warnings.push("recipient Universal Profile has the onERC721Received extension: safeTransferFrom will succeed");
-        } else warnings.push("recipient is a contract: safeTransferFrom reverts unless it implements onERC721Received");
-      }
-      if (!safe2) warnings.push("transferFrom skips the ERC-721 receiver check: a contract recipient that cannot handle NFTs would lock the token");
-      if (o.force !== void 0) warnings.push("--force has no meaning for ERC-721 and was ignored");
-      const c = safe2 ? call2(asset.address, ERC721_ABI, "safeTransferFrom", [profile, to, id, data]) : call2(asset.address, ERC721_ABI, "transferFrom", [profile, to, id]);
-      Object.assign(details, { tokenId: id.toString(), method: safe2 ? "safeTransferFrom" : "transferFrom" });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${label} token #${id} from ${profile} to ${to} via ${safe2 ? "safeTransferFrom" : "transferFrom"}`, warnings, details };
-    }
-    case "ERC1155": {
-      const id = parseUintTokenId(o.tokenId);
-      const amount = parseAmount(o.amount ?? "1", 0, true);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: ERC1155_ABI, functionName: "balanceOf", args: [profile, id] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance of id ${id}: profile holds ${bal}, transfer needs ${amount}`);
-      if (rcpt.kind === "contract") {
-        if (rcpt.isProfile && !await hasExtension(ctx, chainId, to, "0xf23a6e61")) {
-          throw new UpError("BAD_ARGS", `ERC-1155 transfer to Universal Profile ${to} will revert: it has no onERC1155Received LSP17 extension (ERCTokenCallbacks) registered`, {
-            hint: "ask the recipient to register the ERCTokenCallbacks extension first"
-          });
-        }
-        if (!rcpt.isProfile) warnings.push("recipient is a contract: ERC-1155 transfers revert unless it implements onERC1155Received");
-      }
-      const c = call2(asset.address, ERC1155_ABI, "safeTransferFrom", [profile, to, id, amount, data]);
-      Object.assign(details, { tokenId: id.toString(), amount: amount.toString() });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${amount} × ${label} id ${id} from ${profile} to ${to}`, warnings, details };
-    }
-  }
-}
-async function planNativeTransfer(ctx, chainId, profile, nativeSymbol3, o) {
-  const to = getAddress43(o.to);
-  if (to.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "recipient is the profile itself");
-  const value = parseAmount(o.amount, 18, o.raw);
-  if (value === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-  const bal = BigInt(await ctx.rpc.request(chainId, "eth_getBalance", [profile, "latest"]));
-  if (bal < value) throw new UpError("BAD_ARGS", `insufficient ${nativeSymbol3}: profile holds ${formatAmount(bal, 18)}, transfer needs ${formatAmount(value, 18)}`, { details: { balance: bal, value } });
-  const rcpt = await inspectRecipient(ctx, chainId, to);
-  const warnings = [];
-  if (rcpt.kind === "contract" && !rcpt.isProfile) warnings.push("recipient is a contract: the transfer reverts if it does not accept native value");
-  return {
-    calls: [{ operation: 0, to, value, data: "0x" }],
-    decoded: `native transfer of ${value} wei`,
-    description: `send ${formatAmount(value, 18)} ${nativeSymbol3} from ${profile} to ${to}`,
-    warnings,
-    details: { native: true, symbol: nativeSymbol3, recipient: to, value: value.toString(), valueFormatted: formatAmount(value, 18), recipientKind: rcpt.kind }
-  };
-}
-var APPROVE_MODES = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];
-function unsupported(asset, mode) {
-  return new UpError("BAD_ARGS", `mode "${mode}" is not available for ${asset.standard}`, {
-    hint: asset.standard === "LSP7" ? "LSP7 modes: authorize, revoke, increase, decrease" : asset.standard === "LSP8" ? "LSP8 modes: authorize, revoke (per --token-id)" : asset.standard === "ERC20" ? "ERC-20 modes: authorize (approve), revoke (approve 0)" : asset.standard === "ERC721" ? "ERC-721 modes: authorize/revoke with --token-id, all/revoke-all for every token" : "ERC-1155 modes: all (setApprovalForAll true), revoke-all"
-  });
-}
-async function planApprove(ctx, chainId, profile, asset, o) {
-  const op = getAddress43(o.operator);
-  if (op === zeroAddress7) throw new UpError("BAD_ARGS", "operator must not be the zero address");
-  if (op.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "the profile cannot be its own operator");
-  const data = o.data ?? "0x";
-  const label = assetLabel(asset);
-  const warnings = [...asset.warnings];
-  const details = { asset: asset.address, standard: asset.standard, operator: op, mode: o.mode };
-  const amountOf = () => {
-    if (o.unlimited) {
-      warnings.push(`UNLIMITED approval: ${op} will be able to move ALL of the profile's ${label} now and in the future, until revoked`);
-      return maxUint256;
-    }
-    const v = parseAmount(o.amount, asset.decimals, o.raw);
-    details.amount = v.toString();
-    details.amountFormatted = formatAmount(v, asset.decimals);
-    return v;
-  };
-  const opDet = await detectStandards(ctx, chainId, op);
-  details.operatorKind = opDet.kind;
-  const plan = (c, description) => ({ calls: [c.exec], decoded: c.decoded, description, warnings, details });
-  switch (asset.standard) {
-    case "LSP7": {
-      if (o.mode === "authorize") {
-        const amt = amountOf();
-        if (amt === 0n) throw new UpError("BAD_ARGS", "use --mode revoke to remove an operator");
-        warnings.push(`${op} may transfer up to ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label} out of the profile`);
-        return plan(call2(asset.address, LSP7_ABI(), "authorizeOperator", [op, amt, data]), `authorize ${op} as operator for ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, LSP7_ABI(), "revokeOperator", [op, profile, !!o.notify, data]), `revoke operator ${op} on ${label}${o.notify ? " (notify)" : ""}`);
-      if (o.mode === "increase") {
-        const amt = amountOf();
-        return plan(call2(asset.address, LSP7_ABI(), "increaseAllowance", [op, amt, data]), `increase ${op}'s allowance on ${label} by ${formatAmount(amt, asset.decimals)}`);
-      }
-      if (o.mode === "decrease") {
-        const amt = amountOf();
-        return plan(call2(asset.address, LSP7_ABI(), "decreaseAllowance", [op, profile, amt, data]), `decrease ${op}'s allowance on ${label} by ${formatAmount(amt, asset.decimals)}`);
-      }
-      throw unsupported(asset, o.mode);
-    }
-    case "LSP8": {
-      const tokenId = parseLsp8TokenId(o.tokenId, asset.tokenIdFormat);
-      details.tokenId = tokenId;
-      if (o.mode === "authorize") {
-        warnings.push(`${op} may transfer token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} out of the profile`);
-        return plan(call2(asset.address, LSP8_ABI(), "authorizeOperator", [op, tokenId, data]), `authorize ${op} as operator of ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, LSP8_ABI(), "revokeOperator", [op, tokenId, !!o.notify, data]), `revoke operator ${op} on ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)}`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC20": {
-      if (o.mode === "authorize") {
-        const amt = amountOf();
-        const cur = await tryRead(ctx, chainId, { address: asset.address, abi: ERC20_ABI, functionName: "allowance", args: [profile, op] });
-        if (cur.ok && cur.value > 0n && amt > 0n) warnings.push(`existing allowance ${formatAmount(cur.value, asset.decimals)} is replaced; some tokens (e.g. USDT) require setting it to 0 first (--mode revoke)`);
-        return plan(call2(asset.address, ERC20_ABI, "approve", [op, amt]), `approve ${op} to spend ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, ERC20_ABI, "approve", [op, 0n]), `revoke ${op}'s allowance on ${label} (approve 0)`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC721": {
-      if (o.mode === "authorize" || o.mode === "revoke") {
-        const id = parseUintTokenId(o.tokenId);
-        details.tokenId = id.toString();
-        const target = o.mode === "authorize" ? op : zeroAddress7;
-        return plan(call2(asset.address, ERC721_ABI, "approve", [target, id]), o.mode === "authorize" ? `approve ${op} for ${label} token #${id}` : `clear the approval of ${label} token #${id}`);
-      }
-      if (o.mode === "all") {
-        warnings.push(`setApprovalForAll lets ${op} move EVERY token of ${label} the profile holds, now and in the future`);
-        return plan(call2(asset.address, ERC721_ABI, "setApprovalForAll", [op, true]), `approve ${op} for ALL ${label} tokens`);
-      }
-      if (o.mode === "revoke-all") return plan(call2(asset.address, ERC721_ABI, "setApprovalForAll", [op, false]), `revoke ${op}'s approval for all ${label} tokens`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC1155": {
-      if (o.mode === "all" || o.mode === "authorize") {
-        warnings.push(`setApprovalForAll lets ${op} move EVERY token id of ${label} the profile holds (ERC-1155 has no per-id approval)`);
-        return plan(call2(asset.address, ERC1155_ABI, "setApprovalForAll", [op, true]), `approve ${op} for ALL ${label} token ids`);
-      }
-      if (o.mode === "revoke" || o.mode === "revoke-all") return plan(call2(asset.address, ERC1155_ABI, "setApprovalForAll", [op, false]), `revoke ${op}'s approval for all ${label} token ids`);
-      throw unsupported(asset, o.mode);
-    }
-  }
-}
-
-// src/tokens/verbs.ts
 init_metadata();
-
-// src/tokens/holdings.ts
-init_assets();
-init_http();
-init_read();
-init_detect();
-init_signature();
-init_assets2();
-import { getAddress as getAddress44, pad as pad5 } from "./vendor-viem.mjs";
-import { encodeArrayKey as encodeArrayKey3 } from "./vendor-erc725.mjs";
-var LSP5_ARRAY_KEY = "0x6460ee3c0aac563ccbf76d6e1d07bada78e3a9514e6382b736ed3f478ab7b90b";
-var LSP5_MAP_PREFIX = "0x812c4334633eb816c80d0000";
-var STD_BY_INTERFACE = /* @__PURE__ */ new Map();
-for (const id of INTERFACE_IDS.LSP7DigitalAsset) STD_BY_INTERFACE.set(id, "LSP7");
-for (const id of INTERFACE_IDS.LSP8IdentifiableDigitalAsset) STD_BY_INTERFACE.set(id, "LSP8");
-for (const id of INTERFACE_IDS.ERC721) STD_BY_INTERFACE.set(id, "ERC721");
-for (const id of INTERFACE_IDS.ERC1155) STD_BY_INTERFACE.set(id, "ERC1155");
-function lsp5MapKey(asset) {
-  return `${LSP5_MAP_PREFIX}${asset.slice(2).toLowerCase()}`;
-}
-async function readLsp5(ctx, chainId, holder, max = 200) {
-  const len = await tryRead(ctx, chainId, { address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [LSP5_ARRAY_KEY] });
-  if (!len.ok) return { supported: false, total: 0, entries: [] };
-  const total = len.value === "0x" ? 0 : Number(BigInt(len.value));
-  const n = Math.min(total, max);
-  if (n === 0) return { supported: true, total, entries: [] };
-  const items = await readMany(
-    ctx,
-    chainId,
-    Array.from({ length: n }, (_, i) => ({ address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [encodeArrayKey3(LSP5_ARRAY_KEY, i)] }))
-  );
-  const assets = items.map((r) => r.ok && typeof r.value === "string" && /^0x[0-9a-fA-F]{40}$/.test(r.value) ? getAddress44(r.value) : void 0).filter((x) => !!x);
-  const maps = await readMany(
-    ctx,
-    chainId,
-    assets.map((a) => ({ address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [lsp5MapKey(a)] }))
-  );
-  const entries = assets.map((asset, i) => {
-    const m = maps[i];
-    let lsp5;
-    let standard2;
-    if (m.ok && typeof m.value === "string" && m.value.length === 42) {
-      const interfaceId = m.value.slice(0, 10).toLowerCase();
-      lsp5 = { interfaceId, index: Number(BigInt(`0x${m.value.slice(10)}`)) };
-      standard2 = STD_BY_INTERFACE.get(interfaceId);
-    }
-    return { asset, standard: standard2, lsp5 };
-  });
-  return { supported: true, total, entries };
-}
-function envioEndpoint(chainId) {
-  const e = assetJson("registry", "protocols.json").indexers?.envioLukso ?? {};
-  if (!e.chains?.includes(chainId)) return void 0;
-  return chainId === 4201 ? e.testnet : e.url;
-}
-var ENVIO_QUERY = `query Holdings($holder: String!, $limit: Int!, $offset: Int!) {
-  Hold(where: {profile_id: {_eq: $holder}, balance: {_gt: "0"}}, limit: $limit, offset: $offset, order_by: {id: asc}) {
-    asset_id baseAsset_id token_id balance updatedBlockNumber
-    asset { id lsp4TokenName lsp4TokenSymbol decimals standard }
-    baseAsset { id lsp4TokenName lsp4TokenSymbol decimals standard }
-  }
-  chain_metadata { chain_id latest_processed_block }
-}`;
-function envioStandard(s) {
-  const v = String(s ?? "");
-  if (/LSP7/i.test(v)) return "LSP7";
-  if (/LSP8/i.test(v)) return "LSP8";
-  return void 0;
-}
-async function envioHoldings(endpoint, holder, opts = {}) {
-  const byAsset = /* @__PURE__ */ new Map();
-  let head;
-  const limit = 200;
-  for (let page2 = 0; page2 < (opts.pages ?? 5); page2++) {
-    const r = await httpJson(endpoint, { fetch: opts.fetch, method: "POST", body: JSON.stringify({ query: ENVIO_QUERY, variables: { holder: holder.toLowerCase(), limit, offset: page2 * limit } }), label: "Envio indexer" });
-    if (r.status !== 200 || !r.body || r.body.errors) throw new Error(`Envio: ${r.status !== 200 ? `HTTP ${r.status}` : JSON.stringify(r.body?.errors ?? "no body").slice(0, 200)}`);
-    const holds = r.body.data?.Hold ?? [];
-    head ??= r.body.data?.chain_metadata?.[0]?.latest_processed_block;
-    for (const h of holds) {
-      const assetId = h.baseAsset_id ?? h.asset_id ?? (typeof h.token_id === "string" ? h.token_id.split("-")[0] : void 0);
-      if (!assetId || !/^0x[0-9a-fA-F]{40}$/.test(assetId)) continue;
-      const meta = h.baseAsset ?? h.asset ?? {};
-      const key = assetId.toLowerCase();
-      const e = byAsset.get(key) ?? { asset: getAddress44(assetId), standard: envioStandard(meta.standard), name: meta.lsp4TokenName ?? void 0, symbol: meta.lsp4TokenSymbol ?? void 0, decimals: typeof meta.decimals === "number" ? meta.decimals : void 0 };
-      const tokenId = typeof h.token_id === "string" && h.token_id.includes("-") ? h.token_id.split("-")[1] : void 0;
-      if (tokenId) (e.tokenIds ??= []).push(tokenId);
-      else e.balance = String(h.balance);
-      byAsset.set(key, e);
-    }
-    if (holds.length < limit) break;
-  }
-  return { entries: [...byAsset.values()], head };
-}
-function blockscoutStandard(t) {
-  switch (String(t ?? "").toUpperCase()) {
-    case "ERC-20":
-      return "ERC20";
-    case "ERC-721":
-      return "ERC721";
-    case "ERC-1155":
-      return "ERC1155";
-    case "LSP7":
-      return "LSP7";
-    case "LSP8":
-      return "LSP8";
-    default:
-      return void 0;
-  }
-}
-function blockscoutBases(chain) {
-  if (!chain) return [];
-  return [...new Set(chain.explorers.filter((e) => e.family === "blockscout").map((e) => (e.apiBase ? e.apiBase.replace(/\/api\/?$/, "") : e.url).replace(/\/+$/, "")))];
-}
-async function blockscoutHoldings(base, holder, opts = {}) {
-  const byAsset = /* @__PURE__ */ new Map();
-  let query = "";
-  for (let page2 = 0; page2 < (opts.pages ?? 4); page2++) {
-    const r = await httpJson(`${base}/api/v2/addresses/${holder}/tokens${query}`, { fetch: opts.fetch, label: `blockscout:${new URL(base).host}` });
-    if (r.status === 404) break;
-    if (r.status !== 200 || !Array.isArray(r.body?.items)) throw new Error(`Blockscout: HTTP ${r.status}`);
-    for (const it of r.body.items) {
-      const addr2 = it?.token?.address_hash ?? it?.token?.address;
-      if (typeof addr2 !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(addr2)) continue;
-      const key = addr2.toLowerCase();
-      const dec = it.token.decimals !== null && it.token.decimals !== void 0 && /^\d+$/.test(String(it.token.decimals)) ? Number(it.token.decimals) : void 0;
-      const e = byAsset.get(key) ?? { asset: getAddress44(addr2), standard: blockscoutStandard(it.token.type), name: it.token.name ?? void 0, symbol: it.token.symbol ?? void 0, decimals: dec };
-      if (it.token_id !== null && it.token_id !== void 0) (e.tokenIds ??= []).push(String(it.token_id));
-      else if (it.value !== void 0 && it.value !== null) e.balance = String(it.value);
-      byAsset.set(key, e);
-    }
-    const next = r.body.next_page_params;
-    if (!next || typeof next !== "object") break;
-    query = "?" + new URLSearchParams(Object.entries(next).map(([k, v]) => [k, String(v)])).toString();
-  }
-  return [...byAsset.values()];
-}
-function transferEvents() {
-  const pick = (abi2, std) => abi2.filter((x) => x.type === "event" && x.name === "Transfer").map((ev) => {
-    const indexed = ev.inputs.filter((i) => i.indexed);
-    const toIdx = indexed.findIndex((i) => i.name === "to" || i.name === "recipient");
-    return { std, topic0: topicOf(ev), toTopic: toIdx + 1, topicCount: indexed.length + 1 };
-  }).filter((x) => x.toTopic > 0);
-  const erc = [
-    { std: "ERC20", topic0: topicOf(ERC20_TRANSFER), toTopic: 2, topicCount: 3 },
-    { std: "ERC721", topic0: topicOf(ERC20_TRANSFER), toTopic: 2, topicCount: 4 }
-  ];
-  return [...erc, ...pick(LSP7_ABI(), "LSP7"), ...pick(LSP8_ABI(), "LSP8")];
-}
-var ERC20_TRANSFER = {
-  type: "event",
-  name: "Transfer",
-  inputs: [
-    { name: "from", type: "address", indexed: true },
-    { name: "to", type: "address", indexed: true },
-    { name: "value", type: "uint256", indexed: false }
-  ]
-};
-async function logScanHoldings(ctx, chainId, holder, blocks) {
-  const latest = Number(BigInt(await ctx.rpc.request(chainId, "eth_blockNumber", [])));
-  const fromBlock = Math.max(0, latest - Math.max(1, blocks) + 1);
-  const holderTopic = pad5(holder.toLowerCase(), { size: 32 });
-  const evs = transferEvents();
-  const byAsset = /* @__PURE__ */ new Map();
-  const errors = [];
-  const CHUNK = 2e3;
-  const queries = [...new Map(evs.map((e) => [`${e.topic0}:${e.toTopic}`, e])).values()];
-  for (const q3 of queries) {
-    for (let start = fromBlock; start <= latest; start += CHUNK) {
-      const end = Math.min(latest, start + CHUNK - 1);
-      const topics = [q3.topic0];
-      for (let i = 1; i < q3.toTopic; i++) topics.push(null);
-      topics.push(holderTopic);
-      let logs = [];
-      try {
-        logs = await ctx.rpc.request(chainId, "eth_getLogs", [{ fromBlock: `0x${start.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics }]);
-      } catch (e) {
-        errors.push(`blocks ${start}-${end}: ${e.message}`);
-        continue;
-      }
-      for (const l of logs ?? []) {
-        const match = evs.find((e) => e.topic0 === l.topics[0]?.toLowerCase() && e.toTopic === q3.toTopic && e.topicCount === l.topics.length);
-        if (!match || !/^0x[0-9a-fA-F]{40}$/.test(l.address)) continue;
-        const key = l.address.toLowerCase();
-        if (!byAsset.has(key)) byAsset.set(key, { asset: getAddress44(l.address), standard: match.std });
-      }
-    }
-  }
-  return { entries: [...byAsset.values()], fromBlock, toBlock: latest, errors };
-}
-async function verifyBalances(ctx, chainId, holder, entries, max = 100) {
-  const todo = entries.filter((e) => e.standard && e.standard !== "ERC1155").slice(0, max);
-  const reqs = todo.map((e) => ({ address: e.asset, abi: e.standard === "LSP7" ? LSP7_ABI() : e.standard === "LSP8" ? LSP8_ABI() : e.standard === "ERC721" ? ERC721_ABI : ERC20_ABI, functionName: "balanceOf", args: [holder] }));
-  const res = await readMany(ctx, chainId, reqs);
-  const decimalsNeeded = todo.filter((e) => (e.standard === "LSP7" || e.standard === "ERC20") && e.decimals === void 0);
-  const decs = await readMany(ctx, chainId, decimalsNeeded.map((e) => ({ address: e.asset, abi: ERC20_ABI, functionName: "decimals" })));
-  decimalsNeeded.forEach((e, i) => {
-    if (decs[i].ok) e.decimals = Number(decs[i].value);
-  });
-  const lsp82 = todo.filter((e) => e.standard === "LSP8");
-  const ids = await readMany(ctx, chainId, lsp82.map((e) => ({ address: e.asset, abi: LSP8_ABI(), functionName: "tokenIdsOf", args: [holder] })));
-  lsp82.forEach((e, i) => {
-    if (ids[i].ok) e.tokenIds = ids[i].value.slice(0, 100).map(String);
-  });
-  todo.forEach((e, i) => {
-    const r = res[i];
-    if (!r.ok) {
-      e.flags.push("balance-unreadable");
-      return;
-    }
-    const v = BigInt(r.value);
-    e.balance = v.toString();
-    e.verifiedOnchain = true;
-    if (e.decimals !== void 0 && (e.standard === "LSP7" || e.standard === "ERC20")) e.balanceFormatted = formatAmount(v, e.decimals);
-    if (v === 0n) e.flags.push("zero-balance-now");
-  });
-}
-function mergeEntries(lists) {
-  const map = /* @__PURE__ */ new Map();
-  for (const { source, entries } of lists) {
-    for (const e of entries) {
-      const key = e.asset.toLowerCase();
-      const cur = map.get(key);
-      if (!cur) {
-        map.set(key, { ...e, sources: [source], verifiedOnchain: false, flags: [] });
-        continue;
-      }
-      if (!cur.sources.includes(source)) cur.sources.push(source);
-      cur.standard ??= e.standard;
-      cur.name ??= e.name;
-      cur.symbol ??= e.symbol;
-      cur.decimals ??= e.decimals;
-      cur.lsp5 ??= e.lsp5;
-      cur.balance ??= e.balance;
-      if (e.tokenIds?.length) cur.tokenIds = [.../* @__PURE__ */ new Set([...cur.tokenIds ?? [], ...e.tokenIds])];
-    }
-  }
-  return [...map.values()];
-}
-
-// src/tokens/verbs.ts
 var STANDARD_PARAM = { name: "standard", type: "string", description: "Force the token standard instead of detecting it (cross-checked).", enum: ["auto", ...ASSET_STANDARDS], default: "auto" };
 var TOKEN_ID_PARAM = { name: "token-id", type: "string", description: "NFT token id: LSP8 bytes32 (or number/address/text per the LSP8TokenIdFormat), ERC-721/1155 uint256." };
 var HOLDER_PARAM = { name: "holder", type: "string", description: "Address or alias to inspect (default: the active profile)." };
@@ -17849,12 +17506,12 @@ defineVerb({
     const data = requireHex(a.data ?? "0x", "--data");
     if (a.native) {
       if (a.asset) throw new UpError("BAD_ARGS", "pass either an asset or --native, not both");
-      const plan2 = await planNativeTransfer(ctx, chainId, profile, nativeSymbol2(ctx, chainId), { to, amount: a.amount, raw: a.raw });
+      const plan2 = await (await import("./tokens.mjs")).planNativeTransfer(ctx, chainId, profile, nativeSymbol2(ctx, chainId), { to, amount: a.amount, raw: a.raw });
       return executePlan(ctx, a, chainId, profile, plan2, "native-transfer");
     }
     if (!a.asset) throw new UpError("BAD_ARGS", "pass the token contract, or --native for the native coin");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
+    const plan = await (await import("./tokens.mjs")).planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
     return executePlan(ctx, a, chainId, profile, plan, "transfer", asset);
   }
 });
@@ -17882,7 +17539,7 @@ defineVerb({
     const operator = await ctx.resolveAddress(String(a.operator));
     if (a.unlimited && a.amount !== void 0) throw new UpError("BAD_ARGS", "pass either --amount or --unlimited");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
+    const plan = await (await import("./tokens.mjs")).planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
     return executePlan(ctx, a, chainId, profile, plan, `approve:${a.mode}`, asset);
   }
 });
@@ -17910,7 +17567,7 @@ defineVerb({
         const amounts = await readMany(ctx, chainId, ops.map((op) => ({ address: asset.address, abi: LSP7_ABI(), functionName: "authorizedAmountFor", args: [op, holder] })));
         const list = ops.map((op, i) => {
           const v = amounts[i].ok ? BigInt(amounts[i].value) : void 0;
-          return { operator: getAddress45(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
+          return { operator: getAddress43(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
         });
         return { data: { ...base, operators: list }, text: list.length ? list.map((o) => `${o.operator}: ${o.allowanceFormatted ?? "?"} ${assetLabel(asset)}`).join("\n") : `no operators for ${holder} on ${assetLabel(asset)}` };
       }
@@ -17922,7 +17579,7 @@ defineVerb({
           return { data: { ...base, tokenId: id, operator, isOperator: ok }, text: `${operator} is ${ok ? "" : "NOT "}an operator of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}` };
         }
         const ops = await readOk(ctx, chainId, asset.address, LSP8_ABI(), "getOperatorsOf", [id]);
-        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress45(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
+        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress43(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
       }
       case "ERC20": {
         if (!operator) throw new UpError("BAD_ARGS", "ERC-20 allowances cannot be enumerated on-chain: pass --operator <spender>");
@@ -17936,7 +17593,7 @@ defineVerb({
         if (a["token-id"] !== void 0) {
           const id = parseUintTokenId(a["token-id"]);
           const ap = await readOk(ctx, chainId, asset.address, ERC721_ABI, "getApproved", [id]);
-          Object.assign(out, { tokenId: id.toString(), approved: getAddress45(ap) });
+          Object.assign(out, { tokenId: id.toString(), approved: getAddress43(ap) });
           lines.push(`token #${id} approved: ${ap}`);
         }
         if (operator) {
@@ -17970,6 +17627,7 @@ defineVerb({
     { name: "offline", type: "boolean", description: "Skip HTTP indexers (on-chain sources only)." }
   ],
   async run(ctx, a) {
+    const { blockscoutBases, blockscoutHoldings, envioEndpoint, envioHoldings, logScanHoldings, mergeEntries, readLsp5, verifyBalances } = await import("./tokens.mjs");
     const chainId = await chainOf(ctx, a);
     const holder = await holderOf(ctx, a, chainId);
     let chain;
@@ -18080,14 +17738,14 @@ init_assets();
 init_errors();
 init_bundled();
 init_read();
-import { encodeFunctionData as encodeFunctionData21, getAddress as getAddress46 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress44 } from "./vendor-viem.mjs";
 init_read();
 var abi;
 var LSP26_ABI = () => abi ??= bundledAbi("LSP26FollowerSystem");
 function lsp26Registry() {
   const p = assetJson("registry", "protocols.json").protocols?.lsp26FollowerSystem;
   if (!p?.address) throw new UpError("INTERNAL", "protocols.json has no lsp26FollowerSystem entry");
-  return { address: getAddress46(p.address), chains: p.chains, absentOn: p.absentOn };
+  return { address: getAddress44(p.address), chains: p.chains, absentOn: p.absentOn };
 }
 function chainName3(ctx, id) {
   try {
@@ -18139,10 +17797,10 @@ async function page(ctx, chainId, lsp26, addr2, kind, total, start, limit) {
   if (s >= total) return [];
   const end = s + BigInt(limit) > total ? total : s + BigInt(limit);
   const list = await read(ctx, chainId, { address: lsp26, abi: LSP26_ABI(), functionName: kind === "followers" ? "getFollowersByIndex" : "getFollowsByIndex", args: [addr2, s, end] });
-  return list.map((x) => getAddress46(x));
+  return list.map((x) => getAddress44(x));
 }
 function encodeFollow(fn, arg) {
-  return encodeFunctionData21({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
+  return encodeFunctionData20({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
 }
 
 // src/social/verbs.ts
@@ -18311,7 +17969,7 @@ __export(qr_exports, {
 });
 init_png();
 import QRCode from "./vendor-qrcode.mjs";
-import { getAddress as getAddress47, isAddress as isAddress18 } from "./vendor-viem.mjs";
+import { getAddress as getAddress45, isAddress as isAddress18 } from "./vendor-viem.mjs";
 function qrMatrix(text, errorCorrectionLevel = "M") {
   if (!text) throw new Error("QR text is empty");
   const q3 = QRCode.create(text, { errorCorrectionLevel });
@@ -18374,7 +18032,7 @@ function parseQrText(text, size4, opts = {}) {
 }
 function checksummed(a, what) {
   if (!isAddress18(a, { strict: false })) throw new Error(`invalid ${what} address: ${a}`);
-  return getAddress47(a);
+  return getAddress45(a);
 }
 function nonNegative(v, what) {
   if (v < 0n) throw new Error(`${what} must not be negative`);
@@ -18943,7 +18601,7 @@ defineVerb({
 init_verbs();
 init_home();
 init_profile_record();
-import { getAddress as getAddress48, isAddress as isAddress19 } from "./vendor-viem.mjs";
+import { getAddress as getAddress46, isAddress as isAddress19 } from "./vendor-viem.mjs";
 import { readdir as readdir2 } from "node:fs/promises";
 
 // src/core/safe-text.ts
@@ -18991,7 +18649,7 @@ function controllerText(cfg) {
     perChain = chainControllerList(cfg).map((c) => ({ chainId: c.chainId, address: c.address, backend: c.backend }));
   } catch {
   }
-  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress48(cfg.controller.address), backend: cfg.controller.backend } : null;
+  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress46(cfg.controller.address), backend: cfg.controller.backend } : null;
   return { default: def, perChain };
 }
 defineVerb({
@@ -19009,9 +18667,9 @@ defineVerb({
     const states = await collectProfiles(ctx, cfg, warnings, { damaged: "warn" });
     const names = (await readdir2(paths.profiles(ctx.home)).catch(() => [])).filter((n) => /^0x[0-9a-fA-F]{40}\.json$/.test(n));
     const identities = /* @__PURE__ */ new Map();
-    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress48(n.slice(0, 42)));
-    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress48(cfg.defaultProfile));
-    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress48(cfg.defaultProfile) : null;
+    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress46(n.slice(0, 42)));
+    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress46(cfg.defaultProfile));
+    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress46(cfg.defaultProfile) : null;
     const aliasOf = (a) => Object.entries(cfg.aliases ?? {}).find(([, v]) => typeof v === "string" && same(v, a))?.[0];
     const ordered = [...identities.values()].sort((a, b) => defaultProfile && same(a, defaultProfile) ? -1 : defaultProfile && same(b, defaultProfile) ? 1 : a.localeCompare(b));
     const profiles = [];
@@ -19403,7 +19061,13 @@ async function runMcpServer() {
 init_verbs();
 
 // app.ts
+init_codec();
+init_detect();
+init_http();
+init_read();
+init_signature();
 init_registry();
+init_assets();
 init_errors();
 init_home();
 init_json();
@@ -19422,34 +19086,43 @@ init_read2();
 init_signer();
 init_local_signer();
 init_select();
+init_assets2();
 export {
-  password_exports as $s0,
-  registry_exports as $s1,
-  qr_exports as $s10,
-  abis_exports as $s11,
-  allowed_exports as $s12,
-  authorize_site_exports as $s13,
-  authorize_store_exports as $s14,
-  constants_exports as $s15,
-  lsp23_exports as $s16,
-  permissions_exports as $s17,
-  profile_exports as $s18,
-  read_exports as $s19,
-  errors_exports as $s2,
-  schemas_exports as $s20,
-  signer_exports as $s21,
-  inventory_exports as $s22,
-  local_signer_exports as $s23,
-  select_exports as $s24,
-  verbs_exports2 as $s25,
-  lsp26_exports as $s26,
-  home_exports as $s3,
-  json_exports as $s4,
-  profile_record_exports as $s5,
-  safe_text_exports as $s6,
-  secret_guard_exports as $s7,
-  blockies_exports as $s8,
-  media_exports as $s9,
+  codec_exports as $s0,
+  detect_exports as $s1,
+  home_exports as $s10,
+  json_exports as $s11,
+  profile_record_exports as $s12,
+  safe_text_exports as $s13,
+  secret_guard_exports as $s14,
+  blockies_exports as $s15,
+  media_exports as $s16,
+  qr_exports as $s17,
+  abis_exports as $s18,
+  allowed_exports as $s19,
+  http_exports as $s2,
+  authorize_site_exports as $s20,
+  authorize_store_exports as $s21,
+  constants_exports as $s22,
+  lsp23_exports as $s23,
+  permissions_exports as $s24,
+  profile_exports as $s25,
+  read_exports2 as $s26,
+  schemas_exports as $s27,
+  signer_exports as $s28,
+  inventory_exports as $s29,
+  proxy_exports as $s3,
+  local_signer_exports as $s30,
+  select_exports as $s31,
+  verbs_exports2 as $s32,
+  lsp26_exports as $s33,
+  assets_exports2 as $s34,
+  read_exports as $s4,
+  signature_exports as $s5,
+  password_exports as $s6,
+  registry_exports as $s7,
+  assets_exports as $s8,
+  errors_exports as $s9,
   GLOBAL_PARAMS,
   allVerbs,
   handleMcpMessage,

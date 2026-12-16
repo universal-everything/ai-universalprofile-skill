@@ -10,10 +10,10 @@ import { chainOf } from "../abi/verbs.ts";
 import { EXEC_PARAMS, runAsProfile } from "../abi/contract.ts";
 import { readMany, tryRead } from "../abi/read.ts";
 import { requireHex } from "../abi/codec.ts";
-import { ASSET_STANDARDS, ERC1155_ABI, ERC20_ABI, ERC721_ABI, LSP7_ABI, LSP8_ABI, assetLabel, formatAmount, formatLsp8TokenId, parseLsp8TokenId, parseUintTokenId, resolveAsset, type AssetInfo } from "./assets.ts";
-import { APPROVE_MODES, planApprove, planNativeTransfer, planTransfer, type ApproveMode, type TokenPlan } from "./plan.ts";
+import { APPROVE_MODES, type ApproveMode, ASSET_STANDARDS, ERC1155_ABI, ERC20_ABI, ERC721_ABI, LSP7_ABI, LSP8_ABI, assetLabel, formatAmount, formatLsp8TokenId, parseLsp8TokenId, parseUintTokenId, resolveAsset, type AssetInfo } from "./assets.ts";
+import type { TokenPlan } from "./plan.ts";
 import { DEFAULT_IPFS_GATEWAY, fetchExternalJson, readTokenMetadata } from "./metadata.ts";
-import { blockscoutBases, blockscoutHoldings, envioEndpoint, envioHoldings, logScanHoldings, mergeEntries, readLsp5, verifyBalances, type HoldingSourceName, type SourceReport } from "./holdings.ts";
+import type { HoldingSourceName, SourceReport } from "./holdings.ts";
 
 const STANDARD_PARAM = { name: "standard", type: "string" as const, description: "Force the token standard instead of detecting it (cross-checked).", enum: ["auto", ...ASSET_STANDARDS], default: "auto" };
 const TOKEN_ID_PARAM = { name: "token-id", type: "string" as const, description: "NFT token id: LSP8 bytes32 (or number/address/text per the LSP8TokenIdFormat), ERC-721/1155 uint256." };
@@ -201,12 +201,12 @@ defineVerb({
     const data = requireHex(a.data ?? "0x", "--data");
     if (a.native) {
       if (a.asset) throw new UpError("BAD_ARGS", "pass either an asset or --native, not both");
-      const plan = await planNativeTransfer(ctx, chainId, profile, nativeSymbol(ctx, chainId), { to, amount: a.amount, raw: a.raw });
+      const plan = await (await import("./run.ts")).planNativeTransfer(ctx, chainId, profile, nativeSymbol(ctx, chainId), { to, amount: a.amount, raw: a.raw });
       return executePlan(ctx, a, chainId, profile, plan, "native-transfer");
     }
     if (!a.asset) throw new UpError("BAD_ARGS", "pass the token contract, or --native for the native coin");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
+    const plan = await (await import("./run.ts")).planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
     return executePlan(ctx, a, chainId, profile, plan, "transfer", asset);
   },
 });
@@ -235,7 +235,7 @@ defineVerb({
     const operator = await ctx.resolveAddress(String(a.operator));
     if (a.unlimited && a.amount !== undefined) throw new UpError("BAD_ARGS", "pass either --amount or --unlimited");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode as ApproveMode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
+    const plan = await (await import("./run.ts")).planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode as ApproveMode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
     return executePlan(ctx, a, chainId, profile, plan, `approve:${a.mode}`, asset);
   },
 });
@@ -334,6 +334,7 @@ defineVerb({
     { name: "offline", type: "boolean", description: "Skip HTTP indexers (on-chain sources only)." },
   ],
   async run(ctx, a) {
+    const { blockscoutBases, blockscoutHoldings, envioEndpoint, envioHoldings, logScanHoldings, mergeEntries, readLsp5, verifyBalances } = await import("./run.ts"); // loaded on demand (lib/tokens.mjs)
     const chainId = await chainOf(ctx, a);
     const holder = await holderOf(ctx, a, chainId);
     let chain;

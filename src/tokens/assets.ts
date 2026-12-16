@@ -248,3 +248,7 @@ export function parseUintTokenId(input: unknown): bigint {
   if (v < 0n || v >= 1n << 256n) throw new UpError("BAD_ARGS", "--token-id must be a uint256");
   return v;
 }
+
+/** Modes of `token approve` (the planning code is in plan.ts, loaded on demand). */
+export type ApproveMode = "authorize" | "revoke" | "increase" | "decrease" | "all" | "revoke-all";
+export const APPROVE_MODES: readonly ApproveMode[] = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];

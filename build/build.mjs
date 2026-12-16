@@ -8,6 +8,7 @@
 //   scripts/lib/app.mjs        shared application code (chunk)
 //   scripts/lib/backup.mjs     the backup verbs' code, loaded on demand by app.mjs (see step 2)
 //   scripts/lib/authorize.mjs  the authorization-link verbs' code, loaded on demand by app.mjs (see step 2)
+//   scripts/lib/tokens.mjs     token transfer planning and holdings discovery, loaded on demand by app.mjs (see step 2)
 //   scripts/lib/vendor-viem.mjs, vendor-erc725.mjs, vendor-qrcode.mjs
 //
 // Third-party packages are bundled into separate vendor files so that every
@@ -140,6 +141,7 @@ keep(await bundle({
 const LAZY = [
   { entry: "src/backup/run.ts", file: "backup.mjs", what: "backup verbs" },
   { entry: "src/lsp/authorize-run.ts", file: "authorize.mjs", what: "authorization-link verbs" },
+  { entry: "src/tokens/run.ts", file: "tokens.mjs", what: "token transfer planning and holdings discovery" },
 ];
 const srcDir = join(root, "src") + sep;
 const defines = { __UP_VERSION__: JSON.stringify(pkg.version), __UP_SOURCE__: JSON.stringify(STAMP) };

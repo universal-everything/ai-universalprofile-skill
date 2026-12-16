@@ -14,6 +14,7 @@ scripts/up-doctor.mjs   doctor        environment + signer + RPC checks
 scripts/lib/app.mjs     application code (all modules below)
 scripts/lib/backup.mjs  the code behind the backup verbs (src/backup/run.ts; also the local state `profile identity` reads), loaded on demand
 scripts/lib/authorize.mjs  the code behind the authorization-link verbs (src/lsp/authorize-run.ts and authorize-link.ts), loaded on demand
+scripts/lib/tokens.mjs  token transfer planning and holdings discovery (src/tokens/run.ts: plan.ts, holdings.ts), loaded on demand by the token verbs
 scripts/lib/vendor-*.mjs viem, erc725.js, qrcode — separate files so each stays < 1 MiB
 ```
 

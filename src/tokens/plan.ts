@@ -198,8 +198,9 @@ export async function planNativeTransfer(ctx: Ctx, chainId: number, profile: Add
 // Approvals / operators
 // ---------------------------------------------------------------------------
 
-export type ApproveMode = "authorize" | "revoke" | "increase" | "decrease" | "all" | "revoke-all";
-export const APPROVE_MODES: readonly ApproveMode[] = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];
+// the modes live in assets.ts so the verb definitions can list them without loading this module (lib/tokens.mjs)
+import type { ApproveMode } from "./assets.ts";
+export { APPROVE_MODES, type ApproveMode } from "./assets.ts";
 
 export interface ApproveOptions {
   operator: Address;
