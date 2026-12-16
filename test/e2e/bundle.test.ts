@@ -112,7 +112,11 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     const lsp7 = fixture("LSP7Mintable");
     const args = encodeAbiParameters([{ type: "string" }, { type: "string" }, { type: "address" }, { type: "uint256" }, { type: "bool" }], ["Agent Token", "AGT", profile, 0n, false]);
     const token = await h.deployRaw(concat([lsp7.bytecode as Hex, args]));
-    const mint = await up(["contract", "call", token, "--fn", "mint", "--args", JSON.stringify([profile, "5000000000000000000", true, "0x"]), "--abi", "LSP7Mintable", "--profile", profile, "--via", "km", "--yes"]);
+    // 1.0.2: mint is not on the token guard's harmless list, so --yes alone is denied; the human approves it
+    const mintDenied = await up(["contract", "call", token, "--fn", "mint", "--args", JSON.stringify([profile, "5000000000000000000", true, "0x"]), "--abi", "LSP7Mintable", "--profile", profile, "--via", "km", "--yes"]);
+    expect(mintDenied.ok, mintDenied.raw).toBe(false);
+    expect(mintDenied.raw).toMatch(/POLICY_DENIED/);
+    const mint = await up(["contract", "call", token, "--fn", "mint", "--args", JSON.stringify([profile, "5000000000000000000", true, "0x"]), "--abi", "LSP7Mintable", "--profile", profile, "--via", "km", "--approval", "human: mint 5 tokens to the profile"]);
     expect(mint.ok, mint.raw).toBe(true);
     const bal = await up(["token", "balance", token, "--profile", profile]);
     expect(bal.ok, bal.raw).toBe(true);

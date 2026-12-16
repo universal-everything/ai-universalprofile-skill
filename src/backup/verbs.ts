@@ -54,6 +54,7 @@ defineVerb({
   description:
     "Checks each backup in <UP_HOME>/backups/index.jsonl (still there, unchanged; no decryption) against the current keys and profiles. `data.ask` is null or a question for the human: ask it once in your own words, then run this with --mark-asked. Plain-text backups that still exist are flagged.",
   risk: "local",
+  changesState: true, // --mark-asked records that the human was asked
   params: [{ name: "mark-asked", type: "boolean", default: false, description: "Record that the human has just been asked about a backup (no question is returned again until something changes)." }],
   run: (ctx, a) => import("./run.ts").then((m) => m.runList(ctx, a)),
 });

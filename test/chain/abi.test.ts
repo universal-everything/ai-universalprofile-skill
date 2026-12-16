@@ -132,9 +132,12 @@ describe("contract call through the profile (km transport stub)", () => {
     expect(r.warnings.join(" ")).toMatch(/needs --approval/);
   });
 
-  it("bundled --abi matched on-chain (ERC-165 + selector in bytecode): mint on a profile-owned LSP7 passes with --yes", async () => {
+  it("bundled --abi matched on-chain (ERC-165 + selector in bytecode): mint on a profile-owned LSP7 needs the human (not --yes), then passes", async () => {
     const owned = await deploy(h, "LSP7Mintable", ["string", "string", "address", "uint256", "bool"], ["Profile Token", "PT", p.up, 0n, false]);
-    const r = (await run("contract call", { address: owned, fn: "mint", args: [p.up, "7", true, "0x"], abi: "LSP7Mintable", via: "km", profile: p.up, offline: true })).data as any;
+    // 1.0.2 (SKILL-10): mint is no longer on the token guard's harmless list, so --yes alone is denied
+    await expect(run("contract call", { address: owned, fn: "mint", args: [p.up, "7", true, "0x"], abi: "LSP7Mintable", via: "km", profile: p.up, offline: true })).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    const approved = testContext(ctx.home, controllerSigner(p), { approval: "human: yes, mint 7 PT to my profile" });
+    const r = (await run("contract call", { address: owned, fn: "mint", args: [p.up, "7", true, "0x"], abi: "LSP7Mintable", via: "km", profile: p.up, offline: true }, approved)).data as any;
     expect(r.trust).toBe("bundled");
     expect(r.abiSource).toMatch(/^bundled:LSP7Mintable \(matched on-chain: standard LSP7 detected on-chain; selector 0x[0-9a-f]{8} present in the runtime code\)$/);
     expect(r.approvalRequired).toBe(false);

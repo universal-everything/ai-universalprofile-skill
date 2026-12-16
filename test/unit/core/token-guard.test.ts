@@ -56,10 +56,46 @@ describe("token-move guard (allowlist)", () => {
     const ctx = fakeCtx();
     expect(TOKEN_SAFE_SELECTORS.has(sel("revokeOperator(address,address,bool,bytes)"))).toBe(true);
     await guardTokenMoves(ctx, DEFAULT_POLICY, req(LSP7, sel("revokeOperator(address,address,bool,bytes)")));
-    await guardTokenMoves(ctx, DEFAULT_POLICY, req(LSP7, sel("mint(address,uint256,bool,bytes)")));
     await guardTokenMoves(ctx, DEFAULT_POLICY, req(PLAIN, sel("batchCalls(bytes[])")));
     await guardTokenMoves(ctx, DEFAULT_POLICY, req(EOA, "0x"));
     await guardTokenMoves(ctx, { ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [LSP7] }, req(LSP7, sel("batchCalls(bytes[])")));
     await expect(guardTokenMoves(ctx, { ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [LSP7] }, req(ERC20, sel("transfer(address,uint256)")))).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  });
+
+  // SKILL-10 (fail-safe parts)
+  it("denies mint on a token with --yes (mint is not on the harmless list)", async () => {
+    const ctx = fakeCtx();
+    expect(TOKEN_SAFE_SELECTORS.has(sel("mint(address,uint256,bool,bytes)"))).toBe(false);
+    expect(TOKEN_SAFE_SELECTORS.has(sel("mint(address,bytes32,bool,bytes)"))).toBe(false);
+    await expect(guardTokenMoves(ctx, DEFAULT_POLICY, req(LSP7, sel("mint(address,uint256,bool,bytes)")))).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  });
+  it("fails closed when the RPC cannot answer, and never caches the failure", async () => {
+    const T = "0x00000000000000000000000000000000000000f1" as Address;
+    let down = true;
+    let asked = 0;
+    const ctx: any = {
+      rpc: {
+        async request(_c: number, method: string, params: any[]) {
+          asked++;
+          if (down) throw new Error("all RPC endpoints failed for chain 31337");
+          if (method === "eth_getCode") return "0x6080";
+          const data = params[0].data as Hex;
+          if (data.startsWith("0x01ffc9a7")) return data.slice(10, 18) === "c52d6008" ? ONE : ZERO;
+          throw new Error("execution reverted");
+        },
+      },
+    };
+    await expect(isTokenContract(ctx, 31337, T)).rejects.toThrow(/RPC endpoints failed/);
+    await expect(guardTokenMoves(ctx, DEFAULT_POLICY, req(T, sel("batchCalls(bytes[])")))).rejects.toMatchObject({ code: "POLICY_DENIED", details: { reason: "token-check-unavailable" } });
+    // an eth_call that fails (not a revert) after a good eth_getCode also fails closed
+    const U = "0x00000000000000000000000000000000000000f2" as Address;
+    const flaky: any = { rpc: { async request(_c: number, method: string) { if (method === "eth_getCode") return "0x6080"; throw Object.assign(new Error("fetch failed"), { code: "ECONNRESET" }); } } };
+    await expect(guardTokenMoves(flaky, DEFAULT_POLICY, req(U, sel("transfer(address,uint256)")))).rejects.toMatchObject({ code: "POLICY_DENIED", details: { reason: "token-check-unavailable" } });
+    // the RPC works again: the target is asked again (nothing cached) and classified for real
+    down = false;
+    const before = asked;
+    expect(await isTokenContract(ctx, 31337, T)).toBe(true);
+    expect(asked).toBeGreaterThan(before);
+    await expect(guardTokenMoves(ctx, DEFAULT_POLICY, req(T, sel("batchCalls(bytes[])")))).rejects.toMatchObject({ code: "POLICY_DENIED" });
   });
 });

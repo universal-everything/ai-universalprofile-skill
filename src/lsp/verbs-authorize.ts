@@ -22,6 +22,7 @@ defineVerb({
     "Send `data.say` with the QR from `media`. The human connects their profile with the UP browser extension or the UP mobile app, reviews and approves in their own wallet; then run `permissions check-grant` and `profile join`. " +
     "LUKSO mainnet only (other chains: `permissions recommend --chain <id>`). --profile is included only when passed. --dry-run writes no QR and saves nothing. UP_AUTHORIZE_URL may point to a local development copy of the website (http://localhost only).",
   risk: "local",
+  changesState: true, // saves the request in authorize-requests.json
   params: [
     { name: "for", type: "string[]", description: `What the agent may do: ${CAPABILITIES.join(", ")} (comma separated).` },
     { name: "pay-to", type: "string[]", description: "Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts)." },

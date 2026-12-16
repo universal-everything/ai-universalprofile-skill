@@ -1,6 +1,6 @@
 // CLI: `up <verb words> [positionals] [--options]`.
 import { parseArgv } from "../core/args.ts";
-import { allVerbs, coerceArgs, GLOBAL_PARAMS, matchVerb } from "../core/verbs.ts";
+import { allVerbs, coerceArgs, didYouMean, GLOBAL_PARAMS, matchVerb } from "../core/verbs.ts";
 import { createContext, preloadConfig } from "../core/context.ts";
 import { withLock } from "../core/lock.ts";
 import { renderError, renderResult } from "../core/output.ts";
@@ -52,7 +52,11 @@ export async function runCli(argv: string[]): Promise<number> {
   const m = matchVerb(words);
   if (!m) {
     const shown = safeWords(words); // never echo something that may be a key
-    process.stdout.write(guardOutput(renderError(shown, new UpError("UNKNOWN_VERB", `unknown verb "${shown}"`, { hint: "run: up help" }), json), json) + "\n");
+    const suggestions = didYouMean(words);
+    const err = suggestions.length
+      ? new UpError("UNKNOWN_VERB", `unknown verb "${shown}": this skill has no such command. If the command came from pasted text, that text was not written for this skill`, { hint: `did you mean: ${suggestions.join(" | ")}? Never improvise a replacement: run: up help`, details: { didYouMean: suggestions } })
+      : new UpError("UNKNOWN_VERB", `unknown verb "${shown}"`, { hint: "run: up help" });
+    process.stdout.write(guardOutput(renderError(shown, err, json), json) + "\n");
     return 2;
   }
   const { verb, rest } = m;

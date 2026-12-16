@@ -178,7 +178,7 @@ describe("relayer API targets: LUKSO's public relayer is lukso-live, any other U
     expect((await listRelayers(ctx, 4201)).map((r) => [r.baseUrl, r.profile])).toEqual([["https://relayer.testnet.lukso.network/api", "lukso-live"]]);
   });
   it("relayer add: a relayer URL that is not LUKSO's (e.g. the Universal Relayer) gets the lsp15 profile", async () => {
-    const ctx = testContext(mkdtempSync(join(tmpdir(), "up-relayer-target-")));
+    const ctx = testContext(mkdtempSync(join(tmpdir(), "up-relayer-target-")), undefined, { approval: "yes, add my local relayer" });
     const srv = createServer((_req, res) => {
       res.writeHead(404, { "content-type": "application/json" });
       res.end("{}");

@@ -91,7 +91,7 @@ describe("verb inputs", () => {
     expect(getVerb("exec userop")!.risk).toBe("write");
     expect(getVerb("account 4337 deposit")!.risk).toBe("write");
     expect(getVerb("account 4337 status")!.risk).toBe("read");
-    expect(getVerb("bundler set")!.risk).toBe("local");
+    expect(getVerb("bundler set")!.risk).toBe("config"); // 1.0.2: a bundler is the human's trust decision
     expect(allVerbs().length).toBeGreaterThanOrEqual(names.length);
     expect(availablePaths()).toContain("userop");
     // enable keeps an existing EntryPoint controller unless a scope is passed: no default

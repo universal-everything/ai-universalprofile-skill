@@ -6,7 +6,7 @@
 import { createInterface } from "node:readline";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { allVerbs, coerceArgs, inputSchema, mcpToolName, verbFromToolName } from "../core/verbs.ts";
+import { allVerbs, coerceArgs, inputSchema, mcpAnnotations, mcpToolName, verbFromToolName } from "../core/verbs.ts";
 import { createContext, preloadConfig } from "../core/context.ts";
 import { withLock } from "../core/lock.ts";
 import { asUpError, UpError } from "../core/errors.ts";
@@ -84,7 +84,7 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
             title: v.name,
             description: `${v.summary}${v.description ? "\n\n" + v.description : ""}\n\nrisk: ${v.risk}`,
             inputSchema: inputSchema(v),
-            annotations: { readOnlyHint: v.risk === "local" || v.risk === "read", destructiveHint: v.risk === "admin" || v.risk === "secret", openWorldHint: v.risk !== "local" },
+            annotations: mcpAnnotations(v),
           })),
         });
       case "tools/call": {

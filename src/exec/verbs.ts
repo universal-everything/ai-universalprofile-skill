@@ -351,6 +351,7 @@ defineVerb({
   description:
     "Needed after a restore from a key backup, where relayed sends stop with relay_channel_not_created (elsewhere the first relayed send creates the channel). First make sure no relayed action from before is still pending, then continue the earlier channel (--channel <earlier channel>: its calls and new ones stay in order) or save a new random one. It writes only this state folder (nothing is signed or sent), and it cannot be undone: it needs --yes inside the delegated policy or the human's --approval, and for a restored profile the human's --approval (unless policy.allowAdmin). --dry-run shows what would be saved and writes nothing. A channel that is already saved is kept and shown.",
   risk: "write",
+  movesAssets: false, // writes only this state folder: nothing is signed or sent
   params: [{ name: "channel", type: "string", description: "Save this earlier channel of the same agent and profile instead of a new random one (decimal or 0x string, 4 to 2^128 - 1); only while none is saved." }],
   examples: ["up nonce channel create --dry-run", 'up nonce channel create --channel <earlier channel> --approval "<human\'s words>"'],
   async run(ctx, a) {

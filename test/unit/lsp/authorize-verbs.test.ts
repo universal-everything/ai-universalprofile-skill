@@ -67,7 +67,11 @@ describe("permissions authorize-link", () => {
     expect(r.data.connect.extension).toMatch(/Browser Extension/);
     expect(r.data.connect.mobileApp).toMatch(/Mobile Application/);
     expect(r.data.say).toContain(r.data.url);
-    expect(r.data.say).toContain(AGENT.slice(-4));
+    // SKILL-19: the human compares the first 6 and last 6 characters, and gets the identicon
+    expect(r.data.say).toContain(`starts with ${AGENT.slice(0, 8)} and ends with ${AGENT.slice(-6)}`);
+    expect(r.data.say).toMatch(/first 6 and last 6 characters/);
+    expect(r.data.say).toMatch(/identicon of my address/);
+    expect(r.media.some((m: any) => m.path.includes("identicon-") && m.mimeType === "image/png")).toBe(true);
     expect(r.data.say).not.toMatch(/up |--|controller key|EOA|LSP/);
     expect(r.data.next.join(" ")).toMatch(/permissions check-grant/);
     expect(r.text).toMatch(/nothing is granted/i);
@@ -75,7 +79,7 @@ describe("permissions authorize-link", () => {
 
   it("attaches a QR code of the link and saves the request (public data only)", async () => {
     const r = (await run(ctx, "permissions authorize-link", { for: ["profile"] })) as any;
-    expect(r.media).toHaveLength(1);
+    expect(r.media).toHaveLength(2); // the QR code and the identicon of the agent's address
     expect(r.media[0].mimeType).toBe("image/png");
     expect(readFileSync(r.media[0].path).subarray(1, 4).toString()).toBe("PNG");
     expect(r.data.qr.version).toBe(qrMatrix(r.data.url, "L").version);

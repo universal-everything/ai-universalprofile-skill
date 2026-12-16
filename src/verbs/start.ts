@@ -38,6 +38,9 @@ export function welcomeMessage(ctx: VerbContext): string {
     `3. ${existing.title}: ${existing.subtitle}`,
     "",
     `If you're not sure, I recommend option 1, starting on LUKSO. I can also add ${others} at any time.`,
+    "",
+    // owner warning (2026-12-14): the default setup gives the AI its own profile, so say plainly what that means
+    "Good to know: with options 1 and 2, I control this profile and everything in it. Only send what you are OK with me managing. If you want limits, choose option 3: you authorize me on your own profile with scoped permissions instead.",
   ].join("\n");
 }
 
@@ -50,6 +53,7 @@ defineVerb({
     "Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. " +
     "Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.",
   risk: "local",
+  changesState: true, // creates the agent's key and config on first run
   params: [
     { name: "host", type: "string", description: "Cloud agent VM type when running inside one.", enum: [...HOSTS] },
     { name: "backend", type: "string", description: "Key store for a new key (default auto: the strongest unattended store here).", default: "auto" },

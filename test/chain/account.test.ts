@@ -2,7 +2,8 @@
 // verify owner/KM/permissions/URD/interfaces → manifest replay on a "new chain"
 // (snapshot revert) gives the same address → data get/set, extensions, URD.
 import { beforeAll, describe, expect, it } from "vitest";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeDeployData, encodeFunctionData, getAddress, parseEther, type Abi, type Address, type Hex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
@@ -115,7 +116,9 @@ describe("J1: precompute → deploy → verify", () => {
     const s = await run(ctx, "account manifest show", { profile });
     expect(s.data.consistent).toBe(true);
     expect(s.data.manifest.controller).toBe(signer.address);
-    const out = join(home, "export.json");
+    // never inside the state folder (1.0.2, SKILL-08)
+    expect(await run(ctx, "account manifest export", { profile, out: join(home, "export.json") }).catch((e) => e)).toMatchObject({ code: "BAD_ARGS" });
+    const out = join(mkdtempSync(join(tmpdir(), "up-manifest-out-")), "export.json");
     const e = await run(ctx, "account manifest export", { profile, out });
     expect(e.data.file).toBe(out);
     expect(JSON.parse(readFileSync(out, "utf8")).profile).toBe(profile);

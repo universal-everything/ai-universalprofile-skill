@@ -7,6 +7,7 @@ import { readProfileRecord } from "../core/profile-record.ts";
 import { controllerFor, localControllers } from "../signer/select.ts";
 import { qrMatrix, qrPng } from "../display/qr.ts";
 import { writeMedia } from "../display/media.ts";
+import { blockiePng } from "../display/blockies.ts";
 import { describeAllowedCall, type AllowedCall } from "./allowed.ts";
 import { decodePermissions, explainPermissions } from "./permissions.ts";
 import { ADMIN_PERMISSIONS } from "./constants.ts";
@@ -111,17 +112,25 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
         warnings.push("the link is too long for a QR code; send it as text only");
       }
     }
+    // the identicon (blockies) of the agent's address: a second, visual check next to the characters
+    try {
+      media.push(await writeMedia(ctx.home, `identicon-${key.address.slice(2, 10)}`, blockiePng(key.address), `Identicon (blockies) for ${key.address}, the address the human authorizes`));
+    } catch {
+      /* the picture is a convenience; the characters are the check */
+    }
     const entry = await saveAuthorizeRequest(ctx.home, req);
     saved = { id: entry.id, path: authorizeRequestsFile(ctx.home) };
   }
 
-  const last4 = key.address.slice(-4);
+  // SKILL-19: compare the first 6 and last 6 characters (4 are cheap to imitate with a vanity address)
+  const first6 = key.address.slice(0, 8); // "0x" + 6
+  const last6 = key.address.slice(-6);
   const asks = humanAsks(req);
   const say = [
     "To let me act for your Universal Profile, please open this link and connect your profile:",
     req.url,
     `It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app${qr ? " (on a computer you can also scan the attached QR code with your phone)" : ""}.`,
-    `Check that my address on the page ends in ${last4}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
+    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
     `Nothing happens until you approve it in your wallet. Tell me "done" when you have${req.profile ? "" : ", and send me your profile address (the page shows it at the end)"}.`,
   ].join("\n");
 
@@ -161,7 +170,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
       next: [
         "Send `say` to the human with the QR code from `media` attached. Do not shorten or rewrite the link.",
         `When the human says it is done: up permissions check-grant${req.profile ? "" : " --profile <their profile address>"}`,
-        "If it reports exact or narrower: up profile join <profile> --chains 42 (add --set-default false when you already use your own profile by default), then up profile status --chain 42.",
+        "If it reports exact or narrower: up profile join <profile> --chains 42 --approval \"<the human's words that gave you this profile>\" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.",
         "Never deploy a new profile for this, never ask for a key, seed phrase or password, and do not act on the profile before check-grant confirms the permission on-chain.",
       ],
     }, "url", "link"),
@@ -244,7 +253,9 @@ export async function runCheckGrant(ctx: VerbContext, a: Record<string, any>): P
   if (extra.names.some((n) => n.startsWith("SUPER_"))) warnings.push(`the profile gives this key unrestricted ${extra.names.filter((n) => n.startsWith("SUPER_")).join(", ")}, which the link did not ask for`);
 
   const ownDefault = cfg.defaultProfile && cfg.defaultProfile.toLowerCase() !== profile.toLowerCase() && (await profileRole(ctx, cfg.defaultProfile as Address)) === "own";
-  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}`;
+  // making it the default profile is the human's decision (SKILL-12): their own words that named this profile are the approval
+  const becomesDefault = !ownDefault && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
+  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "<the human's words that gave you this profile>"` : ""}`;
   const say = {
     exact: `Done: your profile now lets me do exactly what you approved. I can't change owners, controllers or permissions.`,
     narrower: `Done: your profile lets me do part of what I asked${missing.length ? ` (not: ${missing.join(", ")})` : ""}. That's fine; I'll only do what you allowed.`,

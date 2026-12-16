@@ -2,11 +2,12 @@
 // 0700; every file is written atomically (temp + rename) with mode 0600.
 // Never store key material here except through a signer backend that encrypts
 // it or the owner-approved protected-file backend.
-import { appendFile, copyFile, mkdir, open, readFile, rename, writeFile, chmod, stat } from "node:fs/promises";
+import { appendFile, copyFile, link, mkdir, open, readFile, rename, rm, writeFile, chmod, stat, lstat, realpath } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
+import { UpError } from "./errors.ts";
 
 export function upHome(): string {
   return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join(homedir(), ".universal-profile");
@@ -116,6 +117,85 @@ export async function appendLine(file: string, line: string): Promise<void> {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
   await appendFile(file, prefix + (line.endsWith("\n") ? line : line + "\n"), { mode: 0o600 });
+}
+
+/**
+ * Writes a new file (0600), never over an existing one. Returns a warning when the file was published but the
+ * temporary file could not be removed: the file is complete and usable, so that is not an error (callers that hand
+ * out a password for it must still hand it out).
+ */
+export async function writeNewFileExclusive(file: string, content: string): Promise<{ warning?: string }> {
+  const dir = dirname(file);
+  const tmp = join(dir, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
+  await writeFile(tmp, content, { mode: 0o600, flag: "wx" });
+  try {
+    if (process.platform !== "win32") await chmod(tmp, 0o600);
+    try {
+      await link(tmp, file); // fails with EEXIST instead of overwriting
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") throw new UpError("BAD_ARGS", `${file} already exists; refusing to overwrite it`);
+      // Filesystems without hard links (FAT/exFAT): exclusive create (O_EXCL) — never clobbers, may leave a partial file on a crash.
+      try {
+        await writeFile(file, content, { mode: 0o600, flag: "wx" });
+      } catch (e2) {
+        if ((e2 as NodeJS.ErrnoException).code === "EEXIST") throw new UpError("BAD_ARGS", `${file} already exists; refusing to overwrite it`);
+        throw e2;
+      }
+      if (process.platform !== "win32") await chmod(file, 0o600).catch(() => {});
+    }
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {}); // nothing was published: the original error is the one to report
+    throw e;
+  }
+  // published from here on
+  try {
+    await rm(tmp, { force: true });
+  } catch (e) {
+    return { warning: `the file was written, but the temporary copy ${tmp} could not be removed (${(e as NodeJS.ErrnoException).code ?? "error"}); it holds the same content and can be deleted by hand` };
+  }
+  return {};
+}
+
+/** File names that look like key material (key stores of this skill and common wallet/SSH formats). */
+const KEY_SHAPED_NAME = /(\.(key|cred|dpapi|pem)$)|(^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$)|(^\.env(\..*)?$)|(^(private|secret)[-_.]?key)/i;
+const KEYSTORE_NAME = /^(keystore[^\\/]*\.json|UTC--.*)$/i;
+
+/**
+ * Checks a path a verb is about to create with user-chosen output (manifest export --out, backup export
+ * --path, key backup --path) and returns it as an absolute path. Refuses:
+ *  - an existing file or a symbolic link at the path (nothing is ever overwritten or written through a link),
+ *  - a parent folder that does not exist (no folders are created),
+ *  - a path inside the state folder (config, keys, policy, audit log …), except the folders in `allowInside`,
+ *  - a key-shaped file name (`*.key`, `*.pem`, `id_ed25519`, `.env`, `keystore*.json` unless `allowKeystoreName`).
+ * The caller still writes with an exclusive create (writeNewFileExclusive), which closes the race to the write.
+ */
+export async function assertSafeOutputPath(given: string, opts: { home: string; what: string; allowInside?: string[]; allowKeystoreName?: boolean }): Promise<string> {
+  const raw = typeof given === "string" ? given.trim() : "";
+  if (!raw) throw new UpError("BAD_ARGS", `${opts.what}: give a file path`);
+  const file = isAbsolute(raw) ? raw : resolve(raw);
+  const name = basename(file);
+  if (KEY_SHAPED_NAME.test(name) || (!opts.allowKeystoreName && KEYSTORE_NAME.test(name))) {
+    throw new UpError("BAD_ARGS", `${opts.what}: refusing to write a file named like key material (${name})`, { hint: "choose a plain file name, e.g. profile-manifest.json" });
+  }
+  const parent = await stat(dirname(file)).catch(() => null);
+  if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `${opts.what}: the folder ${dirname(file)} does not exist`, { hint: "pass a path in an existing folder; no folders are created" });
+  const existing = await lstat(file).catch(() => null);
+  if (existing?.isSymbolicLink()) throw new UpError("BAD_ARGS", `${opts.what}: ${file} is a symbolic link; refusing to write through it`);
+  if (existing) throw new UpError("BAD_ARGS", `${opts.what}: ${file} already exists; refusing to overwrite it`, { hint: "pass a new file name" });
+  // compare real locations: a symlinked folder must not lead into the state folder
+  const realParent = await realpath(dirname(file)).catch(() => dirname(file));
+  const target = join(realParent, name);
+  const realOrSelf = async (d: string) => [resolve(d), await realpath(d).catch(() => resolve(d))];
+  const within = (dir: string) => target === dir || target.startsWith(dir.endsWith(sep) ? dir : dir + sep) || file === dir || file.startsWith(dir + sep);
+  const homes = await realOrSelf(opts.home);
+  if (homes.some(within)) {
+    const allowed = (await Promise.all((opts.allowInside ?? []).map(realOrSelf))).flat();
+    if (!allowed.some(within)) {
+      throw new UpError("BAD_ARGS", `${opts.what}: refusing to write inside the skill's state folder (${opts.home})`, { hint: "the state folder holds the agent's keys, config and audit log; write the file somewhere else" });
+    }
+  }
+  return file;
 }
 
 export const paths = {

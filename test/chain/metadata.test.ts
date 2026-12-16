@@ -62,9 +62,12 @@ function guardFetch() {
 }
 
 async function configureIpfs(c: VerbContext) {
-  await run(c, "config set", { key: "ipfs-provider", value: "kubo" });
-  await run(c, "config set", { key: "kubo-url", value: ipfs.url });
-  await run(c, "config set", { key: "ipfs-gateway", value: ipfs.gateway });
+  // IPFS endpoints are a trust decision (1.0.2): set them as the human (approved, not a dry run), then let `c` see them
+  const human = testContext(c.home, undefined, { approval: "human: use the local Kubo node and gateway" });
+  await run(human, "config set", { key: "ipfs-provider", value: "kubo" });
+  await run(human, "config set", { key: "kubo-url", value: ipfs.url });
+  await run(human, "config set", { key: "ipfs-gateway", value: ipfs.gateway });
+  await c.refreshConfig?.();
 }
 
 /** Consented actions of this verb recorded in the local audit log of `home`. */
@@ -378,7 +381,7 @@ describe("relay path (gasless for the agent)", () => {
     try {
       const home2 = h.newHome();
       await configureIpfs(testContext(home2, agent, {}));
-      await run(testContext(home2, agent, {}), "relayer add", { url: relayer.url, name: "mock" });
+      await run(testContext(home2, agent, { approval: "human: add the mock relayer" }), "relayer add", { url: relayer.url, name: "mock" });
       const e = await run(testContext(home2, agent, { yes: false }), "profile metadata set", { profile: m.profile, name: "No", "profile-image": files.png }).catch((x) => x);
       expect(e.code).toBe("CONSENT_REQUIRED");
       expect(e.details.confirmation.path).toMatch(/^relay/);

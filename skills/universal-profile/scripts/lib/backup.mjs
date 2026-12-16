@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v1.0.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 717a8259da12 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s0, $s1, $s2, $s3, $s4, $s5, $s6, $s7, $s10, $s14, $s15, $s16, $s17, $s18, $s20, $s21, $s22, $s23, $s24 } from "./app.mjs";
+// Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint d386aca76de6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s0, $s1, $s2, $s3, $s4, $s5, $s6, $s7, $s11, $s15, $s16, $s17, $s18, $s19, $s21, $s22, $s23, $s24, $s25 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -45,7 +45,7 @@ function assertNoKeyMaterial(what, value) {
 
 // src/backup/run.ts
 const { safeFileText: safeFileText3 } = $s6;
-const { chooseBackend, internalBackend: internalBackend3 } = $s20;
+const { chooseBackend, internalBackend: internalBackend3 } = $s21;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
@@ -53,18 +53,18 @@ import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-vie
 const { UpError: UpError5 } = $s2;
 const { paths: paths2 } = $s3;
 const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s5;
-const { hasCode } = $s18;
-const { planFactory, verifyManifest: verifyManifest2 } = $s15;
-const { readControllers } = $s17;
-const { internalBackend } = $s20;
-const { chainControllerList, controllerFor } = $s23;
-const { keptKeys } = $s24;
+const { hasCode } = $s19;
+const { planFactory, verifyManifest: verifyManifest2 } = $s16;
+const { readControllers } = $s18;
+const { internalBackend } = $s21;
+const { chainControllerList, controllerFor } = $s24;
+const { keptKeys } = $s25;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
 const { LSP } = $s1;
 const { UpError: UpError3 } = $s2;
-const { PERMISSION_NAMES } = $s14;
+const { PERMISSION_NAMES } = $s15;
 const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s6;
 
 // src/backup/lsp30-crypto.ts
@@ -72,7 +72,7 @@ import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:cryp
 import { getAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s2;
 const { registerSecret } = $s7;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s22;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s23;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -412,10 +412,10 @@ function parseBackup(text) {
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
 const { LSP: LSP2 } = $s1;
-const { LSP23_ABI } = $s10;
-const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s14;
-const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s15;
-const { decodePermissions } = $s16;
+const { LSP23_ABI } = $s11;
+const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s15;
+const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s16;
+const { decodePermissions } = $s17;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -556,10 +556,10 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 const { UpError: UpError4 } = $s2;
-const { appendLine, ensureDir, paths } = $s3;
+const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s3;
 const { assertNotKeyMaterialPath } = $s7;
 const { looksLikeKey: looksLikeKey2 } = $s6;
-const { writeNewFileExclusive } = $s24;
+const { writeNewFileExclusive } = $s25;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -631,7 +631,7 @@ async function resolveDestination(home, given, label) {
   if (!parent?.isDirectory()) throw new UpError4("BAD_ARGS", `the folder ${dirname(file)} does not exist`);
   assertNotKeyMaterialPath(dirname(file), "backup destination", { allowBackups: true });
   if (await lstat(file).then(() => true, () => false)) throw new UpError4("BAD_ARGS", `${file} already exists; a backup is never overwritten`, { hint: "pass another --path, or omit it" });
-  return file;
+  return assertSafeOutputPath(file, { home, what: "backup export", allowInside: [backupsDir(home)] });
 }
 async function writeBackup(file, content) {
   const { warning } = await writeNewFileExclusive(file, content);
@@ -869,13 +869,13 @@ const { UpError: UpError6 } = $s2;
 const { updateProfileRecord } = $s5;
 const { containsSecret: containsSecret2 } = $s7;
 const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s6;
-const { verifyManifest: verifyManifest3 } = $s15;
-const { readControllerPermissions } = $s17;
-const { hasCode: hasCode2 } = $s18;
-const { internalBackend: internalBackend2 } = $s20;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s24;
-const { readInventory } = $s21;
-const { chainControllerList: chainControllerList2 } = $s23;
+const { verifyManifest: verifyManifest3 } = $s16;
+const { readControllerPermissions } = $s18;
+const { hasCode: hasCode2 } = $s19;
+const { internalBackend: internalBackend2 } = $s21;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s25;
+const { readInventory } = $s22;
+const { chainControllerList: chainControllerList2 } = $s24;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }

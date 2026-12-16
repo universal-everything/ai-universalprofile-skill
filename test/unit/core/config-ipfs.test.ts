@@ -22,7 +22,8 @@ const KUBO = "Basic dXNlcjpkby1ub3QtcHJpbnQ=";
 describe("config set/get for IPFS uploads", () => {
   it("stores credentials (0600 config) but config get and every output path redact them", async () => {
     const home = mkdtempSync(join(tmpdir(), "up-cfg-"));
-    const ctx = testContext(home);
+    // ipfs-provider, ipfs-gateway and kubo-url are trust decisions: the human's approval (1.0.2)
+    const ctx = testContext(home, undefined, { approval: "yes, use my own Kubo node and this gateway" });
     const outs = [
       await run(ctx, "config set", { key: "ipfs-upload-key", value: SECRET }),
       await run(ctx, "config set", { key: "pinata-jwt", value: PINATA }),

@@ -2,6 +2,7 @@
 // set). Bundler URLs are user configuration (config.bundlers[chainId]) and may
 // embed API keys, so they are never printed in full (see redactUrl).
 import type { Address, Hex } from "viem";
+import { isLoopbackHost } from "../core/endpoints.ts";
 import { UpError } from "../core/errors.ts";
 import { JsonRpcError, rawRpc } from "../chain/rpc.ts";
 import { BUNDLER_RPC_ERRORS, explainAA } from "./aa-errors.ts";
@@ -51,8 +52,7 @@ export function validateBundlerUrl(url: string): string {
   } catch {
     throw new UpError("BAD_ARGS", `invalid bundler URL`, { hint: "pass a full https://… JSON-RPC URL" });
   }
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) throw new UpError("BAD_ARGS", "bundler URL must use https:// (http:// only for localhost)");
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && isLoopbackHost(u.hostname))) throw new UpError("BAD_ARGS", "bundler URL must use https:// (http:// only for localhost)");
   return u.toString();
 }
 

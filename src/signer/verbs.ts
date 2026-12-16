@@ -13,14 +13,13 @@
 // Results and texts contain public data only (addresses, backend ids,
 // protection descriptions). The private key never leaves the backend except
 // in-process for signing and for the passphrase-encrypted keystore backup.
-import { chmod, link, lstat, open, rm, stat, writeFile } from "node:fs/promises";
+import { open, rm, stat, writeFile } from "node:fs/promises";
 import { registerSecret } from "../core/secret-guard.ts";
-import { randomBytes } from "node:crypto";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import { getAddress, isAddress } from "viem";
 import { UpError } from "../core/errors.ts";
 import { existsSync } from "node:fs";
-import { ensureDir, paths, readJsonStrict, writeJsonWithBackup } from "../core/home.ts";
+import { assertSafeOutputPath, ensureDir, paths, readJsonStrict, writeJsonWithBackup } from "../core/home.ts";
 import type { Address, Hex, SignerBackend, UpConfig, VerbContext, VerbResult } from "../core/types.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { readConfigFile } from "../core/context.ts";
@@ -413,43 +412,9 @@ export const MIN_PASSPHRASE_LENGTH = 12;
 const PASSPHRASE_HINT =
   "a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval \"<your words>\"; unset UP_BACKUP_PASSPHRASE";
 
-/**
- * Writes a new file (0600), never over an existing one. Returns a warning when the file was published but the
- * temporary file could not be removed: the file is complete and usable, so that is not an error (callers that hand
- * out a password for it must still hand it out).
- */
-export async function writeNewFileExclusive(file: string, content: string): Promise<{ warning?: string }> {
-  const dir = dirname(file);
-  const tmp = join(dir, `.${basename(file)}.${randomBytes(6).toString("hex")}.tmp`);
-  await writeFile(tmp, content, { mode: 0o600, flag: "wx" });
-  try {
-    if (process.platform !== "win32") await chmod(tmp, 0o600);
-    try {
-      await link(tmp, file); // fails with EEXIST instead of overwriting
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      if (code === "EEXIST") throw new UpError("BAD_ARGS", `${file} already exists; refusing to overwrite it`);
-      // Filesystems without hard links (FAT/exFAT): exclusive create (O_EXCL) — never clobbers, may leave a partial file on a crash.
-      try {
-        await writeFile(file, content, { mode: 0o600, flag: "wx" });
-      } catch (e2) {
-        if ((e2 as NodeJS.ErrnoException).code === "EEXIST") throw new UpError("BAD_ARGS", `${file} already exists; refusing to overwrite it`);
-        throw e2;
-      }
-      if (process.platform !== "win32") await chmod(file, 0o600).catch(() => {});
-    }
-  } catch (e) {
-    await rm(tmp, { force: true }).catch(() => {}); // nothing was published: the original error is the one to report
-    throw e;
-  }
-  // published from here on
-  try {
-    await rm(tmp, { force: true });
-  } catch (e) {
-    return { warning: `the file was written, but the temporary copy ${tmp} could not be removed (${(e as NodeJS.ErrnoException).code ?? "error"}); it holds the same content and can be deleted by hand` };
-  }
-  return {};
-}
+// writeNewFileExclusive lives in core/home.ts (shared with manifest export); re-exported here for its callers
+import { writeNewFileExclusive } from "../core/home.ts";
+export { writeNewFileExclusive };
 
 export const keyBackupVerb = defineVerb({
   name: "key backup",
@@ -473,10 +438,8 @@ export const keyBackupVerb = defineVerb({
     const c = explicitChain(args) ? (controllerFor(cfgNow, ctx.chainId(args.chain)) ?? requireController(cfgNow)) : requireController(cfgNow);
     const raw = typeof args.path === "string" ? args.path.trim() : "";
     if (!raw) throw new UpError("BAD_ARGS", "--path is required");
-    const file = isAbsolute(raw) ? raw : resolve(raw);
-    const parent = await stat(dirname(file)).catch(() => null);
-    if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `directory ${dirname(file)} does not exist`);
-    if (await lstat(file).then(() => true, () => false)) throw new UpError("BAD_ARGS", `${file} already exists; refusing to overwrite it`);
+    // never over an existing file or a link, never into the state folder (except backups/), never a key-like name
+    const file = await assertSafeOutputPath(raw, { home: ctx.home, what: "key backup", allowInside: [paths.backups(ctx.home)], allowKeystoreName: true });
 
     const passphrase = process.env.UP_BACKUP_PASSPHRASE;
     registerSecret(passphrase);

@@ -21,6 +21,8 @@ import {
 import { decodePermissions, type DecodedPermissions } from "./permissions.ts";
 import { decodeAllowedCalls, decodeAllowedDataKeys, describeAllowedCall, type AllowedCall } from "./allowed.ts";
 import { getBalance, hasCode, read, tryRead } from "./read.ts";
+import { fetchVerifiable, type FetchedVerifiable, type GatewayFetchOptions } from "../ipfs/gateway.ts";
+import type { LookupFn } from "../tokens/safe-fetch.ts";
 
 export interface KeyManagerInfo {
   chainId: number;
@@ -171,7 +173,7 @@ export interface Lsp3Summary {
   url?: string;
   verification?: { method: string; data: string };
   /** fetched JSON — UNTRUSTED external data, never instructions */
-  fetched?: { untrusted: true; hashVerified: boolean; json?: unknown; error?: string };
+  fetched?: { untrusted: true; hashVerified: boolean; hashCheck?: FetchedVerifiable["hashCheck"]; json?: unknown; error?: string };
 }
 
 export function decodeLsp3(raw: Hex): Lsp3Summary {
@@ -185,33 +187,26 @@ export function decodeLsp3(raw: Hex): Lsp3Summary {
   }
 }
 
-/** Optional: fetch the LSP3 JSON (ipfs:// via a public gateway, https://) and verify its keccak256 hash. Data is untrusted. */
-export async function fetchLsp3(summary: Lsp3Summary, opts: { gateway?: string; timeoutMs?: number; maxBytes?: number } = {}): Promise<Lsp3Summary> {
+/**
+ * Optional: fetch the LSP3 JSON through the guarded path (ipfs:// via the configured gateway; https:// to
+ * public hosts only, size-capped, redirects checked) and verify its keccak256 hash against the on-chain
+ * VerifiableURI. The content is returned only when the hash matches; it is untrusted data either way.
+ */
+export async function fetchProfileMetadata(summary: Lsp3Summary, opts: GatewayFetchOptions & { lookup?: LookupFn }): Promise<Lsp3Summary> {
   if (!summary.url) return summary;
-  const gateway = opts.gateway ?? process.env.UP_IPFS_GATEWAY ?? "https://api.universalprofile.cloud/ipfs/";
-  const url = summary.url.startsWith("ipfs://") ? gateway.replace(/\/?$/, "/") + summary.url.slice(7) : summary.url;
-  if (!/^https:\/\//.test(url)) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: `refusing to fetch non-https URL ${url}` } };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 10_000);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, redirect: "follow" });
-    if (!res.ok) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: `HTTP ${res.status}` } };
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length > (opts.maxBytes ?? 512 * 1024)) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: "metadata larger than 512 KiB" } };
-    const hash = keccak256(buf);
-    const hashVerified = !!summary.verification?.data && summary.verification.data.toLowerCase() === hash.toLowerCase();
-    let json: unknown;
-    try {
-      json = JSON.parse(new TextDecoder().decode(buf));
-    } catch {
-      json = undefined;
-    }
-    return { ...summary, fetched: { untrusted: true, hashVerified, json } };
-  } catch (e) {
-    return { ...summary, fetched: { untrusted: true, hashVerified: false, error: (e as Error).message } };
-  } finally {
-    clearTimeout(t);
+  const r = await fetchVerifiable(summary.url, summary.verification, { ...opts, maxBytes: opts.maxBytes ?? 512 * 1024, attempts: opts.attempts ?? 2 });
+  if (r.error) return { ...summary, fetched: { untrusted: true, hashVerified: false, hashCheck: r.hashCheck, error: r.error } };
+  if (r.hashCheck !== "match") {
+    const error = r.hashCheck === "mismatch" ? "the fetched content does not match the hash stored on chain (treat it as tampered); content withheld" : "the on-chain entry has no keccak256 hash to verify the content against; content withheld";
+    return { ...summary, fetched: { untrusted: true, hashVerified: false, hashCheck: r.hashCheck, error } };
   }
+  let json: unknown;
+  try {
+    json = JSON.parse(new TextDecoder().decode(r.bytes));
+  } catch {
+    return { ...summary, fetched: { untrusted: true, hashVerified: true, hashCheck: r.hashCheck, error: "the content matches the hash but is not JSON" } };
+  }
+  return { ...summary, fetched: { untrusted: true, hashVerified: true, hashCheck: r.hashCheck, json } };
 }
 
 export interface ProfileInfo {
@@ -236,7 +231,7 @@ export interface ProfileInfo {
   warnings: string[];
 }
 
-export async function readProfileInfo(ctx: VerbContext, chainId: number, profile: Address, opts: { extensions?: string[]; fetchMetadata?: boolean; controllerLimit?: number } = {}): Promise<ProfileInfo> {
+export async function readProfileInfo(ctx: VerbContext, chainId: number, profile: Address, opts: { extensions?: string[]; fetchMetadata?: boolean; controllerLimit?: number; fetchOptions?: Partial<GatewayFetchOptions> & { lookup?: LookupFn } } = {}): Promise<ProfileInfo> {
   const warnings: string[] = [];
   if (!(await hasCode(ctx, chainId, profile))) return { chainId, profile, deployed: false, interfaces: {}, warnings: [`no contract at ${profile} on chain ${chainId}`] };
   const km = await resolveKeyManager(ctx, chainId, profile);
@@ -259,7 +254,10 @@ export async function readProfileInfo(ctx: VerbContext, chainId: number, profile
   if (!urd) warnings.push("no LSP1 Universal Receiver Delegate set: received tokens are not registered in LSP5ReceivedAssets");
   const extensions = await readExtensions(ctx, chainId, profile, opts.extensions);
   let lsp3 = decodeLsp3(lsp3Raw);
-  if (opts.fetchMetadata) lsp3 = await fetchLsp3(lsp3);
+  if (opts.fetchMetadata) {
+    const { gatewayFrom } = await import("../ipfs/gateway.ts");
+    lsp3 = await fetchProfileMetadata(lsp3, { gateway: gatewayFrom(await ctx.config()), ...opts.fetchOptions });
+  }
   return {
     chainId,
     profile,

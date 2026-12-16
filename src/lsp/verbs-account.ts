@@ -2,12 +2,12 @@
 // extensions add|remove / urd set, and profile join (J2 / any existing profile).
 import type { MediaFile } from "../core/types.ts";
 import { randomBytes } from "node:crypto";
-import { isAbsolute, resolve } from "node:path";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import "../exec/index.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
-import { writeFileAtomic } from "../core/home.ts";
+import { assertSafeOutputPath, writeNewFileExclusive } from "../core/home.ts";
+
 import { toJson } from "../core/json.ts";
 import type { UpConfig, VerbContext } from "../core/types.ts";
 import { executeAuto } from "../exec/auto.ts";
@@ -324,16 +324,22 @@ defineVerb({
   name: "account manifest export",
   group: "account",
   summary: "Export the deployment manifest as portable JSON (to stdout or a file) so the same profile can be reproduced on other chains or machines.",
+  description:
+    "With --out the manifest is written to a NEW file (0600): an existing file, a symbolic link, a path inside the state folder, a key-like file name or a missing folder is refused, and nothing is ever overwritten. Writing the file needs --yes (or a human --approval) and is recorded in the audit log.",
   risk: "local",
-  params: [{ name: "out", type: "string", description: "File path to write (0600). Default: return the JSON." }],
+  changesState: true, // --out writes a file
+  params: [{ name: "out", type: "string", description: "New file to write (0600; must not exist; its folder must exist; not inside the state folder). Default: return the JSON." }],
   async run(ctx, a) {
     const profile = await ctx.identity(a.profile); // manifests belong to the profile's identity, not to one chain
     const m = await loadManifest(ctx.home, profile);
     if (!m) throw new UpError("BAD_ARGS", `no deployment manifest stored for ${profile}`);
-    if (a.out) {
-      const file = isAbsolute(a.out) ? a.out : resolve(process.cwd(), a.out);
-      await writeFileAtomic(file, toJson(m) + "\n");
-      return { data: { file, profile }, text: `manifest written to ${file}` };
+    if (a.out !== undefined) {
+      const file = await assertSafeOutputPath(String(a.out), { home: ctx.home, what: "manifest export" });
+      // writing a file is a state change: --yes within the policy or the human's approval, with an audit line
+      await ctx.consent({ verb: "account manifest export", risk: "write", summary: { effect: "write the deployment manifest (public data) to a new file", profile, file } });
+      if (ctx.flags.dryRun) return { data: { dryRun: true, file, profile }, text: `Dry run: the manifest would be written to ${file}` };
+      const written = await writeNewFileExclusive(file, toJson(m) + "\n");
+      return { data: { file, profile }, text: `manifest written to ${file}`, ...(written.warning ? { warnings: [written.warning] } : {}) };
     }
     return { data: m };
   },
@@ -610,8 +616,9 @@ defineVerb({
   group: "account",
   summary: "Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.",
   description:
-    "Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Sets the profile as default. Re-run after the human granted permissions to verify on-chain.",
+    "Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval \"<their exact words>\"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.",
   risk: "read",
+  changesState: true, // records the join; with the human's approval sets the default profile / alias
   params: [
     { name: "address", type: "string", description: "Universal Profile address.", positional: 0, required: true },
     { name: "chains", type: "string[]", description: "Chains to check (default: configured chains, else the default chain)." },
@@ -635,12 +642,32 @@ defineVerb({
     const baseline = (c: number) => (link && link.chainId === c ? BigInt(link.permissions) : BigInt(rec.permissions.hex));
     // one account, many chains: each chain is checked on its own (in parallel; one failing RPC does not hide the others)
     const statuses = await Promise.all(chainIds.map((c) => joinStatus(ctx, c, profile, baseline(c))));
-    if (a["set-default"]) cfg.defaultProfile = profile;
-    if (a.alias) {
-      if (isAddress(a.alias, { strict: false })) throw new UpError("BAD_ARGS", "alias must not look like an address");
-      cfg.aliases = { ...(cfg.aliases ?? {}), [a.alias]: profile };
+    // Making it the default profile or saving an alias decides which profile the agent acts for: the human's
+    // approval (SKILL-12). The read/verify part above never needs it; without approval the config stays as it was.
+    if (a.alias && isAddress(a.alias, { strict: false })) throw new UpError("BAD_ARGS", "alias must not look like an address");
+    const setDefault = a["set-default"] === true && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
+    const setAlias = !!a.alias && cfg.aliases?.[a.alias]?.toLowerCase() !== profile.toLowerCase();
+    const configWarnings: string[] = [];
+    let configChange: { status: "unchanged" | "saved" | "needs-approval" | "dry-run"; confirmation?: unknown; hint?: string } = { status: "unchanged" };
+    if (setDefault || setAlias) {
+      const summary = {
+        effect: [setDefault ? `use ${profile} as the default profile${cfg.defaultProfile ? ` instead of ${cfg.defaultProfile}` : ""}` : "", setAlias ? `save the alias ${a.alias} for ${profile}${cfg.aliases?.[a.alias] ? ` (replaces ${cfg.aliases[a.alias]})` : ""}` : ""].filter(Boolean).join("; "),
+        profile,
+      };
+      try {
+        await ctx.consent({ verb: "profile join", risk: "config", summary });
+        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved" };
+      } catch (e) {
+        if (!(e instanceof UpError && e.code === "CONSENT_REQUIRED")) throw e;
+        configChange = { status: "needs-approval", confirmation: (e.details as { confirmation?: unknown } | undefined)?.confirmation, hint: e.hint };
+        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's approval. Show them the confirmation and re-run with --approval "<their exact words>"`);
+      }
+      if (configChange.status === "saved") {
+        if (setDefault) cfg.defaultProfile = profile;
+        if (setAlias) cfg.aliases = { ...(cfg.aliases ?? {}), [a.alias]: profile };
+        await ctx.saveConfig(cfg);
+      }
     }
-    await ctx.saveConfig(cfg);
     await updateProfileRecord(ctx.home, profile, (latest) => ({ joined: { at: latest.joined?.at ?? new Date().toISOString(), checkedAt: new Date().toISOString(), controller: me, chains: statuses.map((s) => ({ chainId: s.chainId, authorised: s.authorised, deployed: s.deployed, controller: s.controller })) } }));
     const pending = statuses.filter((s) => s.deployed && !s.authorised);
     // chains where the agent signs with its own chain-specific key need that key authorised, not the default one
@@ -658,7 +685,7 @@ defineVerb({
       ...(metadata.askHuman ? ["", `The profile has no profile metadata on ${md.chain} yet (no name, description or pictures). Ask the human whether they want to add a name, description, profile picture and background image (optional, can be done later): up profile metadata set --dry-run first.`] : []),
     ];
     const authorizeRequest = link ? { id: link.id, chainId: link.chainId, createdAt: link.createdAt, permissions: decodePermissions(link.permissions).names } : undefined;
-    return { data: { profile, controller: me, chains: statuses, recommendation: rec, ...(authorizeRequest ? { authorizeRequest } : {}), defaultProfile: a["set-default"] ? profile : cfg.defaultProfile, metadata }, text: lines.join("\n") };
+    return { data: { profile, controller: me, chains: statuses, recommendation: rec, ...(authorizeRequest ? { authorizeRequest } : {}), defaultProfile: cfg.defaultProfile, configChange, metadata }, text: lines.join("\n"), ...(configWarnings.length ? { warnings: configWarnings } : {}) };
   },
 });
 

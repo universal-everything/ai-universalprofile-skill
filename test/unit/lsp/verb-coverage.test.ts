@@ -39,7 +39,7 @@ describe("account-core verb surface", () => {
     const s = inputSchema(v) as any;
     expect(s.type).toBe("object");
     expect(mcpToolName(v.name)).toMatch(/^up_[a-z0-9_]+$/);
-    expect(["local", "read", "write", "admin", "secret"]).toContain(v.risk);
+    expect(["local", "read", "write", "admin", "secret", "config"]).toContain(v.risk);
     for (const p of v.params) expect(p.description.length, `${name} --${p.name}`).toBeGreaterThan(5);
   });
 });

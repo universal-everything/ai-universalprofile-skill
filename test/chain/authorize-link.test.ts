@@ -83,7 +83,8 @@ describe("authorization link on a local chain", () => {
     const r = await run(agentCtx, "permissions check-grant", {});
     expect(r.data).toMatchObject({ status: "exact", authorised: true, withinRequest: true });
     expect(r.data.differences).toMatchObject({ missingPermissions: [], extraPermissions: [], missingAllowedCalls: [], extraAllowedCalls: [], missingDataKeys: [], extraDataKeys: [] });
-    expect(r.data.next[0]).toBe(`up profile join ${profile} --chains ${h.chainId}`);
+    // making the human's profile the default needs their approval (1.0.2): their own words are passed along
+    expect(r.data.next[0]).toBe(`up profile join ${profile} --chains ${h.chainId} --approval "<the human's words that gave you this profile>"`);
   });
 
   it("profile join takes over: no deployment, the human's profile stays separate, link-based comparison", async () => {

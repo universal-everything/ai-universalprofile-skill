@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFile, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { coerceArgs } from "../../../src/core/verbs.ts";
@@ -302,6 +302,8 @@ describe("key new-candidate / key activate", () => {
 
 describe("key backup", () => {
   const PASS = "a long human passphrase 42";
+  // backups go outside the state folder (assertSafeOutputPath refuses it, except backups/)
+  const outDir = mkdtempSync(join(tmpdir(), "up-keybackup-out-"));
 
   async function withController(flags = {}) {
     const f = fakeContext(home.dir, flags);
@@ -311,7 +313,7 @@ describe("key backup", () => {
 
   it("requires --encrypted, --explicit-consent and the env passphrase (never argv)", async () => {
     const { ctx } = await withController({ approval: "back it up" });
-    const path = join(home.dir, "backup.json");
+    const path = join(outDir, `backup-${Math.random().toString(16).slice(2)}.json`);
     expect((await catchErr(run(keyBackupVerb, ctx, { path }))).message).toMatch(/only encrypted/);
     expect((await catchErr(run(keyBackupVerb, ctx, { path, encrypted: true }))).message).toMatch(/explicit-consent/);
     const noPass = await catchErr(run(keyBackupVerb, ctx, { path, encrypted: true, "explicit-consent": true }));
@@ -328,7 +330,7 @@ describe("key backup", () => {
 
   it("needs consent; with approval writes a verified 0600 keystore v3 and consumes the env var", async () => {
     const denied = await withController();
-    const path = join(home.dir, "backup.json");
+    const path = join(outDir, `backup-${Math.random().toString(16).slice(2)}.json`);
     process.env.UP_BACKUP_PASSPHRASE = PASS;
     const e = await catchErr(run(keyBackupVerb, denied.ctx, { path, encrypted: true, "explicit-consent": true }));
     expect(e.code).toBe("CONSENT_REQUIRED");
@@ -357,7 +359,7 @@ describe("key backup", () => {
     const base = await withController();
     const { ctx } = fakeContext(home.dir, { dryRun: true }, base.getConfig());
     process.env.UP_BACKUP_PASSPHRASE = PASS;
-    const path = join(home.dir, "dry.json");
+    const path = join(outDir, "dry.json");
     const r = await run(keyBackupVerb, ctx, { path, encrypted: true, "explicit-consent": true });
     expect((r.data as any).dryRun).toBe(true);
     expect(existsSync(path)).toBe(false);

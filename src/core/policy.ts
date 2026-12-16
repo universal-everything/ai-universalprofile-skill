@@ -5,7 +5,8 @@
 //    tx count). These limits are enforced by the skill (client side) — the only
 //    on-chain limits are what LSP6 enforces (permission bits, AllowedCalls,
 //    AllowedERC725YDataKeys). Outside the policy → --approval "<human text>".
-//  - admin and secret verbs need --approval unless policy.allowAdmin is true.
+//  - admin verbs need --approval unless policy.allowAdmin is true; secret and config verbs
+//    (relayers, RPC/bundler/IPFS endpoints, default profile, aliases) always need --approval.
 //  - --dry-run never needs consent and never sends.
 // Every consented action is appended to the local audit log (no secrets).
 import { appendFile } from "node:fs/promises";
@@ -130,8 +131,8 @@ export async function requireConsent(home: string, flags: Flags, req: ConsentReq
   const policy = await loadPolicy(home);
   const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
 
-  // secret (key lifecycle) and policy changes always need the human; admin needs the human unless delegated.
-  const needsHuman = req.risk === "secret" || ALWAYS_HUMAN_VERBS.has(req.verb) || (req.risk === "admin" && !policy.allowAdmin);
+  // secret (key lifecycle), trust configuration and policy changes always need the human; admin needs the human unless delegated.
+  const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || (req.risk === "admin" && !policy.allowAdmin);
   let decision: "approval" | "policy" | undefined;
   if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
   else if (!needsHuman && flags.yes) {
@@ -150,7 +151,8 @@ export async function requireConsent(home: string, flags: Flags, req: ConsentReq
     decision = "policy";
   }
   if (!decision) {
-    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" changes control of the profile and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
+    const why = req.risk === "config" ? "changes which relayer, endpoint or profile the skill trusts" : "changes control of the profile";
+    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" ${why} and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
       hint: needsHuman
         ? "show the confirmation block to the human, then re-run with --approval \"<their exact words>\""
         : "re-run with --yes if this is inside the delegated policy, otherwise ask the human and pass --approval",

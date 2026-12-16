@@ -16,8 +16,6 @@ export const TOKEN_SAFE_SELECTORS: ReadonlySet<string> = new Set(
     "function revokeOperator(address,bytes32,bool,bytes)", // LSP8
     "function decreaseAllowance(address,address,uint256,bytes)", // LSP7
     "function decreaseAllowance(address,uint256)", // ERC-20 (OZ)
-    "function mint(address,uint256,bool,bytes)", // LSP7 issuer
-    "function mint(address,bytes32,bool,bytes)", // LSP8 issuer
     "function setData(bytes32,bytes)", // LSP4 metadata (issuer)
     "function setDataBatch(bytes32[],bytes[])",
     "function setDataForTokenId(bytes32,bytes32,bytes)",
@@ -51,22 +49,42 @@ const LSP8_IDS = ["0x3a271706", "0xecad9f75", "0x30dc5278"];
 const NFT_IDS = ["0x80ac58cd", "0xd9b67a26"]; // ERC-721, ERC-1155
 const probeAbi = parseAbi(["function supportsInterface(bytes4) view returns (bool)", "function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)"]);
 
+/** Only definite answers are cached; a failed check is asked again next time (SKILL-10). */
 const cache = new Map<string, boolean>();
+
+/** The contract answered "no" (reverted): a definite answer, unlike a failed request. */
+function isRevert(e: unknown): boolean {
+  const code = (e as { code?: unknown })?.code;
+  if (code === 3) return true;
+  return /revert|invalid opcode|vm execution error|execution error/i.test(String((e as Error)?.message ?? ""));
+}
+
+/** Thrown when the RPC could not answer whether a target is a token: the guard then fails closed. */
+export class TokenCheckUnavailable extends Error {}
 
 async function call(ctx: VerbContext, chainId: number, to: Address, data: Hex): Promise<Hex | undefined> {
   try {
     const r = await ctx.rpc.request<Hex>(chainId, "eth_call", [{ to, data }, "latest"]);
     return typeof r === "string" ? r : undefined;
-  } catch {
-    return undefined;
+  } catch (e) {
+    if (isRevert(e)) return undefined;
+    throw new TokenCheckUnavailable(String((e as Error)?.message ?? e));
   }
 }
 
-/** True if the target looks like a token contract (ERC-165 ids or the ERC-20/777/LSP7 shape). */
+/**
+ * True if the target looks like a token contract (ERC-165 ids or the ERC-20/777/LSP7 shape).
+ * Throws TokenCheckUnavailable when the RPC fails (not when the contract reverts); nothing is cached then.
+ */
 export async function isTokenContract(ctx: VerbContext, chainId: number, target: Address): Promise<boolean> {
   const key = `${chainId}:${target.toLowerCase()}`;
   if (cache.has(key)) return cache.get(key)!;
-  const code = await ctx.rpc.request<Hex>(chainId, "eth_getCode", [target, "latest"]).catch(() => "0x" as Hex);
+  let code: Hex;
+  try {
+    code = await ctx.rpc.request<Hex>(chainId, "eth_getCode", [target, "latest"]);
+  } catch (e) {
+    throw new TokenCheckUnavailable(String((e as Error)?.message ?? e));
+  }
   let token = false;
   if (code && code !== "0x") {
     for (const id of [...LSP7_IDS, ...LSP8_IDS, ...NFT_IDS]) {
@@ -98,7 +116,18 @@ export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
     if (delegated(policy, c.target)) continue;
-    if (await isTokenContract(ctx, req.chainId, c.target)) {
+    let token: boolean;
+    try {
+      token = await isTokenContract(ctx, req.chainId, c.target);
+    } catch (e) {
+      if (!(e instanceof TokenCheckUnavailable)) throw e;
+      // fail closed: without an answer the call may move tokens, so it needs the human
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
+        hint: "retry when the RPC works again, or ask the human to approve this exact action and pass their words with --approval",
+        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" },
+      });
+    }
+    if (token) {
       throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
         hint: "ask the human to approve this exact action and pass their words with --approval, or to delegate this token via up policy set",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel },

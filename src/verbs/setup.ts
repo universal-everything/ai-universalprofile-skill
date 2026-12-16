@@ -1,6 +1,9 @@
 // Setup verbs: doctor, config, chains, chains rpc.
 import { getAddress, isAddress } from "viem";
-import { existsSync, accessSync, constants } from "node:fs";
+import { existsSync, accessSync, constants, readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { skillDir } from "../core/assets.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import { ensureDir } from "../core/home.ts";
@@ -13,6 +16,59 @@ import type { UpConfig } from "../core/types.ts";
 import { SECRET_CONTAINER } from "../core/json.ts";
 import { IPFS_PROVIDERS, normaliseKuboUrl } from "../ipfs/providers.ts";
 import { normaliseGateway } from "../ipfs/gateway.ts";
+import { assertEndpointUrl } from "../core/endpoints.ts";
+
+/** Test hook: where doctor looks for the installed skill (scripts/BUILD.json). */
+export const doctorHooks = { skillRoot: (): string => skillDir() };
+
+export interface ScriptsCheck {
+  ok: boolean;
+  checked: number;
+  modified: string[];
+  missing: string[];
+  /** Script files in scripts/ that BUILD.json does not list (e.g. a helper someone added). */
+  unexpected: string[];
+  error?: string;
+}
+
+/**
+ * Compares the installed scripts with scripts/BUILD.json (sha256 of each file as built). A modified,
+ * missing or added script means the skill is not the code that was released: never sign with it.
+ */
+export function checkInstalledScripts(root: string): ScriptsCheck {
+  const out: ScriptsCheck = { ok: false, checked: 0, modified: [], missing: [], unexpected: [] };
+  let manifest: { files?: Record<string, { sha256?: string }> };
+  try {
+    manifest = JSON.parse(readFileSync(join(root, "scripts", "BUILD.json"), "utf8"));
+  } catch (e) {
+    out.error = `cannot read scripts/BUILD.json (${(e as NodeJS.ErrnoException).code ?? "invalid JSON"})`;
+    return out;
+  }
+  const files = manifest.files ?? {};
+  for (const [rel, m] of Object.entries(files)) {
+    out.checked++;
+    let buf: Buffer;
+    try {
+      buf = readFileSync(join(root, ...rel.split("/")));
+    } catch {
+      out.missing.push(rel);
+      continue;
+    }
+    if (createHash("sha256").update(buf).digest("hex") !== m?.sha256) out.modified.push(rel);
+  }
+  const walk = (dir: string, prefix: string) => {
+    for (const n of readdirSync(dir, { withFileTypes: true })) {
+      const rel = `${prefix}${n.name}`;
+      if (n.isDirectory()) walk(join(dir, n.name), `${rel}/`);
+      else if (/\.(m?js|cjs|ts|json)$/i.test(n.name) && rel !== "scripts/BUILD.json" && !(rel in files)) out.unexpected.push(rel);
+    }
+  };
+  try {
+    walk(join(root, "scripts"), "scripts/");
+  } catch {}
+  out.ok = out.checked > 0 && !out.modified.length && !out.missing.length && !out.unexpected.length;
+  return out;
+}
 
 defineVerb({
   name: "doctor",
@@ -31,6 +87,18 @@ defineVerb({
     } catch (e) {
       checks.push({ name: "state-dir", ok: false, detail: `${ctx.home}: ${(e as Error).message}`, remedy: "set UP_HOME to a writable directory" });
     }
+    // the installed scripts must be exactly the released build (an edited "helper" is not this skill)
+    const scripts = checkInstalledScripts(doctorHooks.skillRoot());
+    checks.push(
+      scripts.ok
+        ? { name: "skill-scripts", ok: true, detail: `${scripts.checked} script files match scripts/BUILD.json` }
+        : {
+            name: "skill-scripts",
+            ok: false,
+            detail: scripts.error ?? [scripts.modified.length ? `modified: ${scripts.modified.join(", ")}` : "", scripts.missing.length ? `missing: ${scripts.missing.join(", ")}` : "", scripts.unexpected.length ? `not part of the build: ${scripts.unexpected.join(", ")}` : ""].filter(Boolean).join("; "),
+            remedy: "the skill's scripts were changed after the build: do not sign or send with them; tell the human and reinstall the skill from a tagged release",
+          },
+    );
     const cfg = await ctx.config();
     let backends: unknown = [];
     try {
@@ -83,6 +151,18 @@ defineVerb({
   },
 });
 
+/** The host of a URL for confirmations and the audit log (a URL may carry an access token); the input itself when it is no URL. */
+function safeHost(u: string): string {
+  try {
+    return new URL(u).host;
+  } catch {
+    return String(u).slice(0, 80);
+  }
+}
+
+/** config set keys that decide which profile the agent acts for or which endpoints it trusts: always the human's approval. */
+export const HUMAN_CONFIG_KEYS = ["default-profile", "alias", "ipfs-provider", "ipfs-gateway", "kubo-url"] as const;
+
 const CONFIG_KEYS = ["default-chain", "default-profile", "chains", "alias", "etherscan-key", "ipfs-provider", "ipfs-gateway", "ipfs-upload-key", "pinata-jwt", "kubo-url", "kubo-auth"] as const;
 
 /** The config as shown to anyone: every credential container's values replaced by "[redacted]" (only whether one is set is visible). */
@@ -113,8 +193,9 @@ defineVerb({
   group: "setup",
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
   description:
-    "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting.",
-  risk: "local",
+    "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. " +
+    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.`,
+  risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
     { name: "value", type: "string", description: "value", positional: 1, required: true },
@@ -133,6 +214,15 @@ defineVerb({
       else delete next[k];
       cfg.ipfsKeys = next;
     };
+    const needsHuman = (HUMAN_CONFIG_KEYS as readonly string[]).includes(a.key);
+    // computed before the change: what the new value replaces
+    const summary: Record<string, unknown> = { key: a.key, value: a.key === "ipfs-gateway" || a.key === "kubo-url" ? (v ? safeHost(v) : "(removed)") : v || "(removed)" };
+    if (a.key === "default-profile" && cfg.defaultProfile) summary.replaces = cfg.defaultProfile;
+    if (a.key === "alias") {
+      const name = v.split("=")[0];
+      if (name && cfg.aliases?.[name]) summary.replaces = `${name}=${cfg.aliases[name]}`;
+    }
+    if (a.key === "ipfs-gateway" || a.key === "kubo-url") summary.note = "this endpoint serves (or stores) the profile's metadata; only use one the human trusts";
     switch (a.key) {
       case "default-chain":
         cfg.defaultChain = ctx.registry.chain(a.value).chainId;
@@ -173,6 +263,11 @@ defineVerb({
       case "kubo-auth":
         setKey("kuboAuth", v || undefined);
         break;
+    }
+    if (needsHuman) {
+      // which profile the agent acts for and which endpoints it trusts: the human decides (SKILL-12); values are validated first
+      await ctx.consent({ verb: "config set", risk: "config", summary });
+      if (ctx.flags.dryRun) return { data: { dryRun: true, key: a.key }, text: `Dry run: ${a.key} would be saved` };
     }
     await ctx.saveConfig(cfg);
     // never echo values: credentials must not come back into the conversation
@@ -276,6 +371,7 @@ defineVerb({
   group: "chains",
   summary: "Add a chain that is not in the LUKSO registry: metadata + working RPCs from chainlist.org (stored locally).",
   risk: "read",
+  changesState: true, // stores the chain and its RPCs locally
   params: [{ name: "chain-id", type: "integer", description: "EVM chain id.", positional: 0, required: true }],
   async run(ctx, a) {
     try {
@@ -292,6 +388,7 @@ defineVerb({
   group: "chains",
   summary: "Fetch the live lsp-smart-contracts deployments list (GitHub main), diff it against the bundled mirror, store an overlay.",
   risk: "read",
+  changesState: true, // stores a registry overlay
   params: [],
   async run(ctx) {
     const diff = await refreshRegistry(ctx.home);
@@ -331,6 +428,7 @@ defineVerb({
   summary: "Discover working public RPCs for a chain from chainlist.org / chainid.network, probe them and store the healthy ones locally.",
   description: "Run this automatically when all known endpoints fail (RPC_UNAVAILABLE) or a chain is missing. Discovered endpoints are labelled remote-discovered; eth_chainId is always verified.",
   risk: "read",
+  changesState: true, // stores the working RPCs it found
   params: [{ name: "chain-id", type: "integer", description: "EVM chain id.", positional: 0, required: true }],
   async run(ctx, a) {
     const r = await findRpcs(ctx.home, a["chain-id"]);
@@ -341,8 +439,10 @@ defineVerb({
 defineVerb({
   name: "chains rpc set",
   group: "chains",
-  summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider).",
-  risk: "local",
+  summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.",
+  description:
+    "Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.",
+  risk: "config",
   params: [
     { name: "chain", type: "string", description: "Chain id or slug.", positional: 0, required: true },
     { name: "urls", type: "string[]", description: "One or more https URLs (comma separated); empty to clear.", positional: 1 },
@@ -350,8 +450,16 @@ defineVerb({
   async run(ctx, a) {
     const chainId = /^\d+$/.test(String(a.chain)) ? Number(a.chain) : ctx.registry.chain(a.chain).chainId;
     const urls: string[] = a.urls ?? [];
-    for (const u of urls) if (!/^https?:\/\//.test(u)) throw new UpError("BAD_ARGS", `not a URL: ${u}`);
+    const hosts = urls.map((u) => assertEndpointUrl(u, "an RPC URL").host);
     const cfg: UpConfig = { ...(await ctx.config()) };
+    const previous = cfg.rpcOverrides?.[String(chainId)] ?? [];
+    await ctx.consent({
+      verb: "chains rpc set",
+      risk: "config",
+      chainId,
+      summary: { effect: urls.length ? `use ${hosts.join(", ")} first for every read and transaction on chain ${chainId}` : `stop using your own RPC URLs on chain ${chainId}`, hosts, ...(previous.length ? { replaces: previous.map(safeHost) } : {}), note: "an RPC answers every balance, permission and nonce question the skill asks; only use a provider the human trusts" },
+    });
+    if (ctx.flags.dryRun) return { data: { chainId, urls, dryRun: true }, text: `Dry run: ${urls.length ? `would pin ${urls.length} RPC(s)` : "would clear the RPC overrides"} for chain ${chainId}` };
     cfg.rpcOverrides = { ...(cfg.rpcOverrides ?? {}), [String(chainId)]: urls };
     if (urls.length === 0) delete cfg.rpcOverrides[String(chainId)];
     await ctx.saveConfig(cfg);

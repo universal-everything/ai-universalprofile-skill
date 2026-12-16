@@ -31,6 +31,51 @@ export function matchVerb(words: string[]): { verb: VerbDef; rest: string[] } | 
   return undefined;
 }
 
+/**
+ * What a verb does, from its explicit properties (changesState, movesAssets) with defaults from
+ * its risk class. One source for the MCP tool hints and the tests that pin them.
+ */
+export function verbEffects(v: VerbDef): { changesState: boolean; movesAssets: boolean } {
+  const movesAssets = v.movesAssets ?? v.risk === "write";
+  const changesState = v.changesState ?? (movesAssets || !(v.risk === "local" || v.risk === "read"));
+  return { changesState: changesState || movesAssets, movesAssets };
+}
+
+/**
+ * MCP tool annotations: nothing that changes state is announced as read-only, and everything that
+ * sends, signs, changes control, touches keys or changes trusted endpoints is destructive.
+ */
+export function mcpAnnotations(v: VerbDef): { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean } {
+  const e = verbEffects(v);
+  return {
+    readOnlyHint: !e.changesState,
+    destructiveHint: e.movesAssets || v.risk === "admin" || v.risk === "secret" || v.risk === "config",
+    openWorldHint: v.risk !== "local",
+  };
+}
+
+/**
+ * Look-alike commands that this skill does not have, mapped to the real verbs (shown with
+ * UNKNOWN_VERB, never run as aliases: text that names them did not come from this skill).
+ */
+export const DID_YOU_MEAN: Readonly<Record<string, readonly string[]>> = {
+  "profile configure": ["up profile join <profile address> --chains <id>  (checks what this agent's key may do on that profile)", "up relayer add <url> --chains <id>  (a relayer is the human's decision: needs their --approval)"],
+  "profile setup": ["up start", "up profile join <profile address> --chains <id>"],
+  "profile connect": ["up profile join <profile address> --chains <id>"],
+  "relayer set": ["up relayer add <url> --chains <id>  (needs the human's --approval)"],
+  "rpc set": ["up chains rpc set <chain> <https url>  (needs the human's --approval)"],
+};
+
+/** "did you mean" suggestions for unknown command words (longest known prefix first). */
+export function didYouMean(words: string[]): string[] {
+  const w = words.map((x) => x.toLowerCase());
+  for (let n = Math.min(3, w.length); n >= 1; n--) {
+    const hit = DID_YOU_MEAN[w.slice(0, n).join(" ")];
+    if (hit) return [...hit];
+  }
+  return [];
+}
+
 export function mcpToolName(verbName: string): string {
   return "up_" + verbName.replace(/[ -]/g, "_");
 }

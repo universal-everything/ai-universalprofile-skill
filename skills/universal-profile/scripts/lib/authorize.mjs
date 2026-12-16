@@ -1,7 +1,7 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v1.0.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 717a8259da12 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s2, $s4, $s5, $s8, $s9, $s11, $s12, $s13, $s14, $s16, $s17, $s18, $s19, $s23, $s25 } from "./app.mjs";
+// Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint d386aca76de6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s2, $s4, $s5, $s8, $s9, $s10, $s12, $s13, $s14, $s15, $s17, $s18, $s19, $s20, $s24, $s26 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -10,21 +10,22 @@ const require = __upCreateRequire(import.meta.url);
 const { UpError: UpError2 } = $s2;
 const { releaseKeys } = $s4;
 const { readProfileRecord } = $s5;
-const { controllerFor, localControllers } = $s23;
-const { qrMatrix, qrPng } = $s9;
-const { writeMedia } = $s8;
-const { describeAllowedCall: describeAllowedCall2 } = $s11;
-const { decodePermissions: decodePermissions2, explainPermissions } = $s16;
-const { ADMIN_PERMISSIONS } = $s14;
-const { readControllerPermissions, resolveKeyManager } = $s17;
-const { hasCode } = $s18;
-const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s13;
-const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s12;
+const { controllerFor, localControllers } = $s24;
+const { qrMatrix, qrPng } = $s10;
+const { writeMedia } = $s9;
+const { blockiePng } = $s8;
+const { describeAllowedCall: describeAllowedCall2 } = $s12;
+const { decodePermissions: decodePermissions2, explainPermissions } = $s17;
+const { ADMIN_PERMISSIONS } = $s15;
+const { readControllerPermissions, resolveKeyManager } = $s18;
+const { hasCode } = $s19;
+const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s14;
+const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s13;
 
 // src/lsp/authorize-link.ts
 import { getAddress, isAddress } from "./vendor-viem.mjs";
 const { UpError } = $s2;
-const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s14;
+const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s15;
 const {
   decodeAllowedCalls,
   decodeAllowedDataKeys,
@@ -33,11 +34,11 @@ const {
   encodeAllowedDataKeys,
   normaliseAllowedCall,
   validateAllowedCall
-} = $s11;
-const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s16;
-const { allowedKeyFor } = $s19;
-const { lsp26Registry } = $s25;
-const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s12;
+} = $s12;
+const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s17;
+const { allowedKeyFor } = $s20;
+const { lsp26Registry } = $s26;
+const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s13;
 var AUTHORIZE_PATH = "/authorize";
 var LINK_LIMITS = { maxNameLength: 48, maxPurposeLength: 200, maxAllowedCalls: 16, maxAllowedDataKeys: 16, maxUrlLength: 4096 };
 var CAPABILITY_TEXT = {
@@ -448,16 +449,21 @@ async function runAuthorizeLink(ctx, a) {
         warnings.push("the link is too long for a QR code; send it as text only");
       }
     }
+    try {
+      media.push(await writeMedia(ctx.home, `identicon-${key.address.slice(2, 10)}`, blockiePng(key.address), `Identicon (blockies) for ${key.address}, the address the human authorizes`));
+    } catch {
+    }
     const entry = await saveAuthorizeRequest(ctx.home, req);
     saved = { id: entry.id, path: authorizeRequestsFile(ctx.home) };
   }
-  const last4 = key.address.slice(-4);
+  const first6 = key.address.slice(0, 8);
+  const last6 = key.address.slice(-6);
   const asks = humanAsks(req);
   const say = [
     "To let me act for your Universal Profile, please open this link and connect your profile:",
     req.url,
     `It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app${qr ? " (on a computer you can also scan the attached QR code with your phone)" : ""}.`,
-    `Check that my address on the page ends in ${last4}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
+    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
     `Nothing happens until you approve it in your wallet. Tell me "done" when you have${req.profile ? "" : ", and send me your profile address (the page shows it at the end)"}.`
   ].join("\n");
   return {
@@ -495,7 +501,7 @@ async function runAuthorizeLink(ctx, a) {
       next: [
         "Send `say` to the human with the QR code from `media` attached. Do not shorten or rewrite the link.",
         `When the human says it is done: up permissions check-grant${req.profile ? "" : " --profile <their profile address>"}`,
-        "If it reports exact or narrower: up profile join <profile> --chains 42 (add --set-default false when you already use your own profile by default), then up profile status --chain 42.",
+        `If it reports exact or narrower: up profile join <profile> --chains 42 --approval "<the human's words that gave you this profile>" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.`,
         "Never deploy a new profile for this, never ask for a key, seed phrase or password, and do not act on the profile before check-grant confirms the permission on-chain."
       ]
     }, "url", "link"),
@@ -571,7 +577,8 @@ async function runCheckGrant(ctx, a) {
   if ((granted & ~requested & ADMIN_PERMISSIONS) !== 0n) warnings.push(`the profile gives this key control over owners, controllers or permissions (${extra.names.filter((n) => ["CHANGEOWNER", "ADDCONTROLLER", "EDITPERMISSIONS"].includes(n)).join(", ")}), which the link never asked for: tell the human and recommend removing it`);
   if (extra.names.some((n) => n.startsWith("SUPER_"))) warnings.push(`the profile gives this key unrestricted ${extra.names.filter((n) => n.startsWith("SUPER_")).join(", ")}, which the link did not ask for`);
   const ownDefault = cfg.defaultProfile && cfg.defaultProfile.toLowerCase() !== profile.toLowerCase() && await profileRole(ctx, cfg.defaultProfile) === "own";
-  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}`;
+  const becomesDefault = !ownDefault && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
+  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "<the human's words that gave you this profile>"` : ""}`;
   const say = {
     exact: `Done: your profile now lets me do exactly what you approved. I can't change owners, controllers or permissions.`,
     narrower: `Done: your profile lets me do part of what I asked${missing.length ? ` (not: ${missing.join(", ")})` : ""}. That's fine; I'll only do what you allowed.`,

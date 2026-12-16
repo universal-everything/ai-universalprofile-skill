@@ -42,8 +42,11 @@ export interface ParamDef {
  * - admin: changes who controls the profile or what controllers may do
  *          (permissions, controllers, ownership, extensions, 4337 enable, deployments of infra)
  * - secret: touches key material lifecycle (init, additional keys, key switch, backup)
+ * - config: changes whom the skill trusts or what it acts on by default (relayers, RPC and
+ *           bundler endpoints, IPFS endpoints, the default profile, aliases). Always needs the
+ *           human's approval: neither --yes nor policy.allowAdmin covers it.
  */
-export type RiskClass = "local" | "read" | "write" | "admin" | "secret";
+export type RiskClass = "local" | "read" | "write" | "admin" | "secret" | "config";
 
 export interface VerbDef {
   /** Space separated CLI path, e.g. "exec send", "account precompute". MCP tool name = "up_" + words joined by "_". */
@@ -52,6 +55,17 @@ export interface VerbDef {
   summary: string;
   description?: string;
   risk: RiskClass;
+  /**
+   * The verb changes something outside caches and generated images: the chain, the key store,
+   * config.json, policy.json, profile records or a file it writes. Default: true for every risk
+   * class except local and read (see verbEffects in src/core/verbs.ts). Drives the MCP hints.
+   */
+  changesState?: boolean;
+  /**
+   * The verb sends (a transaction, relay call or user operation) or signs with the agent's key
+   * (messages, typed data), so it can move assets or grant rights. Default: true for risk write.
+   */
+  movesAssets?: boolean;
   params: ParamDef[];
   examples?: string[];
   run(ctx: VerbContext, args: Record<string, any>): Promise<VerbResult>;

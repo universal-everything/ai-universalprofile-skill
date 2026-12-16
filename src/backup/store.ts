@@ -6,7 +6,7 @@ import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { UpError } from "../core/errors.ts";
 import { assertNoKeyMaterial } from "../core/public-record.ts";
-import { appendLine, ensureDir, paths } from "../core/home.ts";
+import { appendLine, assertSafeOutputPath, ensureDir, paths } from "../core/home.ts";
 import { assertNotKeyMaterialPath } from "../core/secret-guard.ts";
 import { looksLikeKey } from "../core/safe-text.ts";
 import { writeNewFileExclusive } from "../signer/verbs.ts";
@@ -142,7 +142,8 @@ export async function resolveDestination(home: string, given?: string, label?: s
   if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `the folder ${dirname(file)} does not exist`);
   assertNotKeyMaterialPath(dirname(file), "backup destination", { allowBackups: true });
   if (await lstat(file).then(() => true, () => false)) throw new UpError("BAD_ARGS", `${file} already exists; a backup is never overwritten`, { hint: "pass another --path, or omit it" });
-  return file;
+  // never through a link, never into the state folder (except backups/), never a key-like file name
+  return assertSafeOutputPath(file, { home, what: "backup export", allowInside: [backupsDir(home)] });
 }
 
 /** Writes a new backup file (0600, exclusive). Returns its sha256. */

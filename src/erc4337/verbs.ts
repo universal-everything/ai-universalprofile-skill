@@ -414,8 +414,10 @@ defineVerb({
   name: "bundler set",
   group: "erc4337",
   summary: 'Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).',
-  description: "The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6).",
-  risk: "local",
+  description:
+    "The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). " +
+    "A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
+  risk: "config",
   params: [
     { name: "chain", type: "string", required: true, positional: 0, description: "Chain id or name." },
     { name: "url", type: "string", required: true, positional: 1, description: 'Bundler JSON-RPC URL (https), or "none".' },
@@ -426,12 +428,15 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     const bundlers = { ...(cfg.bundlers ?? {}) };
     const dry = ctx.flags.dryRun;
+    const previous = bundlers[String(chainId)] ? redactUrl(bundlers[String(chainId)]) : undefined;
     if (String(a.url).toLowerCase() === "none") {
+      await ctx.consent({ verb: "bundler set", risk: "config", chainId, summary: { effect: `stop using a bundler on chain ${chainId} (exec userop self-bundles)`, ...(previous ? { replaces: previous } : {}) } });
       delete bundlers[String(chainId)];
       if (!dry) await ctx.saveConfig({ ...cfg, bundlers });
       return { data: { chainId, bundler: null, mode: "self-bundle" }, text: `bundler removed for chain ${chainId}; exec userop will self-bundle (not gasless)` };
     }
     const url = validateBundlerUrl(String(a.url));
+    await ctx.consent({ verb: "bundler set", risk: "config", chainId, summary: { effect: `send the profile's user operations on chain ${chainId} through ${new URL(url).host}`, bundler: redactUrl(url), ...(previous ? { replaces: previous } : {}), note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts" } });
     let verified: unknown = undefined;
     if (a.verify) verified = await new BundlerClient(url).verify(chainId, ENTRYPOINT_V06);
     bundlers[String(chainId)] = url;
