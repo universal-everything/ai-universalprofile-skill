@@ -38,14 +38,23 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      # First: a release is cut only from a commit that is on `source` (anyone who can push a tag could otherwise
+      # tag any commit of any branch). The repository is public, so the fetch needs no stored credentials.
+      - name: the tagged commit is on the source branch
+        run: |
+          git fetch --no-tags origin source
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "::error::$GITHUB_SHA (tag $GITHUB_REF_NAME) is not an ancestor of origin/source; tag a commit that is on the source branch"
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
+      # --ignore-scripts: no dependency runs an install script in the job that builds the release files.
+      - run: npm ci --ignore-scripts
       - name: the tag is the version in package.json and its CHANGELOG entry is dated
         run: node build/version.mjs check --release --tag "$GITHUB_REF_NAME"
       - run: npm run typecheck && npm test
@@ -63,7 +72,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/release"
           tar -C skills -czf "$RUNNER_TEMP/release/universal-profile-$V.tar.gz" universal-profile
           (cd "$RUNNER_TEMP/release" && sha256sum "universal-profile-$V.tar.gz" > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-files
           path: |
@@ -78,15 +87,17 @@ jobs:
       contents: write # push publish/v<version>, create the GitHub release
       pull-requests: write # open the pull request to main
       actions: write # start test.yml on the pull request's branch
+      id-token: write # sign the build provenance of the release archive
+      attestations: write # store it
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       # Outside the checkout, as in `build`: publish-main.mjs refuses a working tree with untracked files.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-files
           path: ${{ runner.temp }}/release
@@ -118,11 +129,29 @@ jobs:
           else
             echo "::notice title=start the test check by hand::test.yml could not be started on $BRANCH (it is not on main yet: the first release after the test check was added). If the workflow opened ${PR:-the pull request from $BRANCH}, a maintainer closes and reopens it once to start the 'test' check; a pull request a maintainer opened has run it already."
           fi
-      # Also when publishing to main failed: the release files come from the `build` job, not from that step.
-      - uses: softprops/action-gh-release@v2
+      # Provenance of the release archive (verify: gh attestation verify universal-profile-<version>.tar.gz --repo
+      # universal-everything/ai-universalprofile-skill). Here, not in `build`: this job runs only Node.js built-ins and
+      # `gh`, while `build` runs the dev dependencies and stays read-only. The subject is the archive's digest, the
+      # bytes `build` made and uploaded. A failure here does not stop the release step below.
+      - name: attest the build provenance of the release archive
         if: ${{ !cancelled() && needs.build.result == 'success' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          files: |
-            ${{ runner.temp }}/release/universal-profile-*.tar.gz
-            ${{ runner.temp }}/release/SHA256SUMS
-          generate_release_notes: true
+          subject-path: ${{ runner.temp }}/release/universal-profile-*.tar.gz
+      # Also when publishing to main failed: the release files come from the `build` job, not from that step. As the
+      # former third-party release action did: creates the release for the tag with generated notes, or, when it
+      # exists already (a re-run), uploads the files over the existing ones.
+      - name: create the GitHub release
+        if: ${{ !cancelled() && needs.build.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_DIR: ${{ runner.temp }}/release
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          FILES=("$RELEASE_DIR/universal-profile-$V.tar.gz" "$RELEASE_DIR/SHA256SUMS")
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${FILES[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${FILES[@]}" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi

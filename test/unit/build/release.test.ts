@@ -76,12 +76,14 @@ function runStep(c: Checkout, name: string) {
   expect(WORKFLOW[at + 1]?.trim(), `release.yml has a step "${name}" with a run script`).toBe("run: |");
   runScript(c, block(at + 1).join("\n"));
 }
-/** The `files:` the GitHub release step uploads. */
+/** The files the `gh release create` step uploads: its FILES=(...) list, with $RELEASE_DIR / ${{ runner.temp }} resolved by the caller. */
 function releaseFiles(): string[] {
-  const uses = WORKFLOW.findIndex((line) => line.trim().startsWith("- uses: softprops/action-gh-release@"));
-  const at = WORKFLOW.findIndex((line, i) => uses >= 0 && i > uses && line.trim() === "files: |");
-  expect(at, "release.yml uploads files: with softprops/action-gh-release").toBeGreaterThan(0);
-  return block(at).map((line) => line.trim()).filter(Boolean);
+  const at = WORKFLOW.findIndex((line) => line.trim() === "- name: create the GitHub release");
+  expect(at, "release.yml creates the release with gh").toBeGreaterThan(0);
+  const run = WORKFLOW.findIndex((line, i) => i > at && line.trim() === "run: |");
+  const m = /^FILES=\((.*)\)$/m.exec(block(run).join("\n"));
+  expect(m, "release.yml lists FILES=(...) for the release").not.toBeNull();
+  return [...m![1].matchAll(/"([^"]+)"/g)].map((x) => x[1]);
 }
 /** build/publish-main.mjs as the step after the release files runs it, here as a dry run (the workflow adds --push --pr). */
 const publishMain = (c: Checkout) => spawnSync(process.execPath, [join("build", "publish-main.mjs")], { cwd: c.root, env: c.env, encoding: "utf8" });
@@ -93,7 +95,6 @@ const filesIn = (dir: string) =>
       .sort()
       .map((file) => [file.split(sep).join("/"), readFileSync(join(dir, file)).toString("hex")]),
   );
-const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`);
 
 describe.skipIf(!TOOLS)("release.yml: the release files are made outside the checkout", () => {
   it("the step leaves the checkout clean, so publish-main.mjs (the next step) passes its clean-tree guard", () => {
@@ -124,10 +125,11 @@ describe.skipIf(!TOOLS)("release.yml: the release files are made outside the che
   it("the GitHub release uploads exactly those two files, from $RUNNER_TEMP/release", () => {
     const c = checkout();
     runStep(c, "tarball + checksums");
-    const patterns = releaseFiles();
-    expect(patterns).toEqual(["${{ runner.temp }}/release/universal-profile-*.tar.gz", "${{ runner.temp }}/release/SHA256SUMS"]);
-    const made = readdirSync(join(c.temp, "release")).map((file) => `${c.temp}/release/${file}`);
-    for (const pattern of patterns) expect(made.filter((file) => glob(pattern.replace("${{ runner.temp }}", c.temp)).test(file)), pattern).toHaveLength(1);
+    const files = releaseFiles();
+    expect(files).toEqual(["$RELEASE_DIR/universal-profile-$V.tar.gz", "$RELEASE_DIR/SHA256SUMS"]);
+    expect(WORKFLOW.join("\n")).toContain("RELEASE_DIR: ${{ runner.temp }}/release");
+    const made = readdirSync(join(c.temp, "release")).map((file) => `${c.temp}/release/${file}`).sort();
+    expect(files.map((file) => file.replace("$RELEASE_DIR", `${c.temp}/release`).replace("$V", "9.8.7")).sort()).toEqual(made);
   });
 
   it("control: the same files in the repository root, where the v0.2.0 release run wrote them, make publish-main.mjs refuse", () => {
@@ -159,22 +161,26 @@ describe("release.yml: a read-only `build` job and a `publish` job that runs no 
     const build = job("build");
     expect(build).toMatch(/^ {4}permissions:\n {6}contents: read\n {4}steps:\n/m);
     expect(build).not.toMatch(/: write\b/);
-    expect(build).toMatch(/- uses: actions\/checkout@v4\n {8}with:\n {10}persist-credentials: false\n/);
-    for (const step of ["- run: npm ci", 'node build/version.mjs check --release --tag "$GITHUB_REF_NAME"', "- run: npm run typecheck && npm test", "git diff --exit-code -- skills/universal-profile", "- run: npm run verify:skill", "- name: tarball + checksums"]) expect(build).toContain(step);
-    expect(build).toMatch(/- uses: actions\/upload-artifact@v4\n {8}with:\n {10}name: release-files\n {10}path: \|\n {12}\$\{\{ runner\.temp \}\}\/release\/universal-profile-\*\.tar\.gz\n {12}\$\{\{ runner\.temp \}\}\/release\/SHA256SUMS\n {10}if-no-files-found: error/);
-    expect(build).not.toMatch(/publish-main|action-gh-release|gh workflow/);
+    expect(build).toMatch(/- uses: actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}persist-credentials: false\n/);
+    for (const step of ["- run: npm ci --ignore-scripts\n", 'node build/version.mjs check --release --tag "$GITHUB_REF_NAME"', "- run: npm run typecheck && npm test", "git diff --exit-code -- skills/universal-profile", "- run: npm run verify:skill", "- name: tarball + checksums"]) expect(build).toContain(step);
+    expect(build).toMatch(/- uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}name: release-files\n {10}path: \|\n {12}\$\{\{ runner\.temp \}\}\/release\/universal-profile-\*\.tar\.gz\n {12}\$\{\{ runner\.temp \}\}\/release\/SHA256SUMS\n {10}if-no-files-found: error/);
+    expect(build).not.toMatch(/publish-main|action-gh-release|gh workflow|gh release/);
+    expect(build).not.toMatch(/cache: npm/);
+    expect(build).not.toMatch(/npm ci(?! --ignore-scripts)/);
   });
 
   it("publish: needs build, holds the write scopes, runs no npm; publishes, starts test, and creates the release even if publishing to main failed", () => {
     const publish = job("publish");
     expect(publish).toMatch(/^ {4}needs: build\n/m);
-    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\b.*\n {6}pull-requests: write\b.*\n {6}actions: write\b.*\n {4}steps:\n/m);
-    expect(publish).toMatch(/- uses: actions\/checkout@v4\n {8}with:\n {10}fetch-depth: 0\n/);
+    expect(publish).toMatch(/^ {4}permissions:\n {6}contents: write\b.*\n {6}pull-requests: write\b.*\n {6}actions: write\b.*\n {6}id-token: write\b.*\n {6}attestations: write\b.*\n {4}steps:\n/m);
+    expect(publish).toMatch(/- uses: actions\/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}fetch-depth: 0\n/);
     expect(publish).not.toMatch(/\bnpm\b|\bnpx\b|cache: npm/);
-    expect(publish).toMatch(/- uses: actions\/download-artifact@v4\n {8}with:\n {10}name: release-files\n {10}path: \$\{\{ runner\.temp \}\}\/release\n/);
+    expect(publish).toMatch(/- uses: actions\/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}name: release-files\n {10}path: \$\{\{ runner\.temp \}\}\/release\n/);
     expect(publish).toContain("node build/publish-main.mjs --push --pr");
-    expect(publish).toMatch(/- uses: softprops\/action-gh-release@v2\n {8}if: \$\{\{ !cancelled\(\) && needs\.build\.result == 'success' \}\}\n/);
-    const order = ["download-artifact", "build/publish-main.mjs", "gh workflow run test.yml", "softprops/action-gh-release"].map((s) => publish.indexOf(s));
+    expect(publish).toMatch(/- name: create the GitHub release\n {8}if: \$\{\{ !cancelled\(\) && needs\.build\.result == 'success' \}\}\n/);
+    expect(publish).toContain("gh release create");
+    expect(publish).toContain("GH_TOKEN: ${{ github.token }}");
+    const order = ["download-artifact", "build/publish-main.mjs", "gh workflow run test.yml", "attest-build-provenance", "gh release create"].map((s) => publish.indexOf(s));
     expect(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), order.join(",")).toBe(true);
   });
 
@@ -184,5 +190,68 @@ describe("release.yml: a read-only `build` job and a `publish` job that runs no 
       for (const m of src.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s+"([^"]+)"/gm)) expect(m[1], file).toMatch(/^node:/);
       for (const m of src.matchAll(/\bimport\(\s*"([^"]+)"\s*\)/g)) expect(m[1], file).toMatch(/^(node:|\.\/[\w-]+\.mjs$)/);
     }
+  });
+});
+
+describe("release.yml: supply chain", () => {
+  const text = WORKFLOW.join("\n");
+
+  it("every action is pinned to a full commit SHA with its version in a trailing comment", () => {
+    const uses = WORKFLOW.filter((line) => /^\s*(- )?uses:/.test(line));
+    expect(uses.length).toBeGreaterThanOrEqual(6);
+    for (const line of uses) expect(line.trim(), line).toMatch(/^(- )?uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
+  });
+
+  it("no third-party release action: the release is made with gh", () => {
+    expect(text).not.toMatch(/softprops/);
+    expect(text).toContain("gh release create");
+    expect(text).toContain("gh release upload");
+    expect(text).toContain("--clobber");
+  });
+
+  it("build: no npm cache, and install scripts of dependencies do not run", () => {
+    expect(job("build")).not.toMatch(/cache:/);
+    expect(job("build")).toContain("- run: npm ci --ignore-scripts\n");
+  });
+
+  it("build: the first step after checkout checks that the tagged commit is an ancestor of origin/source, before any install or build", () => {
+    const build = job("build");
+    const at = build.indexOf("git merge-base --is-ancestor \"$GITHUB_SHA\" FETCH_HEAD");
+    expect(at).toBeGreaterThan(0);
+    expect(build).toContain("git fetch --no-tags origin source");
+    expect(build).toMatch(/::error::/);
+    expect(build.indexOf("actions/checkout@")).toBeLessThan(at);
+    const rest = ["actions/setup-node@", "npm ci", "npm run", "npm test", "version.mjs"];
+    for (const s of rest) expect(build.indexOf(s), s).toBeGreaterThan(at);
+    expect(build.slice(build.indexOf("actions/checkout@"), at)).not.toMatch(/- run:|- name:.*\n {8}uses:/);
+  });
+
+  it("the ancestry check passes for a commit on source and fails with an error annotation for one that is not", () => {
+    const step = (() => {
+      const at = WORKFLOW.findIndex((line) => line.trim() === "- name: the tagged commit is on the source branch");
+      return block(at + 1).join("\n");
+    })();
+    if (!TOOLS) return;
+    const c = checkout();
+    const run = (sha: string) => spawnSync("bash", ["-e", "-c", step], { cwd: c.root, env: { ...c.env, GITHUB_SHA: sha, GITHUB_REF_NAME: TAG }, encoding: "utf8" });
+    const onSource = c.git("rev-parse", "HEAD").trim();
+    expect(run(onSource).status).toBe(0);
+    c.git("checkout", "-q", "-b", "elsewhere");
+    put(c.root, "other.txt", "x\n");
+    c.git("add", "other.txt");
+    c.git("commit", "-q", "-m", "not on source");
+    const off = run(c.git("rev-parse", "HEAD").trim());
+    expect(off.status).toBe(1);
+    expect(off.stdout).toMatch(/::error::.*not an ancestor of origin\/source/);
+  });
+
+  it("the build provenance of the release archive is attested in the job that holds the archive and runs no dev dependencies", () => {
+    expect(text).toMatch(/uses: actions\/attest-build-provenance@[0-9a-f]{40} # v\d+\.\d+\.\d+\n {8}with:\n {10}subject-path: \$\{\{ runner\.temp \}\}\/release\/universal-profile-\*\.tar\.gz\n/);
+    const publish = job("publish");
+    expect(publish).toContain("attest-build-provenance");
+    expect(publish).toMatch(/^ {6}id-token: write\b/m);
+    expect(publish).toMatch(/^ {6}attestations: write\b/m);
+    const build = job("build");
+    expect(build).not.toMatch(/id-token|attestations|attest-build-provenance/);
   });
 });

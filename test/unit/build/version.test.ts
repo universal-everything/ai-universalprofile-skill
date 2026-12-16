@@ -46,6 +46,7 @@ function fixture(version = "0.1.0", status = "2026-10-10"): string {
   );
   put(root, "skills/universal-profile/SKILL.md", `---\nname: universal-profile\ndescription: test\nmetadata:\n  version: "${version}"\n  data-version: "2026.10"\n---\n\n# Universal Profile\n`);
   put(root, "skills/universal-profile/platforms/openai/plugin.json", JSON.stringify({ name: "universal-profile", version, license: "MIT-0" }, null, 2) + "\n");
+  put(root, "skills/universal-profile/platforms/meta/README.md", `# Meta recipe\n\n\`\`\`sh\nVERSION=${version}\ncd "$(mktemp -d)"\n\`\`\`\n`);
   put(root, "skills/universal-profile/CHANGELOG.md", `# Changelog\n\nIntro.\n\n## [${version}] ${DASH} ${status}\n\n- first\n`);
   put(root, "skills/universal-profile/README.md", `# Skill\n\n## Versions\n\n${V.renderSkillReadmeBlock(version, status)}\n\nRelease history:\n\n- **${version}** (${status === "Unreleased" ? "unreleased" : status}): first.\n`);
   put(root, "README.md", `# Source\n\n${V.renderSourceReadmeBlock(version, status, "2026.10")}\n`);
@@ -66,6 +67,8 @@ describe("checkVersion", () => {
     ["the shipped README block", "skills/universal-profile/README.md", (t: string) => t.replace("**Version 0.1.0**", "**Version 9.9.9**"), /README\.md: version block out of date/],
     ["the source README block", "README.md", (t: string) => t.replace("**0.1.0**", "**0.0.1**"), /^README\.md: version block out of date/],
     ["the release history line", "skills/universal-profile/README.md", (t: string) => t.replace("- **0.1.0** (", "- 0.1.0 ("), /release history/],
+    ["the Meta Muse recipe", "skills/universal-profile/platforms/meta/README.md", (t: string) => t.replace("VERSION=0.1.0", "VERSION=0.0.9"), /meta\/README\.md: pinned VERSION=0\.0\.9 \(expected 0\.1\.0/],
+    ["a Meta Muse recipe without a pinned VERSION", "skills/universal-profile/platforms/meta/README.md", (t: string) => t.replace("VERSION=0.1.0", "# none"), /meta\/README\.md: pinned VERSION=missing/],
     ["the CHANGELOG", "skills/universal-profile/CHANGELOG.md", (t: string) => t.replace("[0.1.0]", "[0.0.9]"), /CHANGELOG\.md: newest entry is 0\.0\.9/],
     ["BUILD.json", "skills/universal-profile/scripts/BUILD.json", (t: string) => t.replace('"0.1.0"', '"0.0.8"'), /BUILD\.json: version 0\.0\.8/],
     ["a bundle banner", "skills/universal-profile/scripts/up.mjs", (t: string) => t.replace("v0.1.0", "v0.0.7"), /up\.mjs: built as v0\.0\.7/],
@@ -118,6 +121,16 @@ describe("setVersion", () => {
     expect(get(root, "skills/universal-profile/CHANGELOG.md")).toContain(`## [0.1.0] ${DASH} 2026-10-10`);
     expect(get(root, "skills/universal-profile/README.md")).toContain("**Version 0.2.0** (not released yet)");
     expect(V.checkVersion(root, { now: NOW }).join("\n")).toMatch(/BUILD\.json: version 0\.1\.0 \(expected 0\.2\.0; run: npm run build\)/);
+  });
+
+  it("writes the new version into the Meta Muse recipe, and refuses a recipe that already lags", () => {
+    const root = fixture();
+    V.setVersion(root, "minor");
+    expect(get(root, "skills/universal-profile/platforms/meta/README.md")).toContain('VERSION=0.2.0\ncd "$(mktemp -d)"');
+    expect(V.checkVersion(root, { built: false, now: NOW }).join("\n")).not.toMatch(/meta\/README/);
+    const lagging = fixture();
+    put(lagging, "skills/universal-profile/platforms/meta/README.md", "VERSION=0.0.9\n");
+    expect(() => V.setVersion(lagging, "minor")).toThrow(/pinned VERSION= is not 0\.1\.0/);
   });
 
   it("renames an Unreleased entry instead of adding a second one, and supports patch, major and X.Y.Z", () => {

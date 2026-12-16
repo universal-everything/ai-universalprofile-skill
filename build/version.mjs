@@ -7,7 +7,7 @@
 //   node build/version.mjs release --date YYYY-MM-DD     date the CHANGELOG entry of the current version (never in the future)
 //
 // Copies: package-lock.json (root "version" and packages[""].version only), SKILL.md metadata.version,
-// platforms/openai/plugin.json, the generated version blocks of README.md and skills/universal-profile/README.md,
+// platforms/openai/plugin.json, the pinned `VERSION=` of the Meta Muse recipe (platforms/meta/README.md), the generated version blocks of README.md and skills/universal-profile/README.md,
 // the newest CHANGELOG heading, and (built) scripts/BUILD.json and the bundle banners. The bundled data has its own
 // data-version in SKILL.md, independent of this version.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,6 +24,7 @@ export const FILES = {
   lock: "package-lock.json",
   skill: "skills/universal-profile/SKILL.md",
   plugin: "skills/universal-profile/platforms/openai/plugin.json",
+  metaRecipe: "skills/universal-profile/platforms/meta/README.md",
   changelog: "skills/universal-profile/CHANGELOG.md",
   skillReadme: "skills/universal-profile/README.md",
   sourceReadme: "README.md",
@@ -35,6 +36,9 @@ function bundles(root) {
   const walk = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".mjs") ? [join(d, e.name)] : [])) : []);
   return walk(join(skillDir, "scripts")).map((f) => relative(skillDir, f).split(sep).join("/")).sort();
 }
+
+/** The Meta Muse recipe pins the release it downloads: one line "VERSION=X.Y.Z" in its shell block. */
+const META_VERSION = /^VERSION=(\S+)$/m;
 
 const read = (root, f) => readFileSync(join(root, f), "utf8");
 const write = (root, f, text) => writeFileSync(join(root, f), text);
@@ -105,6 +109,9 @@ export function checkVersion(root, { built = true, release = false, tag, now = n
 
   const plugin = JSON.parse(read(root, FILES.plugin));
   if (plugin.version !== v) problems.push(`${FILES.plugin}: version ${plugin.version} (expected ${v})`);
+
+  const metaVersion = META_VERSION.exec(read(root, FILES.metaRecipe))?.[1];
+  if (metaVersion !== v) problems.push(`${FILES.metaRecipe}: pinned VERSION=${metaVersion ?? "missing"} (expected ${v}; run: node build/version.mjs set ${v})`);
 
   const entries = changelogEntries(read(root, FILES.changelog));
   const top = entries[0];
@@ -189,6 +196,10 @@ export function setVersion(root, kind) {
 
   write(root, FILES.plugin, once(read(root, FILES.plugin), `"version": "${from}"`, `"version": "${to}"`, FILES.plugin));
 
+  const meta = read(root, FILES.metaRecipe);
+  if (META_VERSION.exec(meta)?.[1] !== from) throw new Error(`${FILES.metaRecipe}: the pinned VERSION= is not ${from}; fix it first`);
+  write(root, FILES.metaRecipe, meta.replace(META_VERSION, `VERSION=${to}`));
+
   let log = read(root, FILES.changelog);
   const top = changelogEntries(log)[0];
   if (top && top.status === "Unreleased") log = log.replace(top.heading, `## [${to}] ${DASH} Unreleased`);
@@ -245,7 +256,7 @@ function main(argv) {
     }
     if (cmd === "set") {
       const { from, to } = setVersion(root, rest[0]);
-      console.log(`version ${from} → ${to}: package.json, package-lock.json (root only), SKILL.md, plugin.json, CHANGELOG.md (Unreleased entry) and both README version blocks`);
+      console.log(`version ${from} → ${to}: package.json, package-lock.json (root only), SKILL.md, plugin.json, the Meta recipe, CHANGELOG.md (Unreleased entry) and both README version blocks`);
       console.log(`next: describe the changes in skills/universal-profile/CHANGELOG.md, add "- **${to}** (unreleased): …" to the release history in skills/universal-profile/README.md, then npm run build && node build/gen-verb-docs.mjs && npm run verify:skill`);
       return 0;
     }
