@@ -2,7 +2,7 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
-## [1.0.2] — Unreleased
+## [1.0.2] — 2026-12-16
 
 Security patch. Several calls that passed before are now refused or need the human's approval; none of them was documented as supported behaviour. Agents and scripts that relied on them must pass the human's `--approval "<their words>"` (or, for writing a file, `--yes`).
 
