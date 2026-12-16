@@ -311,12 +311,14 @@ Profile status on a chain: version, owner/Key Manager link, interfaces, controll
 
 Export the deployment manifest as portable JSON (to stdout or a file) so the same profile can be reproduced on other chains or machines.
 
+With --out the manifest is written to a NEW file (0600): an existing file, a symbolic link, a path inside the state folder, a key-like file name or a missing folder is refused, and nothing is ever overwritten. Writing the file needs --yes (or a human --approval) and is recorded in the audit log.
+
 - CLI: `up account manifest export [options]`
 - MCP tool: `up_account_manifest_export` · risk: **local**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--out` | string |  | File path to write (0600). Default: return the JSON. |
+| `--out` | string |  | New file to write (0600; must not exist; its folder must exist; not inside the state folder). Default: return the JSON. |
 
 ### account manifest show
 
@@ -385,7 +387,7 @@ up profile identity
 
 Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.
 
-Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Sets the profile as default. Re-run after the human granted permissions to verify on-chain.
+Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<their exact words>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.
 
 - CLI: `up profile join <address> [options]`
 - MCP tool: `up_profile_join` · risk: **read**
@@ -687,10 +689,12 @@ Show the ranked RPC endpoints for a chain (user overrides, discovered, bundled) 
 
 ### chains rpc set
 
-Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider).
+Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.
+
+Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<their exact words>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.
 
 - CLI: `up chains rpc set <chain> [urls] [options]`
-- MCP tool: `up_chains_rpc_set` · risk: **local**
+- MCP tool: `up_chains_rpc_set` · risk: **config**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
@@ -903,10 +907,10 @@ Withdraw from the profile's EntryPoint v0.6 deposit (UP.execute(CALL, EntryPoint
 
 Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).
 
-The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6).
+The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
 
 - CLI: `up bundler set <chain> <url> [options]`
-- MCP tool: `up_bundler_set` · risk: **local**
+- MCP tool: `up_bundler_set` · risk: **config**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
@@ -1558,10 +1562,10 @@ Show one controller's permissions on a chain (default: this agent's controller) 
 
 Register an LSP15 relayer (base URL) for one or more chains; negotiates capabilities (/.well-known/lsp15.json). No credentials are ever needed.
 
-lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile.
+lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
 
 - CLI: `up relayer add <url> [options]`
-- MCP tool: `up_relayer_add` · risk: **read**
+- MCP tool: `up_relayer_add` · risk: **config**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
@@ -1621,10 +1625,12 @@ Signs keccak256(abi.encodePacked(address, timestamp[, chainId])) with the contro
 
 ### relayer remove
 
-Remove a configured relayer.
+Remove a configured relayer (needs the human's approval).
+
+Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the human's exact words>" (--yes is not enough). Recorded in the audit log.
 
 - CLI: `up relayer remove <name> [options]`
-- MCP tool: `up_relayer_remove` · risk: **local**
+- MCP tool: `up_relayer_remove` · risk: **config**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
@@ -1647,10 +1653,10 @@ Show the local configuration (public data only; credentials such as etherscan-ke
 
 Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).
 
-IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting.
+IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.
 
 - CLI: `up config set <key> <value> [options]`
-- MCP tool: `up_config_set` · risk: **local**
+- MCP tool: `up_config_set` · risk: **config**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
