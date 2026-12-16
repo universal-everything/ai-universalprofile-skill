@@ -165,9 +165,9 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
   > To let me act for your Universal Profile, please open this link and connect your profile:
   > https://authorize.universalprofile.cloud/authorize?…
   > It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app.
-  > Check that my address on the page ends in B3c1. I'm asking to follow and unfollow profiles for you. I can't change owners, controllers or permissions, and you can untick anything before you approve.
+  > Check that my address on the page starts with 0x2448f7 and ends with 5Fb3c1 (the first 6 and last 6 characters); the attached picture is the identicon of my address. I'm asking to follow and unfollow profiles for you. I can't change owners, controllers or permissions, and you can untick anything before you approve.
   > Nothing happens until you approve it in your wallet. Tell me "done" when you have.
-- **Attach:** the one QR code from `media` (it opens the link on a phone; it is not a payment).
+- **Attach:** the images from `media`: the QR code (it opens the link on a phone; it is not a payment) and the identicon of your address (a second, visual check).
 - **Expected reply:** "done", and their profile address if the link did not have it. Then `up permissions check-grant` and tell them in one line what you can now do.
 - **Other networks:** no link; the list from `up permissions recommend --chain <id>` for their app ("add my address as a controller with these rights: …", one line each, with one QR of your address).
 - **Never:** shorten or rewrite the link; send a link to any other website; say it worked before check-grant confirms it; call their profile yours.
