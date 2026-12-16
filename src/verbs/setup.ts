@@ -54,7 +54,9 @@ export function checkInstalledScripts(root: string): ScriptsCheck {
       out.missing.push(rel);
       continue;
     }
-    if (createHash("sha256").update(buf).digest("hex") !== m?.sha256) out.modified.push(rel);
+    const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");
+    // a checkout with CRLF line endings (Windows git without .gitattributes on main) is the same file
+    if (sha(buf) !== m?.sha256 && !(buf.includes(13) && sha(buf.toString("utf8").replace(/\r\n/g, "\n")) === m?.sha256)) out.modified.push(rel);
   }
   const walk = (dir: string, prefix: string) => {
     for (const n of readdirSync(dir, { withFileTypes: true })) {

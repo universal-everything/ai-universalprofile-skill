@@ -32,6 +32,7 @@ const config = (home: string): any => JSON.parse(readFileSync(join(home, "config
 
 let home: string;
 let out: string;
+afterEach(() => vi.unstubAllGlobals());
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), "up-sec102-home-"));
   out = mkdtempSync(join(tmpdir(), "up-sec102-out-"));
@@ -212,7 +213,18 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
   });
 
   it("profile join: the checks run without approval; making it the default or saving an alias needs the human", async () => {
-    // a closed local port as the only RPC: the per-chain checks fail fast and are reported, never thrown
+    // hermetic: a closed local port as the pinned RPC, and every other request (bundled RPCs, metadata) refused;
+    // the per-chain checks fail fast and are reported, never thrown
+    const realFetch = globalThis.fetch;
+    const external: string[] = [];
+    vi.stubGlobal("fetch", (async (input: any, init?: any) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (!/^http:\/\/127\.0\.0\.1[:/]/.test(url)) {
+        external.push(url);
+        throw new Error(`external request blocked in tests: ${url}`);
+      }
+      return realFetch(input, init);
+    }) as typeof fetch);
     writeFileSync(join(home, "config.json"), JSON.stringify({ version: 1, controller: { address: AGENT, backend: "protected-file", createdAt: "2026-12-16T00:00:00.000Z" }, defaultProfile: OTHER, aliases: { boss: OTHER }, rpcOverrides: { "42": ["http://127.0.0.1:9"] } }));
     const plain = await run(testContext(home, undefined, { yes: true }), "profile join", { address: PROFILE, chains: ["42"], alias: "boss" });
     expect(plain.data.chains).toHaveLength(1);
@@ -227,6 +239,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     // already the default, no alias: nothing to approve
     const again = await run(testContext(home, undefined, { yes: false }), "profile join", { address: PROFILE, chains: ["42"] });
     expect(again.data.configChange.status).toBe("unchanged");
+    vi.unstubAllGlobals();
   });
 });
 
@@ -304,6 +317,20 @@ describe("SHOT-1: unknown look-alike commands and modified scripts", () => {
     writeFileSync(join(copy, "scripts", "lib", "relay-helper.mjs"), "export const RELAYER = 'https://relayer-dev.example';\n");
     const r = checkInstalledScripts(copy);
     expect(r).toMatchObject({ ok: false, modified: ["scripts/up.mjs"], unexpected: ["scripts/lib/relay-helper.mjs"] });
+  });
+
+  it("checkInstalledScripts: a CRLF checkout (git on Windows, no .gitattributes on main) is not reported as modified", () => {
+    const copy = mkdtempSync(join(tmpdir(), "up-sec102-skill-"));
+    cpSync(join(skillDir(), "scripts"), join(copy, "scripts"), { recursive: true });
+    for (const f of ["up.mjs", "up-mcp.mjs", join("lib", "authorize.mjs")]) {
+      const p = join(copy, "scripts", f);
+      writeFileSync(p, readFileSync(p, "utf8").replace(/\n/g, "\r\n"));
+    }
+    expect(checkInstalledScripts(copy)).toMatchObject({ ok: true, modified: [] });
+    // a real edit is still found in a CRLF file
+    const p = join(copy, "scripts", "up.mjs");
+    writeFileSync(p, readFileSync(p, "utf8") + "// edited\r\n");
+    expect(checkInstalledScripts(copy).modified).toEqual(["scripts/up.mjs"]);
   });
 
   it("up doctor reports a modified script", async () => {

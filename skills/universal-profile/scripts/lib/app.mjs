@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1347723de3f3 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8024,7 +8024,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "1347723de3f3" : "source";
+var SOURCE = true ? "178b0e4ae790" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8214,7 +8214,8 @@ function checkInstalledScripts(root) {
       out.missing.push(rel);
       continue;
     }
-    if (createHash("sha256").update(buf).digest("hex") !== m?.sha256) out.modified.push(rel);
+    const sha = (b) => createHash("sha256").update(b).digest("hex");
+    if (sha(buf) !== m?.sha256 && !(buf.includes(13) && sha(buf.toString("utf8").replace(/\r\n/g, "\n")) === m?.sha256)) out.modified.push(rel);
   }
   const walk = (dir, prefix) => {
     for (const n of readdirSync2(dir, { withFileTypes: true })) {
