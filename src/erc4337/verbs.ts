@@ -369,7 +369,7 @@ defineVerb({
     { name: "operation", type: "string", enum: ["CALL", "STATICCALL", "CREATE", "CREATE2"], description: "ERC725X operation (default CALL)." },
     { name: "calls", type: "json", description: 'Batch: [{"to":"0x…","value":"0","data":"0x…","operation":"CALL"}] → UP.executeBatch.' },
     { name: "payload", type: "string", description: "Raw UP calldata (e.g. setDataBatch) instead of calls." },
-    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle.' },
+    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle. A bundler other than the configured one needs the human approval that bundler set needs.' },
     { name: "self-bundle", type: "boolean", description: "Ignore the configured bundler and self-bundle." },
     { name: "paymaster-and-data", type: "string", description: "paymasterAndData bytes from a paymaster service (default 0x = profile deposit pays)." },
     { name: "call-gas-limit", type: "string", description: "Override callGasLimit." },

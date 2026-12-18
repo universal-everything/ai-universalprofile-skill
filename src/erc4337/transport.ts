@@ -16,7 +16,7 @@ import { loadPolicy, policyAllows } from "../core/policy.ts";
 import { hintForRevert } from "../chain/tx.ts";
 import { registerTransport, type ExecOptions, type ExecOutcome, type ExecRequest, type ExecTransport } from "../exec/transport.ts";
 import { ENTRYPOINT_V06, entryPoint06Abi } from "./constants.ts";
-import { BundlerClient, validateBundlerUrl } from "./bundler.ts";
+import { BundlerClient, redactUrl, validateBundlerUrl } from "./bundler.ts";
 import { hintForMissing, status4337 } from "./extension.ts";
 import { aaUpError } from "./aa-errors.ts";
 import { decodeProfilePayload, describeCalls, type DecodedProfilePayload } from "./payload.ts";
@@ -48,12 +48,27 @@ export interface UserOpExecOptions extends ExecOptions {
   };
 }
 
-/** Bundler for a chain: explicit override > config.bundlers[chainId] > none (self-bundling). */
+/**
+ * Bundler for a chain: explicit override > config.bundlers[chainId] > none (self-bundling). An override that is
+ * not the configured bundler needs the same consent as `bundler set` (the human's approval; dry runs excepted):
+ * a bundler sees the operation and can delay or drop it.
+ */
 export async function resolveBundler(ctx: VerbContext, chainId: number, override?: string | null, forceSelf = false): Promise<BundlerClient | undefined> {
   if (forceSelf || override === null || override === "none") return undefined;
-  const url = override ?? (await ctx.config()).bundlers?.[String(chainId)];
-  if (!url) return undefined;
-  return new BundlerClient(validateBundlerUrl(url));
+  const configured = (await ctx.config()).bundlers?.[String(chainId)];
+  if (override === undefined) return configured ? new BundlerClient(validateBundlerUrl(configured)) : undefined;
+  const url = validateBundlerUrl(override);
+  if (!configured || validateBundlerUrl(configured) !== url) {
+    await ctx.consent({
+      verb: "exec userop --bundler", risk: "config", chainId,
+      summary: {
+        effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`, bundler: redactUrl(url),
+        ...(configured ? { configured: redactUrl(configured) } : {}),
+        note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts",
+      },
+    });
+  }
+  return new BundlerClient(url);
 }
 
 /** What the profile will actually do: explicit calls, or the decoded raw payload. */

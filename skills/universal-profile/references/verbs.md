@@ -1066,7 +1066,7 @@ Same inputs as exec send: --to --value --data | --fn --args, or --calls JSON, or
 | `--operation` | string (CALL\|STATICCALL\|CREATE\|CREATE2) |  | ERC725X operation (default CALL). |
 | `--calls` | json |  | Batch: [{"to":"0x…","value":"0","data":"0x…","operation":"CALL"}] → UP.executeBatch. |
 | `--payload` | string |  | Raw UP calldata (e.g. setDataBatch) instead of calls. |
-| `--bundler` | string |  | Bundler URL override for this call, or "none" to self-bundle. |
+| `--bundler` | string |  | Bundler URL override for this call, or "none" to self-bundle. A bundler other than the configured one needs the human approval that bundler set needs. |
 | `--self-bundle` | boolean |  | Ignore the configured bundler and self-bundle. |
 | `--paymaster-and-data` | string |  | paymasterAndData bytes from a paymaster service (default 0x = profile deposit pays). |
 | `--call-gas-limit` | string |  | Override callGasLimit. |

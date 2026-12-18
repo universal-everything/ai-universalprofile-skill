@@ -678,6 +678,28 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
       expect((await ctx.config()).bundlers?.[chain]).toBeUndefined();
     });
 
+    it("a per-call --bundler that is not the configured one needs the human, like bundler set", async () => {
+      const auto = testContext(home, agent, { yes: true });
+      const sent = stub.seen.filter((m) => m === "eth_sendUserOperation").length;
+      const e = await failure(run(auto, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url }));
+      expect(e.code).toBe("CONSENT_REQUIRED");
+      expect(e.message).toMatch(/exec userop --bundler/);
+      expect((e.details as any).confirmation.bundler).toBe(`${stub.url}/`);
+      expect(stub.seen.filter((m) => m === "eth_sendUserOperation")).toHaveLength(sent);
+      // a dry run needs no consent; the human's approval lets this one call through without saving the bundler
+      const dry = await run(testContext(home, agent, { yes: true, dryRun: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      expect((dry.data as any).status).toBe("dry-run");
+      const r = await run(ctx, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      expect((r.data as any).confirmation.mode).toBe("bundler");
+      expect(await slot(h, recorder, 1)).toBe(43n);
+      expect((await ctx.config()).bundlers?.[chain]).toBeUndefined();
+      // the configured bundler passed explicitly needs nothing extra
+      await run(ctx, "bundler set", { chain, url: stub.url });
+      const same = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0", data: "0x", bundler: `${stub.url}/` });
+      expect((same.data as any).status).toBe("success");
+      await run(ctx, "bundler set", { chain, url: "none" });
+    });
+
     it("bundler set rejects a bundler that does not serve EntryPoint v0.6", async () => {
       const wrong = await startBundlerStub(h, "0x0000000071727De22E5E9d8BAf0edAc6f37da032");
       try {

@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 52229f074b86 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint cb4b409564fc (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8034,7 +8034,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "52229f074b86" : "source";
+var SOURCE = true ? "cb4b409564fc" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -15369,9 +15369,23 @@ function describeCalls(calls) {
 // src/erc4337/transport.ts
 async function resolveBundler(ctx, chainId, override, forceSelf = false) {
   if (forceSelf || override === null || override === "none") return void 0;
-  const url = override ?? (await ctx.config()).bundlers?.[String(chainId)];
-  if (!url) return void 0;
-  return new BundlerClient(validateBundlerUrl(url));
+  const configured = (await ctx.config()).bundlers?.[String(chainId)];
+  if (override === void 0) return configured ? new BundlerClient(validateBundlerUrl(configured)) : void 0;
+  const url = validateBundlerUrl(override);
+  if (!configured || validateBundlerUrl(configured) !== url) {
+    await ctx.consent({
+      verb: "exec userop --bundler",
+      risk: "config",
+      chainId,
+      summary: {
+        effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`,
+        bundler: redactUrl(url),
+        ...configured ? { configured: redactUrl(configured) } : {},
+        note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts"
+      }
+    });
+  }
+  return new BundlerClient(url);
 }
 function describeRequest(req) {
   return req.payload ? decodeProfilePayload2(req.payload, req.profile) : describeCalls(req.calls ?? []);
@@ -15786,7 +15800,7 @@ defineVerb({
     { name: "operation", type: "string", enum: ["CALL", "STATICCALL", "CREATE", "CREATE2"], description: "ERC725X operation (default CALL)." },
     { name: "calls", type: "json", description: 'Batch: [{"to":"0x…","value":"0","data":"0x…","operation":"CALL"}] → UP.executeBatch.' },
     { name: "payload", type: "string", description: "Raw UP calldata (e.g. setDataBatch) instead of calls." },
-    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle.' },
+    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle. A bundler other than the configured one needs the human approval that bundler set needs.' },
     { name: "self-bundle", type: "boolean", description: "Ignore the configured bundler and self-bundle." },
     { name: "paymaster-and-data", type: "string", description: "paymasterAndData bytes from a paymaster service (default 0x = profile deposit pays)." },
     { name: "call-gas-limit", type: "string", description: "Override callGasLimit." },
