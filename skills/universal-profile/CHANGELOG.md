@@ -5,8 +5,20 @@ All notable changes to the Universal Profile Agent Skill. Versions follow Semant
 ## [2.0.0] — Unreleased
 
 ### Added
+- **One-time approval codes** (SKILL-01, SKILL-09). Above the limits the skill issues a short code (`K7M-4QX`) bound to the exact action and shows it in `approval.say`: `details.approval` `{ code, kind, reply, expiresAt, say }` on `CONSENT_REQUIRED` / `POLICY_DENIED`, and `data.approval` on a `--dry-run` preview of an action that needs one. The human replies with the code; the agent passes it as `--approval` (MCP `approval`). A code works once, only for that action and its details (verb, kind, chain, profile, signing key, every call with recipient, amount and data, relay validity duration, the arguments of config and key verbs, the resulting `policy.json`, the x402 quote), for five minutes. Approving never raises a limit.
+- **Approval kinds**: `action`, and `LIMIT`, `LEVEL`, `CONFIG`, `KEYSTORE`, `EXPORT`, whose code is accepted only with the word in front (`LIMIT K7M-4QX`). Every state-changing verb has its kind (`policy set` → `LIMIT`; relayer, RPC, bundler, default profile, aliases, `profile link`/`--unlink`, `profile join`'s config change and `exec userop --bundler <other>` → `CONFIG`; `key new-candidate`, `key activate`, `backup import` → `KEYSTORE`; `backup export`, `key backup` → `EXPORT`).
+- New error codes `APPROVAL_CODE_REQUIRED` (words instead of a code) and `APPROVAL_CODE_INVALID` (`details.reason`: `wrong`, `used`, `expired`, `replaced-by-newer`, `cleared-after-wrong-attempts`, `wrong-kind`).
+- Optional host confirmation box for ordinary actions, off unless the human sets `UP_HOST_CONFIRM=1` in the host's own MCP server configuration (interface only in this entry; the box itself follows).
 
 ### Changed
+- **Breaking:** `--approval` / MCP `approval` carries the human's one-time code, not their words. Free text is refused with `APPROVAL_CODE_REQUIRED` on every verb before it runs. The keyword gates are gone: approval text containing "renounce", "offline" or "lock" no longer decides anything; the code's confirmation names the consequence (locking the profile, renouncing, skipping the network check of an offline import).
+- **Breaking:** the policy and token checks run for every call of an action, inside the one decision, on every path (relay, km, lsp0, userop); a code for one batch never covers another.
+- **Breaking:** `exec userop --bundler <other>` asks one `CONFIG` code for the whole call instead of a separate approval; an untrusted ABI for a value-moving `contract call` asks for the code (`CONSENT_REQUIRED`) instead of `ABI_UNTRUSTED`.
+- **Breaking:** `x402 pay` above its limits needs `--quote` and the code from the preview (or the refused call); words no longer pay. While the 1.1.1 suspension exists no x402 code is issued or accepted; only a `LIMIT`-coded `policy set` lifts it.
+- **Breaking:** `policy set` always needs a `LIMIT` code (the digest holds the SHA-256 of the resulting file); it refuses a `level` field (`policy preset` changes the level).
+- **Breaking:** the audit log records `decision` (`policy`, `code` or `host`), `kind` and `digest`, never a code, a password or free text; the `approval` field is no longer written.
+- **Breaking:** Node.js 22.14 or newer (`engines` `>=22.14`); an older Node stops at start with "needs Node.js 22.14 or newer" (MCP: a JSON-RPC error at `initialize`).
+- Removed MCP parameters answer `BAD_ARGS` with a hint naming the replacement instead of a generic "unknown option" (the mechanism; the list follows with the backup changes).
 
 ### Fixed
 
