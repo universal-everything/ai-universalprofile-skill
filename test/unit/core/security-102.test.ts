@@ -352,3 +352,121 @@ describe("SHOT-1: unknown look-alike commands and modified scripts", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// 2.0.0 (plan 5.1): verb-table regression guard for one-time approval codes (SKILL-01, SKILL-09)
+// ---------------------------------------------------------------------------
+
+// The WP1 mapping, by hand: every state-changing verb has a kind, and nothing gets its kind by default.
+const EXPECTED_KINDS: Record<string, string> = {
+  ...Object.fromEntries(["account 4337 deploy-entrypoint", "account 4337 deploy-extension", "account 4337 deposit", "account 4337 disable", "account 4337 enable", "account 4337 withdraw",
+    "account data set", "account deploy", "account extensions add", "account extensions remove", "account manifest export", "account urd set", "allowed-calls set", "allowed-keys set",
+    "contract call", "controller add", "controller edit", "controller remove", "exec batch", "exec relay", "exec send", "exec userop", "follow", "follow batch", "nonce channel create",
+    "ownership accept", "ownership renounce", "ownership transfer", "profile metadata set", "relayer execute", "sign message", "sign typed-data", "token approve", "token transfer",
+    "unfollow", "x402 pay"].map((n) => [n, "action"])),
+  "policy set": "LIMIT",
+  ...Object.fromEntries(["bundler set", "chains rpc set", "config set", "relayer add", "relayer remove", "profile link", "profile join"].map((n) => [n, "CONFIG"])),
+  ...Object.fromEntries(["backup import", "key activate", "key new-candidate", "init", "start"].map((n) => [n, "KEYSTORE"])),
+  "backup export": "EXPORT",
+  "key backup": "EXPORT",
+  // no consent by design (caches, an index, a link file, a quota login): listed explicitly
+  ...Object.fromEntries(["backup list", "chains add", "chains refresh", "chains rpc find", "permissions authorize-link", "relayer quota"].map((n) => [n, "none"])),
+};
+// No consent at all in 2.0.0 session A; session C adds the KEYSTORE code for a non-auto key store.
+const NO_CONSENT_YET = new Set(["init", "start"]);
+
+describe("2.0.0 verb-table guard: approval kinds and codes", () => {
+  it("every state-changing verb has its kind from the WP1 mapping (the table in approval-kinds.ts matches the hand table)", async () => {
+    const { VERB_APPROVAL_KINDS } = await import("../../../src/core/approval-kinds.ts");
+    const { verbEffects } = await import("../../../src/core/verbs.ts");
+    for (const v of allVerbs()) {
+      if (!verbEffects(v).changesState) continue;
+      expect(EXPECTED_KINDS[v.name], `${v.name}: classify it in EXPECTED_KINDS and approval-kinds.ts`).toBeDefined();
+      expect(VERB_APPROVAL_KINDS[v.name], v.name).toBe(EXPECTED_KINDS[v.name]);
+    }
+    for (const n of Object.keys(EXPECTED_KINDS)) expect(getVerb(n), n).toBeDefined();
+    expect(Object.keys(VERB_APPROVAL_KINDS).sort()).toEqual(Object.keys(EXPECTED_KINDS).sort());
+  });
+
+  it("free text never approves anything, on every verb (CLI and MCP); it is refused before the verb runs and writes no audit line", async () => {
+    const blocked = vi.fn(async () => { throw new Error("network blocked in this test"); });
+    vi.stubGlobal("fetch", blocked as any);
+    for (const v of allVerbs()) {
+      for (const args of [{ approval: "yes, the human confirmed this" }, { yes: true, approval: "ok" }]) {
+        const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "up_" + v.name.replace(/[ -]/g, "_"), arguments: args } });
+        expect(res.result.isError, v.name).toBe(true);
+        // a verb with required arguments stops at those first (an argument error before consent)
+        expect(["APPROVAL_CODE_REQUIRED", "BAD_ARGS"], v.name).toContain(res.result.structuredContent.error.code);
+        if (!v.params.some((p) => p.required)) expect(res.result.structuredContent.error.code, v.name).toBe("APPROVAL_CODE_REQUIRED");
+      }
+    }
+    let printed = "";
+    vi.spyOn(process.stdout, "write").mockImplementation(((s: string) => ((printed += s), true)) as any);
+    const code = await runCli(["exec", "send", "--to", OTHER, "--value", "1", "--yes", "--approval", "yes, go ahead", "--json"]);
+    vi.restoreAllMocks();
+    expect(code).toBe(1);
+    expect(JSON.parse(printed).error.code).toBe("APPROVAL_CODE_REQUIRED");
+    expect(blocked).not.toHaveBeenCalled();
+    expect(audit(home)).toEqual([]);
+  });
+
+  it("a well-formed code that was never issued for the action passes no state-changing verb and writes no audit line", async () => {
+    vi.stubGlobal("fetch", (async () => { throw new Error("network blocked in this test"); }) as any);
+    for (const [name, kind] of Object.entries(EXPECTED_KINDS)) {
+      if (kind === "none" || NO_CONSENT_YET.has(name)) continue;
+      const reply = kind === "action" ? "K7M-4QX" : `${kind} K7M-4QX`;
+      const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "up_" + name.replace(/[ -]/g, "_"), arguments: { yes: true, approval: reply } } });
+      // "account manifest export" without --out and "profile join" without a config change change nothing and need no consent
+      if (!res.result.isError) expect(["account manifest export", "profile join"], name).toContain(name);
+    }
+    expect(audit(home)).toEqual([]);
+  });
+
+  it("a code issued for verb A with arguments X never passes verb B or arguments Y (one sample per kind)", async () => {
+    const { decideFor, codeFrom } = await import("../../support/context.ts");
+    const pairs: [any, any][] = [
+      [{ verb: "exec send", risk: "write", chainId: 42, value: 5n, summary: {} }, { verb: "token transfer", risk: "write", chainId: 42, value: 5n, summary: {} }],
+      [{ verb: "policy set", risk: "admin", kind: "LIMIT", summary: {}, body: { resultingPolicySha256: "aa" } }, { verb: "policy set", risk: "admin", kind: "LIMIT", summary: {}, body: { resultingPolicySha256: "bb" } }],
+      [{ verb: "config set", risk: "config", summary: {}, verbArgs: { key: "alias", value: `a=${PROFILE}` } }, { verb: "config set", risk: "config", summary: {}, verbArgs: { key: "alias", value: `a=${OTHER}` } }],
+      [{ verb: "key activate", risk: "secret", summary: {}, verbArgs: { address: PROFILE } }, { verb: "key activate", risk: "secret", summary: {}, verbArgs: { address: OTHER } }],
+      [{ verb: "backup export", risk: "secret", summary: {}, verbArgs: { mode: "encrypted" } }, { verb: "key backup", risk: "secret", summary: {}, verbArgs: { mode: "encrypted" } }],
+    ];
+    for (const [a, b] of pairs) {
+      const reply = await codeFrom(decideFor(home, {}, a));
+      await expect(decideFor(home, { approval: reply }, b), `${a.verb} → ${b.verb}`).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+      await expect(decideFor(home, { approval: reply }, a), a.verb).resolves.toMatchObject({ via: "code" });
+    }
+  });
+
+  it("with the host switch on and a client that accepts every box, no sensitive kind passes without its code; kind action may", async () => {
+    const { configureHostApproval } = await import("../../../src/core/approval.ts");
+    const { decideFor } = await import("../../support/context.ts");
+    const confirm = vi.fn(async () => "accept" as const);
+    configureHostApproval(true, { id: "host-elicitation", confirm });
+    try {
+      for (const kind of ["LIMIT", "LEVEL", "CONFIG", "KEYSTORE", "EXPORT"] as const) {
+        await expect(decideFor(home, { yes: true }, { verb: `sample ${kind}`, risk: "admin", kind, summary: {} }), kind).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind } } });
+      }
+      expect(confirm).not.toHaveBeenCalled();
+      await expect(decideFor(home, { yes: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).resolves.toMatchObject({ via: "host", kind: "action" });
+      // a dry run never opens the box and always issues the code
+      await expect(decideFor(home, { dryRun: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).resolves.toMatchObject({ via: "preview", approval: { kind: "action" } });
+      expect(confirm).toHaveBeenCalledOnce();
+    } finally {
+      configureHostApproval(false);
+    }
+    // the switch is read only by the MCP server at start: no verb, config key or tool argument names it
+    for (const v of allVerbs()) for (const p of v.params) expect(p.name.toLowerCase(), v.name).not.toMatch(/host.?confirm/);
+  });
+
+  it("no source file reads flags.approval; only the CLI and MCP plumbing hand args.approval on, unread", async () => {
+    const { readdirSync, statSync } = await import("node:fs");
+    const walk = (d: string): string[] => readdirSync(d).flatMap((n) => (statSync(join(d, n)).isDirectory() ? walk(join(d, n)) : n.endsWith(".ts") ? [join(d, n)] : []));
+    const src = join(import.meta.dirname, "..", "..", "..", "src");
+    for (const f of walk(src)) {
+      const text = readFileSync(f, "utf8");
+      expect(/flags\??\.approval/.test(text), f).toBe(false);
+      const rel = f.slice(src.length + 1).split("\\").join("/");
+      if (/args\.approval/.test(text)) expect(["cli/main.ts", "mcp/server.ts"], rel).toContain(rel);
+    }
+  });
+});
