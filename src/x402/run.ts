@@ -62,6 +62,7 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   usdc(chainId);
   const url = resourceUrl(args.url);
   const max = units(args["max-usdc"]);
+  const save = (args as Record<string, unknown>).save === true;
   const response = await get(url);
   if (response.status !== 402) throw new UpError("NOT_SUPPORTED", "expected HTTP 402, no payment sent");
   const offer = selectOffer(response.required, url, chainId);
@@ -183,20 +184,18 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
     attempt.delivery = paid.bodyError ?? (paid.status >= 200 && paid.status < 300 ? "delivered" : "http-error");
   } catch { /* The headers may already be durable. Never replay a paid GET. */ }
 
-  // Save a delivered body before polling, even if the RPC is offline. Only the host
-  // can opt into returning seller-supplied content directly to the model.
+  // The paid body goes to the agent directly (untrustedBody, inline, as untrusted third-party data). With --save it
+  // is written before polling, even if the RPC is offline, to a private file instead (mode 0600) and only its path
+  // is returned. The transport already limits a delivery to 256 KiB of UTF-8.
   const content: { untrustedBody?: string; bodyFile?: string } = {};
   if (paid && attempt.delivery === "delivered") {
     const body = paid.body.split(payment).join("[payment withheld]").split(signature).join("[signature withheld]");
-    try {
+    if (!save) content.untrustedBody = body;
+    else try {
       assertNothingSecretToWrite(body);
-      if (process.env.UP_X402_RETURN_BODY === "1") {
-        content.untrustedBody = body;
-      } else {
-        const path = `x402/${chainId}/${nonce}.txt`;
-        await writeFileAtomic(join(ctx.home, path), body);
-        content.bodyFile = path;
-      }
+      const file = join(ctx.home, "x402", String(chainId), `${nonce}.txt`);
+      await writeFileAtomic(file, body);
+      content.bodyFile = file;
     } catch { attempt.delivery = "storage-error"; }
   }
   await persist();

@@ -1,7 +1,7 @@
 // Canonical deployed UP + KM in the local EVM. Only the Base chain identity, USDC, HTTPS
 // seller and receipt are fixtures. No public RPCs, facilitator, real USDC or persistent key.
 import { beforeAll, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashTypedData, keccak256, pad, parseEther, stringToHex, toHex, type Address, type Hex } from "viem";
 import { getHarness, type Harness } from "./harness.ts";
@@ -122,10 +122,10 @@ it("pays once as the UP, verifies ERC-1271 and checks the exact receipt without 
   const td = f.sign.mock.calls[0][0];
   const hash = hashTypedData({ ...td, message: wire.payload.authorization } as any);
   expect((await isValidSignature1271(c, 8453, profile, hash, wire.payload.signature)).valid).toBe(true);
-  expect(result.data).toMatchObject({ settled: true, transaction: tx });
-  expect(result.data).not.toHaveProperty("untrustedBody");
-  if (!("bodyFile" in result.data) || !result.data.bodyFile) throw new Error("expected saved delivery");
-  expect(readFileSync(join(f.home, result.data.bodyFile), "utf8")).toBe("result");
+  // by default the paid content goes to the agent directly, flagged as untrusted; nothing is written to a file
+  expect(result.data).toMatchObject({ settled: true, transaction: tx, untrustedBody: "result" });
+  expect(result.data).not.toHaveProperty("bodyFile");
+  expect(result.warnings[0]).toMatch(/untrusted/);
   const audit = readFileSync(paths.audit(f.home), "utf8");
   expect(audit).toContain(hash);
   for (const secret of [wire.payload.signature, payments[0]]) expect(audit + JSON.stringify(result)).not.toContain(secret);
@@ -249,7 +249,6 @@ it("rejects a stale quote without issuing a signature", async () => {
 
 it("waits a bounded time for a lagging receipt and keeps paid content whose settlement stays unconfirmed", async () => {
   const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
-  vi.stubEnv("UP_X402_RETURN_BODY", "1");
   const sleeps: number[] = [];
   const poll = { everyMs: 2000, forMs: 20000, sleep: async (ms: number) => { sleeps.push(ms); } };
   let paidGets = 0;
@@ -283,7 +282,6 @@ it("waits a bounded time for a lagging receipt and keeps paid content whose sett
   expect(bare.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "paid content", reconcile: { transaction: null } });
   expect(bare.warnings[1]).toMatch(/no valid PAYMENT-RESPONSE/);
   expect(sleeps).toHaveLength(0);
-  vi.unstubAllEnvs();
   expect(paidGets).toBe(4);
   expect(f.sign).toHaveBeenCalledTimes(4);
   const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
@@ -447,4 +445,20 @@ it("honors required payment identifiers, and rejects unknown extensions before s
     return { status: 200, body: "result", response: encode({ success: true, transaction: tx, network: terms.network }) };
   });
   expect(result.data).toMatchObject({ settled: true });
+});
+
+it("writes the paid body to a private file only with --save", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const get = async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "saved content", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  const result = await pay(f.ctx({ yes: true }), { ...f.input, save: true } as unknown as Record<string, string>, get);
+  expect(result.data).toMatchObject({ settled: true, delivery: "delivered" });
+  expect(result.data).not.toHaveProperty("untrustedBody");
+  const file = (result.data as { bodyFile: string }).bodyFile;
+  expect(file).toBe(join(f.home, "x402", "8453", `${(result.data as { nonce: string }).nonce}.txt`));
+  expect(readFileSync(file, "utf8")).toBe("saved content");
+  if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
 });

@@ -1970,7 +1970,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Check x402 status after a failure. Never retry automatically.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**
@@ -1980,6 +1980,7 @@ Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, b
 | `--url` | string | yes | Public HTTPS resource on port 443, without credentials or a fragment. |
 | `--max-usdc` | string | yes | Maximum price in USDC, e.g. 0.05 (at most six decimal places). |
 | `--quote` | string |  | Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval. |
+| `--save` | boolean |  | Write the paid body to a private file ($UP_HOME/x402/<chainId>/<nonce>.txt, mode 0600) and return its path as bodyFile instead of the body inline. |
 
 ### x402 status
 

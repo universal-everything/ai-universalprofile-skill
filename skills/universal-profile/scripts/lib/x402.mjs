@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 8769d5af3741 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint dbf26847191e (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s14, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -369,6 +369,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   usdc(chainId);
   const url = resourceUrl(args.url);
   const max = units(args["max-usdc"]);
+  const save = args.save === true;
   const response = await get2(url);
   if (response.status !== 402) throw new UpError4("NOT_SUPPORTED", "expected HTTP 402, no payment sent");
   const offer = selectOffer(response.required, url, chainId);
@@ -508,15 +509,12 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const content = {};
   if (paid && attempt.delivery === "delivered") {
     const body = paid.body.split(payment).join("[payment withheld]").split(signature).join("[signature withheld]");
-    try {
+    if (!save) content.untrustedBody = body;
+    else try {
       assertNothingSecretToWrite(body);
-      if (process.env.UP_X402_RETURN_BODY === "1") {
-        content.untrustedBody = body;
-      } else {
-        const path = `x402/${chainId}/${nonce}.txt`;
-        await writeFileAtomic(join2(ctx.home, path), body);
-        content.bodyFile = path;
-      }
+      const file2 = join2(ctx.home, "x402", String(chainId), `${nonce}.txt`);
+      await writeFileAtomic(file2, body);
+      content.bodyFile = file2;
     } catch {
       attempt.delivery = "storage-error";
     }
