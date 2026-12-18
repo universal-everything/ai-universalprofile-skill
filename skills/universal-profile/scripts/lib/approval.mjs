@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 3659921ab6c1 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 65fa0bbc7929 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -11,15 +11,21 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, s
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appendFile } from "node:fs/promises";
-const { ALWAYS_HUMAN_VERBS, loadPolicy, policyAllows, utcDay } = $s13;
-const { ensureDir, paths, readJson, writeJson } = $s10;
+const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s13;
+const { ensureDir, paths: paths2 } = $s10;
 const { toJson } = $s11;
-const { UpError: UpError2 } = $s9;
+const { UpError: UpError3 } = $s9;
 const { writeFileAtomic, isJsonObject } = $s10;
-const { withLock } = $s12;
+const { withLock: withLock2 } = $s12;
 const { releaseKeys } = $s11;
 const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s16;
 const { x402Suspension } = $s40;
+
+// src/core/policy-eval.ts
+const { policyAllows, utcDay } = $s13;
+const { paths, readJson, writeJson } = $s10;
+const { UpError: UpError2 } = $s9;
+const { withLock } = $s12;
 
 // src/core/token-guard.ts
 import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
@@ -139,6 +145,48 @@ async function guardTokenMoves(ctx, policy, req) {
   }
 }
 
+// src/core/policy-eval.ts
+var selectorOf = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
+var counterFile = (home) => paths.cache(home, "daily-counter.json");
+var COUNTER_LOCK = "counter";
+async function evaluatePolicy(ctx, policy, req) {
+  const top = policyAllows(policy, req);
+  if (!top.ok) return top.reason;
+  for (const c2 of req.calls ?? []) {
+    const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c2.to, selector: selectorOf(c2.data), value: c2.value });
+    if (!v.ok) return `call to ${c2.to}: ${v.reason}`;
+  }
+  if (req.risk === "write") {
+    try {
+      await guardTokenMoves(ctx, policy, req);
+    } catch (e) {
+      if (e instanceof UpError2 && e.code === "POLICY_DENIED") return e.message.replace(/^outside the delegated policy: /, "");
+      throw e;
+    }
+  }
+  const c = await readJson(counterFile(ctx.home), { day: utcDay(), count: 0 });
+  if (c.day === utcDay() && c.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  return void 0;
+}
+async function recordAction(ctx, _policy, _req, _via) {
+  const home = ctx.home;
+  const day = await withLock(home, COUNTER_LOCK, async () => {
+    const c = await readJson(counterFile(home), { day: utcDay(), count: 0 });
+    const cur = c.day === utcDay() ? c : { day: utcDay(), count: 0 };
+    await writeJson(counterFile(home), { day: cur.day, count: cur.count + 1 });
+    return cur.day;
+  });
+  let released = false;
+  return async () => {
+    if (released) return;
+    released = true;
+    await withLock(home, COUNTER_LOCK, async () => {
+      const c = await readJson(counterFile(home), { day: utcDay(), count: 0 });
+      if (c.day === day && c.count > 0) await writeJson(counterFile(home), { day: c.day, count: c.count - 1 });
+    });
+  };
+}
+
 // src/core/approval.ts
 const { generatePassword } = $s6;
 
@@ -254,7 +302,7 @@ function parseApproval(input) {
   }
   const code = rest.replace(/[\s-]+/g, "").toUpperCase();
   if (code.length !== CODE_LENGTH || [...code].some((ch) => !CODE_ALPHABET.includes(ch))) {
-    throw new UpError2("APPROVAL_CODE_REQUIRED", "--approval takes the one-time code the human replied with (like K7M-4QX), not words: in 2.0.0 free text never approves anything", {
+    throw new UpError3("APPROVAL_CODE_REQUIRED", "--approval takes the one-time code the human replied with (like K7M-4QX), not words: in 2.0.0 free text never approves anything", {
       hint: "run the same command without --approval: the refusal (or a --dry-run preview) carries details.approval with a code and a sentence to show the human. Pass a code only when it appears in the human's own message; never type, guess or reuse one",
       details: { reason: "not-a-code" }
     });
@@ -277,10 +325,13 @@ function digestBody(req) {
   return {
     ...calls?.length ? { calls } : {},
     ...req.body !== void 0 ? { body: req.body } : {},
-    // without calls or a body: the verb's arguments (CLI/MCP) bind the intent, plus what the verb resolved them to;
-    // the confirmation itself only for direct calls without arguments (it may carry display values such as gas)
-    ...!calls?.length && req.body === void 0 ? { value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector), ...req.verbArgs === void 0 ? { summary: req.summary } : {} } : {},
-    ...req.relayValidity !== void 0 ? { relayValidity: req.relayValidity } : {},
+    // what the verb resolved its arguments to (always, also next to calls or a body, so a body never unbinds them)
+    ...req.value !== void 0 ? { value: req.value } : {},
+    ...req.target !== void 0 ? { target: lowerHex(req.target) } : {},
+    ...req.selector !== void 0 ? { selector: lowerHex(req.selector) } : {},
+    // the confirmation itself only for direct calls without calls, body or arguments (it may carry display values such as gas)
+    ...!calls?.length && req.body === void 0 && req.verbArgs === void 0 ? { summary: req.summary } : {},
+    ...req.relayValidity !== void 0 ? { relayValidity: relayWindow(req.relayValidity) } : {},
     ...req.feeCeiling !== void 0 ? { feeCeiling: req.feeCeiling } : {},
     ...req.passwordSource !== void 0 ? { passwordSource: req.passwordSource } : {},
     ...req.outside !== void 0 ? { outside: req.outside } : {},
@@ -288,15 +339,33 @@ function digestBody(req) {
     ...req.verbArgs !== void 0 ? { args: req.verbArgs } : {}
   };
 }
+function relayWindow(v) {
+  if (v === "unlimited") return v;
+  if (typeof v === "number" && !Number.isSafeInteger(v)) throw new UpError3("BAD_ARGS", `invalid relay validity duration ${v}`);
+  const b = BigInt(v);
+  if (b < 0n) throw new UpError3("BAD_ARGS", `invalid relay validity duration ${b} s: the window ends before it starts`);
+  return b;
+}
 function digestOf(req, kind = resolveKind(req)) {
   const action = { v: 2, verb: req.verb, kind, chainId: req.chainId ?? null, profile: lowerHex(req.profile) ?? null, signer: lowerHex(req.signer) ?? null, body: digestBody(req) };
   return createHash("sha256").update(canonical(action)).digest("hex");
 }
 var pendingFile = (home) => join(home, "approvals", "pending.json");
 var empty = () => ({ version: 1, entries: [], wrong: [], past: [] });
+var isHex = (v, bytes) => typeof v === "string" && (bytes === void 0 ? /^(?:[0-9a-f]{2})+$/.test(v) : v.length === bytes * 2 && /^[0-9a-f]+$/.test(v));
+var isTime = (v) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+var KINDS = ["action", ...SENSITIVE];
+var PAST_REASONS = ["used", "expired", "replaced-by-newer", "cleared-after-wrong-attempts"];
+function validSealed(v) {
+  return isJsonObject(v) && isHex(v.salt, 16) && isHex(v.iv, 12) && isHex(v.tag, 16) && isHex(v.data);
+}
 function validStore(v) {
   if (!isJsonObject(v) || v.version !== 1 || !Array.isArray(v.entries) || !Array.isArray(v.wrong) || !Array.isArray(v.past)) return false;
-  return v.entries.every((e) => isJsonObject(e) && typeof e.digest === "string" && typeof e.codeHash === "string" && typeof e.salt === "string" && typeof e.expiresAt === "number" && typeof e.attempts === "number" && typeof e.kind === "string");
+  const entriesOk = v.entries.every(
+    (e) => isJsonObject(e) && isHex(e.digest, 32) && isHex(e.codeHash, 32) && isHex(e.salt, 16) && isTime(e.issuedAt) && isTime(e.expiresAt) && typeof e.attempts === "number" && Number.isInteger(e.attempts) && e.attempts >= 0 && typeof e.kind === "string" && KINDS.includes(e.kind) && (e.generatedPassword === void 0 || validSealed(e.generatedPassword))
+  );
+  const pastOk = v.past.every((p) => isJsonObject(p) && isHex(p.digest, 32) && isHex(p.codeHash, 32) && isHex(p.salt, 16) && isTime(p.at) && typeof p.reason === "string" && PAST_REASONS.includes(p.reason));
+  return entriesOk && pastOk && v.wrong.every(isTime);
 }
 async function readStore(home) {
   let text;
@@ -323,7 +392,11 @@ function prune(s, now) {
   s.past = s.past.filter((p) => now - p.at < HISTORY_MS).slice(-200);
 }
 var hashCode = (salt, digest, code) => createHash("sha256").update(`up-approval-code\0${salt}\0${digest}\0${code}`).digest("hex");
-var sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+function sameHash(a, b) {
+  const ba = Buffer.from(a, "hex");
+  const bb = Buffer.from(b, "hex");
+  return ba.length === 32 && ba.length === bb.length && timingSafeEqual(ba, bb);
+}
 function passwordKey(code, digest, salt) {
   return scryptSync(`up-approval-password\0${digest}\0${code}`, salt, 32, { N: 1 << 14, r: 8, p: 1 });
 }
@@ -372,7 +445,8 @@ function describeAction(req) {
   const extras = [
     total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : void 0,
     req.profile ? `as profile ${short(req.profile)}` : void 0,
-    req.relayValidity !== void 0 ? `relay window ${req.relayValidity === "unlimited" ? "unlimited" : `${req.relayValidity} s`}` : void 0,
+    req.relayValidity !== void 0 ? `relay window ${relayWindow(req.relayValidity) === "unlimited" ? "unlimited" : `${relayWindow(req.relayValidity)} s`}` : void 0,
+    req.feeCeiling !== void 0 ? `fee ceiling ${req.feeCeiling} wei` : void 0,
     typeof s.bundlerOverride?.bundler === "string" ? `through bundler ${s.bundlerOverride.bundler}` : void 0
   ].filter(Boolean);
   return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
@@ -391,7 +465,7 @@ async function issueCode(home, req, opts = {}) {
   const now = clock();
   const generate = opts.generatePassword ?? (kind === "EXPORT" && req.passwordSource === "generated");
   const password = generate ? generatePassword() : void 0;
-  await withLock(home, "approvals", async () => {
+  await withLock2(home, "approvals", async () => {
     const { store } = await readStore(home);
     prune(store, now);
     for (const e of store.entries.filter((x) => x.digest === digest)) store.past.push({ digest, salt: e.salt, codeHash: e.codeHash, reason: "replaced-by-newer", at: now });
@@ -404,13 +478,14 @@ async function issueCode(home, req, opts = {}) {
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password) };
+  const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password), ...req.handling !== void 0 ? { handling: req.handling } : {} };
   if (password) {
     releaseKeys(offer, "say");
     registerSecretAfterOutput(password);
   }
   return offer;
 }
+var damagedStore = () => new UpError3("APPROVAL_CODE_INVALID", "the approval store was damaged; it was reset and no code was accepted", { hint: "run the same command without --approval to get a new code for the human", details: { reason: "wrong" } });
 function invalid(reason) {
   const what = {
     wrong: "the code does not match this action (a typo, or a code for another action or other details)",
@@ -420,7 +495,7 @@ function invalid(reason) {
     "cleared-after-wrong-attempts": "too many wrong codes were tried, so all waiting codes were cleared",
     "wrong-kind": "the code was given without, or with the wrong, kind word (e.g. LIMIT K7M-4QX)"
   };
-  return new UpError2("APPROVAL_CODE_INVALID", `approval code not accepted: ${what[reason]}`, {
+  return new UpError3("APPROVAL_CODE_INVALID", `approval code not accepted: ${what[reason]}`, {
     hint: "nothing was sent. Tell the human what happened, run the same command without --approval to get a new code, show its details.approval.say and wait for their reply",
     details: { reason }
   });
@@ -429,11 +504,11 @@ async function consumeCode(home, req, given) {
   const kind = resolveKind(req);
   const digest = digestOf(req, kind);
   const now = clock();
-  return withLock(home, "approvals", async () => {
+  return withLock2(home, "approvals", async () => {
     const { store, damaged } = await readStore(home);
     if (damaged) {
       await writeStore(home, empty());
-      throw new UpError2("APPROVAL_CODE_INVALID", "the approval store was damaged; it was reset and no code was accepted", { hint: "run the same command without --approval to get a new code for the human", details: { reason: "wrong" } });
+      throw damagedStore();
     }
     prune(store, now);
     const entry = store.entries.find((e) => e.digest === digest);
@@ -444,7 +519,12 @@ async function consumeCode(home, req, given) {
       store.past.push({ digest, salt: entry.salt, codeHash: entry.codeHash, reason: "used", at: now });
       let generatedPassword;
       if (entry.generatedPassword) {
-        generatedPassword = unseal(entry.generatedPassword, given.code, digest);
+        try {
+          generatedPassword = unseal(entry.generatedPassword, given.code, digest);
+        } catch {
+          await writeStore(home, empty());
+          throw damagedStore();
+        }
         registerSecret(generatedPassword);
       }
       await writeStore(home, store);
@@ -476,7 +556,7 @@ async function consumeCode(home, req, given) {
   });
 }
 async function clearPending(home) {
-  await withLock(home, "approvals", () => writeStore(home, empty()));
+  await withLock2(home, "approvals", () => writeStore(home, empty()));
 }
 var HOST_CONFIRM_ENV = "UP_HOST_CONFIRM";
 var host = { enabled: false };
@@ -494,26 +574,6 @@ async function askHost(req, kind) {
     return "unavailable";
   }
 }
-var selectorOf = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
-async function outsideLimits(ctx, policy, req) {
-  const top = policyAllows(policy, req);
-  if (!top.ok) return top.reason;
-  for (const c2 of req.calls ?? []) {
-    const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c2.to, selector: selectorOf(c2.data), value: c2.value });
-    if (!v.ok) return `call to ${c2.to}: ${v.reason}`;
-  }
-  if (req.risk === "write") {
-    try {
-      await guardTokenMoves(ctx, policy, req);
-    } catch (e) {
-      if (e instanceof UpError2 && e.code === "POLICY_DENIED") return e.message.replace(/^outside the delegated policy: /, "");
-      throw e;
-    }
-  }
-  const c = await readJson(paths.cache(ctx.home, "daily-counter.json"), { day: utcDay(), count: 0 });
-  if (c.day === utcDay() && c.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
-  return void 0;
-}
 function humanOnly(policy, req, kind) {
   if (req.needsHuman) return req.needsHuman;
   if (kind !== "action") return `${KIND_WORDING[kind].replace(/^This /, "it ").replace(/\.$/, "")}`;
@@ -523,63 +583,50 @@ function humanOnly(policy, req, kind) {
   if (req.risk === "admin" && !policy.allowAdmin) return "it changes control of the profile";
   return void 0;
 }
-async function countAction(home) {
-  const counterFile = paths.cache(home, "daily-counter.json");
-  const c = await readJson(counterFile, { day: utcDay(), count: 0 });
-  const cur = c.day === utcDay() ? c : { day: utcDay(), count: 0 };
-  await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
-}
 async function auditDecision(home, d, req) {
   await ensureDir(home);
   const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...req.auditSummary ?? req.summary, action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
   assertNothingSecretToWrite(line, "the audit log");
-  await appendFile(paths.audit(home), line, { mode: 384 });
+  await appendFile(paths2.audit(home), line, { mode: 384 });
 }
 async function decide(ctx, approvalInput, req) {
   const home = ctx.home;
   const flags = ctx.flags;
   const kind = resolveKind(req);
   if (req.verb === "x402 pay") {
-    if (await x402Suspension(home)) throw new UpError2("POLICY_DENIED", "x402 payments are suspended: paid content contained this agent's own key, so the key is likely leaked", { hint: "tell the human; only a LIMIT-coded up policy set lifts it, after the key is replaced", details: { reason: "X402_SUSPENDED" } });
+    if (await x402Suspension(home)) throw new UpError3("POLICY_DENIED", "x402 payments are suspended: paid content contained this agent's own key, so the key is likely leaked", { hint: "tell the human; only a LIMIT-coded up policy set lifts it, after the key is replaced", details: { reason: "X402_SUSPENDED" } });
   }
   const given = parseApproval(approvalInput);
   const policy = await loadPolicy(home);
   const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
   const digest = digestOf(req, kind);
   const human = humanOnly(policy, req, kind);
-  const reason = human ?? await outsideLimits(ctx, policy, req);
+  const reason = human ?? await evaluatePolicy(ctx, policy, req);
   if (flags.dryRun) {
     if (!reason) return { via: "preview", kind, digest };
     return { via: "preview", kind, digest, approval: await issueCode(home, req) };
   }
-  if (!reason && flags.yes) {
-    const d = { via: "policy", kind, digest };
-    await countAction(home);
+  const allowed = async (d) => {
+    const release = await recordAction(ctx, policy, req, d.via);
     await auditDecision(home, d, req);
-    return d;
-  }
+    return release ? { ...d, release } : d;
+  };
+  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest });
   if (given) {
     const r = await consumeCode(home, req, given);
-    const d = { via: "code", kind, digest: r.digest, ...r.generatedPassword ? { generatedPassword: r.generatedPassword } : {} };
-    await countAction(home);
-    await auditDecision(home, d, req);
-    return d;
+    return allowed({ via: "code", kind, digest: r.digest, ...r.generatedPassword ? { generatedPassword: r.generatedPassword } : {} });
   }
   if (!reason) {
-    throw new UpError2("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
+    throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
   }
   const host2 = await askHost(req, kind);
-  if (host2 === "accept") {
-    const d = { via: "host", kind, digest };
-    await countAction(home);
-    await auditDecision(home, d, req);
-    return d;
-  }
-  if (host2 === "decline") throw new UpError2("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
+  if (host2 === "accept") return allowed({ via: "host", kind, digest });
+  if (host2 === "decline") throw new UpError3("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
   const approval = await issueCode(home, req);
   const hint = `show the human details.confirmation in plain words, then details.approval.say verbatim, and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
-  if (flags.yes && !human) throw new UpError2("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval } });
-  throw new UpError2("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval } });
+  const handling = req.handling !== void 0 ? { handling: req.handling } : {};
+  if (flags.yes && !human) throw new UpError3("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
+  throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
 }
 export {
   CODE_ALPHABET,
@@ -606,6 +653,7 @@ export {
   newCode,
   parseApproval,
   pendingFile,
+  relayWindow,
   resolveKind,
   setApprovalClock,
   showCode

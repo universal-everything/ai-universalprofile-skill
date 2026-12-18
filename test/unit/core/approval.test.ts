@@ -190,3 +190,78 @@ describe("say carries the decoded call", () => {
     expect(offer.say).toMatch(/^I want to LSP7 transfer of 5 PT to 0x0+b2: call function 0x760d9bba on 0x0000…00c3/i);
   });
 });
+
+describe("design-review fixes (D8)", () => {
+  it("MEDIUM-4: a store with malformed fields (non-hex hash, bad sealed password) approves nothing and is reset", async () => {
+    const offer = await issueCode(home, send());
+    const store = JSON.parse(readFileSync(pendingFile(home), "utf8"));
+    store.entries[0].codeHash = "z".repeat(64); // same length, not hex: once a RangeError, now a damaged store
+    writeFileSync(pendingFile(home), JSON.stringify(store));
+    await expect(consumeCode(home, send(), parsed(offer.reply))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect(JSON.parse(readFileSync(pendingFile(home), "utf8"))).toMatchObject({ version: 1, entries: [] });
+
+    const req: ConsentRequest = { verb: "backup export", risk: "secret", summary: {}, body: { mode: "encrypted" }, passwordSource: "generated" };
+    const exp = await issueCode(home, req);
+    clearSecretsForTests();
+    const s2 = JSON.parse(readFileSync(pendingFile(home), "utf8"));
+    s2.entries[0].generatedPassword.tag = "00".repeat(16); // well-formed, but does not open
+    writeFileSync(pendingFile(home), JSON.stringify(s2));
+    await expect(consumeCode(home, req, parsed(exp.reply))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect(JSON.parse(readFileSync(pendingFile(home), "utf8")).entries).toHaveLength(0);
+    for (const bad of [{ wrong: ["x"] }, { past: [{ digest: "ab" }] }]) {
+      const o = await issueCode(home, send());
+      const s3 = { ...JSON.parse(readFileSync(pendingFile(home), "utf8")), ...bad };
+      writeFileSync(pendingFile(home), JSON.stringify(s3));
+      await expect(consumeCode(home, send(), parsed(o.reply))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    }
+  });
+
+  it("MEDIUM-2: handling of the request goes onto the offer and onto details.handling of the refusal", async () => {
+    const handling = { channel: "direct chat only" };
+    const req: ConsentRequest = { verb: "backup export", risk: "secret", summary: {}, body: { mode: "encrypted" }, handling };
+    expect((await issueCode(home, req)).handling).toEqual(handling);
+    const { decideFor } = await import("../../support/context.ts");
+    await expect(decideFor(home, {}, req)).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { handling, approval: { handling } } });
+  });
+
+  it("HIGH-3: the relay window is one canonical value; validUntil 0 is unlimited whatever validFrom; a negative window is refused", async () => {
+    const { relayWindow } = await import("../../../src/core/approval.ts");
+    const { relayDuration } = await import("../../../src/exec/common.ts");
+    const { decodeValidityTimestamps, encodeValidityTimestamps } = await import("../../../src/lsp/lsp25.ts");
+    expect(digestOf(send({ relayValidity: 660 }))).toBe(digestOf(send({ relayValidity: 660n })));
+    expect(digestOf(send({ relayValidity: 660n }))).not.toBe(digestOf(send({ relayValidity: "unlimited" })));
+    expect(relayDuration("1797634000", "0")).toBe("unlimited");
+    expect(relayDuration("100", "760")).toBe(660n);
+    expect(relayDuration("0", (2n ** 128n - 1n).toString())).toBe(2n ** 128n - 1n); // exact, no Number overflow
+    expect(() => relayDuration("1000", "10")).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
+    expect(() => relayWindow(-5n)).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
+    expect(() => digestOf(send({ relayValidity: -1 }))).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
+    expect(decodeValidityTimestamps(encodeValidityTimestamps(1797634000n, 0n)).unlimited).toBe(true);
+    expect((await issueCode(home, send({ relayValidity: 1797634000n }))).say).toContain("relay window 1797634000 s");
+  });
+
+  it("HIGH-2: policy and code decisions are recorded through policy-eval (one count each) and carry an idempotent release", async () => {
+    const { decideFor } = await import("../../support/context.ts");
+    const { writeFileSync: w } = await import("node:fs");
+    mkdirSync(join(home, "cache"), { recursive: true });
+    w(join(home, "policy.json"), JSON.stringify({ chains: ["*"], targets: ["*"], selectors: ["*"], maxValuePerTx: { "*": "100" }, maxTxPerDay: 5 }));
+    const counter = () => JSON.parse(readFileSync(join(home, "cache", "daily-counter.json"), "utf8")).count;
+    const d = await decideFor(home, { yes: true }, send());
+    expect(d.via).toBe("policy");
+    expect(counter()).toBe(1);
+    await d.release!();
+    await d.release!();
+    expect(counter()).toBe(0);
+    const viaCode = await decideFor(home, { approval: "the human approves" }, send({ calls: [{ to: TO, value: 1000n, data: "0x", operation: 0 }] }));
+    expect(viaCode.via).toBe("code");
+    expect(typeof viaCode.release).toBe("function");
+    expect(counter()).toBe(1);
+    // concurrent decisions lose no count (the counter has its own lock)
+    await Promise.all(Array.from({ length: 4 }, () => decideFor(home, { yes: true }, send())));
+    expect(counter()).toBe(5);
+  });
+
+  it("MEDIUM-1: the fee ceiling is in say", async () => {
+    expect((await issueCode(home, send({ feeCeiling: 10n ** 16n }))).say).toContain(`fee ceiling ${10n ** 16n} wei`);
+  });
+});

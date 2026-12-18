@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 3659921ab6c1 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 65fa0bbc7929 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7960,7 +7960,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "3659921ab6c1" : "source";
+var SOURCE = true ? "65fa0bbc7929" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -9951,6 +9951,12 @@ function controllerValueContext(ctx, entryValue) {
   if (entryValue === 0n) return ctx;
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
+function relayDuration(validFrom, validUntil) {
+  if (validUntil === "unlimited" || validUntil === "0") return "unlimited";
+  const d = BigInt(validUntil) - BigInt(validFrom ?? "0");
+  if (d < 0n) throw new UpError("BAD_ARGS", `relay validity window ends (${validUntil}) before it starts (${validFrom})`);
+  return d;
+}
 async function consentForRequest(ctx, req, confirmation) {
   const payload = upPayload(req);
   const decoded = req.calls?.length ? void 0 : decodeProfilePayload(payload);
@@ -9962,7 +9968,7 @@ async function consentForRequest(ctx, req, confirmation) {
   const target = first ? first.to : decoded?.kind === "ownership" && decoded.targets[0] ? decoded.targets[0] : req.profile;
   const selector = first ? innerSel(first.data) : payload.slice(0, 10).toLowerCase();
   const lsp25 = confirmation.lsp25;
-  const relayValidity = lsp25?.validUntil === void 0 ? void 0 : lsp25.validUntil === "unlimited" ? "unlimited" : Number(BigInt(lsp25.validUntil) - BigInt(lsp25.validFrom ?? "0"));
+  const relayValidity = lsp25?.validUntil === void 0 ? void 0 : relayDuration(lsp25.validFrom, lsp25.validUntil);
   return ctx.consent({
     verb,
     risk,
@@ -10152,7 +10158,7 @@ function encodeValidityTimestamps(start, end) {
   return start << 128n | end;
 }
 function decodeValidityTimestamps(v) {
-  return { start: v >> 128n, end: v & U128, unlimited: v === 0n };
+  return { start: v >> 128n, end: v & U128, unlimited: (v & U128) === 0n };
 }
 function validityWindow(nowSec, seconds, backdateSec = 60) {
   if (seconds === 0) return 0n;
@@ -10346,8 +10352,8 @@ var relayTransport = {
     const validityTimestamps = opts.validFrom !== void 0 || opts.validUntil !== void 0 ? encodeValidityTimestamps(opts.validFrom ?? 0n, opts.validUntil ?? 0n) : validityWindow(now, opts.validitySeconds ?? 600);
     const vstate = checkValidity(validityTimestamps, now);
     if (vstate !== "ok") warnings.push(`validity window is ${vstate} at the current block time ${now}`);
-    if (validityTimestamps === 0n) warnings.push("unlimited validity: the signed call stays executable until its nonce is used");
     const v = decodeValidityTimestamps(validityTimestamps);
+    if (v.unlimited) warnings.push(`unlimited validity${v.start > 0n ? ` (valid from ${v.start}, no end)` : ""}: the signed call stays executable until its nonce is used`);
     const confirmation = confirmationBlock(ctx, req, {
       path: "relay",
       keyManager,

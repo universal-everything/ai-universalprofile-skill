@@ -128,9 +128,8 @@ export const relayTransport: ExecTransport = {
       opts.validFrom !== undefined || opts.validUntil !== undefined ? encodeValidityTimestamps(opts.validFrom ?? 0n, opts.validUntil ?? 0n) : validityWindow(now, opts.validitySeconds ?? 600);
     const vstate = checkValidity(validityTimestamps, now);
     if (vstate !== "ok") warnings.push(`validity window is ${vstate} at the current block time ${now}`);
-    if (validityTimestamps === 0n) warnings.push("unlimited validity: the signed call stays executable until its nonce is used");
-
     const v = decodeValidityTimestamps(validityTimestamps);
+    if (v.unlimited) warnings.push(`unlimited validity${v.start > 0n ? ` (valid from ${v.start}, no end)` : ""}: the signed call stays executable until its nonce is used`);
     const confirmation = confirmationBlock(ctx, req, {
       path: "relay",
       keyManager,

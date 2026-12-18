@@ -266,6 +266,11 @@ export interface Decision {
   approval?: ApprovalOffer;
   /** via code, EXPORT with passwordSource "generated" only: the password generated when the code was issued (registered with the output guard). */
   generatedPassword?: string;
+  /**
+   * policy, code or host: gives back what the decision counted toward the day's limits (policy-eval.ts recordAction),
+   * for a send that failed before broadcast. Idempotent. Never gives back a consumed code. Session B wires the callers.
+   */
+  release?: () => Promise<void>;
 }
 
 export interface ConsentRequest {
@@ -291,10 +296,15 @@ export interface ConsentRequest {
    * quote fields of x402 pay. Must not hold nonces, gas prices, absolute timestamps or any password value.
    */
   body?: unknown;
-  /** Relay calls: the validity duration in seconds, or "unlimited" (part of the digest). */
-  relayValidity?: number | "unlimited";
-  /** User operations: the largest prefund the profile may pay, in wei (part of the digest). */
+  /**
+   * Relay calls: the validity duration in whole seconds, or "unlimited" (validUntil 0, whatever validFrom says). Part of
+   * the digest as a bigint (approval.ts relayWindow); a negative duration is refused.
+   */
+  relayValidity?: bigint | number | "unlimited";
+  /** User operations: the largest prefund the profile may pay, in wei (part of the digest and of `say`). */
   feeCeiling?: bigint;
+  /** EXPORT (session C fills it): the safe-channel rules, copied to the offer (`approval.handling`) and to `details.handling` of the refusal. */
+  handling?: unknown;
   /** EXPORT: where the backup password comes from (part of the digest). "generated": the code's issue generates one (session C wires it). */
   passwordSource?: "generated" | "supplied";
   /**

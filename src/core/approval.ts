@@ -18,10 +18,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ApprovalKind, ApprovalOffer, ConsentRequest, Decision, Hex, VerbContext } from "./types.ts";
+import type { ApprovalKind, ApprovalOffer, ConsentRequest, Decision, VerbContext } from "./types.ts";
 import { appendFile } from "node:fs/promises";
-import { ALWAYS_HUMAN_VERBS, loadPolicy, policyAllows, utcDay, type DailyCounter, type DelegationPolicy } from "./policy.ts";
-import { ensureDir, paths, readJson, writeJson } from "./home.ts";
+import { ALWAYS_HUMAN_VERBS, loadPolicy, type DelegationPolicy } from "./policy.ts";
+import { ensureDir, paths } from "./home.ts";
 import { toJson } from "./json.ts";
 import { UpError } from "./errors.ts";
 import { writeFileAtomic, isJsonObject } from "./home.ts";
@@ -29,7 +29,7 @@ import { withLock } from "./lock.ts";
 import { releaseKeys } from "./json.ts";
 import { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } from "./secret-guard.ts";
 import { x402Suspension } from "../x402/suspension.ts";
-import { guardTokenMoves } from "./token-guard.ts";
+import { evaluatePolicy, recordAction } from "./policy-eval.ts";
 import { generatePassword } from "../backup/password.ts";
 import { VERB_APPROVAL_KINDS } from "./approval-kinds.ts";
 
@@ -139,26 +139,41 @@ export function canonical(v: unknown): string {
 const lowerHex = (s: unknown) => (typeof s === "string" && /^0x[0-9a-fA-F]*$/.test(s) ? s.toLowerCase() : s);
 
 /**
- * The digest body of a request. Write/admin actions: every resolved call (to, value, data, operation), plus the
- * relay validity duration and the user-operation fee ceiling. Otherwise the request's `body` (quote fields, the
- * resulting policy hash …). With neither: target, value and selector, and the confirmation (`summary`) only when
- * the call carries no CLI/MCP arguments. The verb's normalised arguments (`verbArgs`) are always part of it.
+ * The digest body of a request: every resolved call (to, value, data, operation), the request's `body` (what the verb
+ * resolved: quote fields, the resulting policy hash, a backup file's SHA-256 and keys …), target, value and selector
+ * whenever they are set, the relay validity duration and the user-operation fee ceiling. The confirmation (`summary`)
+ * only when there are no calls, no body and no CLI/MCP arguments. The verb's normalised arguments (`verbArgs`) always.
  */
 export function digestBody(req: ConsentRequest): unknown {
   const calls = req.calls?.map((c) => ({ to: lowerHex(c.to), value: c.value, data: lowerHex(c.data), operation: c.operation }));
   return {
     ...(calls?.length ? { calls } : {}),
     ...(req.body !== undefined ? { body: req.body } : {}),
-    // without calls or a body: the verb's arguments (CLI/MCP) bind the intent, plus what the verb resolved them to;
-    // the confirmation itself only for direct calls without arguments (it may carry display values such as gas)
-    ...(!calls?.length && req.body === undefined ? { value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector), ...(req.verbArgs === undefined ? { summary: req.summary } : {}) } : {}),
-    ...(req.relayValidity !== undefined ? { relayValidity: req.relayValidity } : {}),
+    // what the verb resolved its arguments to (always, also next to calls or a body, so a body never unbinds them)
+    ...(req.value !== undefined ? { value: req.value } : {}),
+    ...(req.target !== undefined ? { target: lowerHex(req.target) } : {}),
+    ...(req.selector !== undefined ? { selector: lowerHex(req.selector) } : {}),
+    // the confirmation itself only for direct calls without calls, body or arguments (it may carry display values such as gas)
+    ...(!calls?.length && req.body === undefined && req.verbArgs === undefined ? { summary: req.summary } : {}),
+    ...(req.relayValidity !== undefined ? { relayValidity: relayWindow(req.relayValidity) } : {}),
     ...(req.feeCeiling !== undefined ? { feeCeiling: req.feeCeiling } : {}),
     ...(req.passwordSource !== undefined ? { passwordSource: req.passwordSource } : {}),
     ...(req.outside !== undefined ? { outside: req.outside } : {}),
     ...(req.needsHuman !== undefined ? { needsHuman: req.needsHuman } : {}),
     ...(req.verbArgs !== undefined ? { args: req.verbArgs } : {}),
   };
+}
+
+/**
+ * A relay validity duration as one canonical value: "unlimited", or whole seconds as a bigint (a number and a bigint of
+ * the same duration bind the same digest). A negative, fractional or non-finite duration is refused (fail closed).
+ */
+export function relayWindow(v: bigint | number | "unlimited"): bigint | "unlimited" {
+  if (v === "unlimited") return v;
+  if (typeof v === "number" && !Number.isSafeInteger(v)) throw new UpError("BAD_ARGS", `invalid relay validity duration ${v}`);
+  const b = BigInt(v);
+  if (b < 0n) throw new UpError("BAD_ARGS", `invalid relay validity duration ${b} s: the window ends before it starts`);
+  return b;
 }
 
 /** SHA-256 over canonical JSON of { verb, kind, chainId, profile, signer, body }. */
@@ -211,9 +226,26 @@ interface Store {
 export const pendingFile = (home: string) => join(home, "approvals", "pending.json");
 const empty = (): Store => ({ version: 1, entries: [], wrong: [], past: [] });
 
+const isHex = (v: unknown, bytes?: number): v is string => typeof v === "string" && (bytes === undefined ? /^(?:[0-9a-f]{2})+$/.test(v) : v.length === bytes * 2 && /^[0-9a-f]+$/.test(v));
+const isTime = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const KINDS: readonly string[] = ["action", ...SENSITIVE];
+const PAST_REASONS: readonly string[] = ["used", "expired", "replaced-by-newer", "cleared-after-wrong-attempts"];
+
+function validSealed(v: unknown): v is Sealed {
+  return isJsonObject(v) && isHex(v.salt, 16) && isHex(v.iv, 12) && isHex(v.tag, 16) && isHex(v.data);
+}
+
+/** Every field the store's readers use, in the shape they expect (hex digests, hashes and salts; numbers; known kinds). */
 function validStore(v: unknown): v is Store {
   if (!isJsonObject(v) || v.version !== 1 || !Array.isArray(v.entries) || !Array.isArray(v.wrong) || !Array.isArray(v.past)) return false;
-  return v.entries.every((e) => isJsonObject(e) && typeof e.digest === "string" && typeof e.codeHash === "string" && typeof e.salt === "string" && typeof e.expiresAt === "number" && typeof e.attempts === "number" && typeof e.kind === "string");
+  const entriesOk = v.entries.every(
+    (e) =>
+      isJsonObject(e) && isHex(e.digest, 32) && isHex(e.codeHash, 32) && isHex(e.salt, 16) && isTime(e.issuedAt) && isTime(e.expiresAt) &&
+      typeof e.attempts === "number" && Number.isInteger(e.attempts) && e.attempts >= 0 && typeof e.kind === "string" && KINDS.includes(e.kind) &&
+      (e.generatedPassword === undefined || validSealed(e.generatedPassword)),
+  );
+  const pastOk = v.past.every((p) => isJsonObject(p) && isHex(p.digest, 32) && isHex(p.codeHash, 32) && isHex(p.salt, 16) && isTime(p.at) && typeof p.reason === "string" && PAST_REASONS.includes(p.reason));
+  return entriesOk && pastOk && v.wrong.every(isTime);
 }
 
 /** The store, and whether it was damaged (a damaged file approves nothing and is reset with a warning). */
@@ -246,7 +278,11 @@ function prune(s: Store, now: number): void {
 }
 
 const hashCode = (salt: string, digest: string, code: string) => createHash("sha256").update(`up-approval-code\0${salt}\0${digest}\0${code}`).digest("hex");
-const sameHash = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+function sameHash(a: string, b: string): boolean {
+  const ba = Buffer.from(a, "hex");
+  const bb = Buffer.from(b, "hex");
+  return ba.length === 32 && ba.length === bb.length && timingSafeEqual(ba, bb);
+}
 
 /** The password key: scrypt of the code with its own salt and context (never the stored code hash). */
 function passwordKey(code: string, digest: string, salt: Buffer): Buffer {
@@ -315,7 +351,8 @@ export function describeAction(req: ConsentRequest): string {
   const extras = [
     total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : undefined,
     req.profile ? `as profile ${short(req.profile)}` : undefined,
-    req.relayValidity !== undefined ? `relay window ${req.relayValidity === "unlimited" ? "unlimited" : `${req.relayValidity} s`}` : undefined,
+    req.relayValidity !== undefined ? `relay window ${relayWindow(req.relayValidity) === "unlimited" ? "unlimited" : `${relayWindow(req.relayValidity)} s`}` : undefined,
+    req.feeCeiling !== undefined ? `fee ceiling ${req.feeCeiling} wei` : undefined,
     typeof (s.bundlerOverride as { bundler?: unknown } | undefined)?.bundler === "string" ? `through bundler ${(s.bundlerOverride as { bundler: string }).bundler}` : undefined,
   ].filter(Boolean);
   return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
@@ -363,13 +400,16 @@ export async function issueCode(home: string, req: ConsentRequest, opts: IssueOp
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const offer: ApprovalOffer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password) };
+  const offer: ApprovalOffer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password), ...(req.handling !== undefined ? { handling: req.handling } : {}) };
   if (password) {
     releaseKeys(offer, "say");
     registerSecretAfterOutput(password); // after the one response that shows it (secret-guard flushAfterOutput)
   }
   return offer;
 }
+
+const damagedStore = () =>
+  new UpError("APPROVAL_CODE_INVALID", "the approval store was damaged; it was reset and no code was accepted", { hint: "run the same command without --approval to get a new code for the human", details: { reason: "wrong" } });
 
 function invalid(reason: InvalidReason): UpError {
   const what: Record<InvalidReason, string> = {
@@ -399,7 +439,7 @@ export async function consumeCode(home: string, req: ConsentRequest, given: Pars
     const { store, damaged } = await readStore(home);
     if (damaged) {
       await writeStore(home, empty());
-      throw new UpError("APPROVAL_CODE_INVALID", "the approval store was damaged; it was reset and no code was accepted", { hint: "run the same command without --approval to get a new code for the human", details: { reason: "wrong" } });
+      throw damagedStore();
     }
     prune(store, now);
     const entry = store.entries.find((e) => e.digest === digest);
@@ -410,7 +450,13 @@ export async function consumeCode(home: string, req: ConsentRequest, given: Pars
       store.past.push({ digest, salt: entry.salt, codeHash: entry.codeHash, reason: "used", at: now });
       let generatedPassword: string | undefined;
       if (entry.generatedPassword) {
-        generatedPassword = unseal(entry.generatedPassword, given.code, digest);
+        try {
+          generatedPassword = unseal(entry.generatedPassword, given.code, digest);
+        } catch {
+          // a sealed password that does not open (changed or damaged file): approve nothing, reset the store
+          await writeStore(home, empty());
+          throw damagedStore();
+        }
         registerSecret(generatedPassword); // N1: before any output of this (possibly new) process
       }
       await writeStore(home, store);
@@ -493,34 +539,6 @@ export async function askHost(req: ConsentRequest, kind: ApprovalKind): Promise<
 // The decision (called by policy.ts requireConsent)
 // ---------------------------------------------------------------------------
 
-/** The selector of a call's data ("0x" for a plain value transfer). */
-const selectorOf = (data: Hex | undefined): Hex => ((data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x") as Hex);
-
-/**
- * Why the delegated policy does not cover this request on its own (undefined: inside the limits). Checks the
- * request and every one of its calls (SKILL-09: one disallowed call in a batch is never hidden behind the
- * first), the token guard for writes, and the day's count.
- */
-async function outsideLimits(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<string | undefined> {
-  const top = policyAllows(policy, req);
-  if (!top.ok) return top.reason;
-  for (const c of req.calls ?? []) {
-    const v = policyAllows(policy, { ...req, calls: undefined, outside: undefined, target: c.to, selector: selectorOf(c.data), value: c.value });
-    if (!v.ok) return `call to ${c.to}: ${v.reason}`;
-  }
-  if (req.risk === "write") {
-    try {
-      await guardTokenMoves(ctx, policy, req);
-    } catch (e) {
-      if (e instanceof UpError && e.code === "POLICY_DENIED") return e.message.replace(/^outside the delegated policy: /, "");
-      throw e;
-    }
-  }
-  const c = await readJson<DailyCounter>(paths.cache(ctx.home, "daily-counter.json"), { day: utcDay(), count: 0 });
-  if (c.day === utcDay() && c.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
-  return undefined;
-}
-
 /** Why only the human can allow this request, whatever --yes says (undefined: the policy may cover it). */
 function humanOnly(policy: DelegationPolicy, req: ConsentRequest, kind: ApprovalKind): string | undefined {
   if (req.needsHuman) return req.needsHuman;
@@ -531,13 +549,6 @@ function humanOnly(policy: DelegationPolicy, req: ConsentRequest, kind: Approval
   if (ALWAYS_HUMAN_VERBS.has(req.verb)) return req.verb === "policy set" ? "it changes the agent's limits" : "it changes which contract is the human's profile on a chain";
   if (req.risk === "admin" && !policy.allowAdmin) return "it changes control of the profile";
   return undefined;
-}
-
-async function countAction(home: string): Promise<void> {
-  const counterFile = paths.cache(home, "daily-counter.json");
-  const c = await readJson<DailyCounter>(counterFile, { day: utcDay(), count: 0 });
-  const cur = c.day === utcDay() ? c : { day: utcDay(), count: 0 };
-  await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
 }
 
 async function auditDecision(home: string, d: Decision, req: ConsentRequest): Promise<void> {
@@ -556,7 +567,7 @@ async function auditDecision(home: string, d: Decision, req: ConsentRequest): Pr
  *  2. refusals no approval can lift (the 1.1.1 x402 suspension) before any code is issued or checked.
  *  3. --approval that is not a code: APPROVAL_CODE_REQUIRED (free text never approves anything).
  *  4. --dry-run: nothing is sent; when the action would need approval, the preview issues its code.
- *  5. inside the limits with --yes: decision "policy" (the day's count goes up).
+ *  5. inside the limits with --yes: decision "policy" (policy-eval.ts recordAction: the day's count goes up).
  *  6. a valid code for this exact action and kind: decision "code" (consumed now, before anything is sent).
  *  7. kind action, the host box switched on by the human (MCP, WP3): decision "host".
  *  8. otherwise CONSENT_REQUIRED (POLICY_DENIED with --yes) carrying a new code in details.approval.
@@ -574,40 +585,34 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
   const digest = digestOf(req, kind);
   const human = humanOnly(policy, req, kind);
-  const reason = human ?? (await outsideLimits(ctx, policy, req));
+  const reason = human ?? (await evaluatePolicy(ctx, policy, req));
 
   if (flags.dryRun) {
     if (!reason) return { via: "preview", kind, digest };
     return { via: "preview", kind, digest, approval: await issueCode(home, req) };
   }
-  if (!reason && flags.yes) {
-    const d: Decision = { via: "policy", kind, digest };
-    await countAction(home);
+  /** Records the allowed action (policy-eval.ts) and attaches its release, then writes the audit line. */
+  const allowed = async (d: Decision): Promise<Decision> => {
+    const release = await recordAction(ctx, policy, req, d.via as "policy" | "code" | "host");
     await auditDecision(home, d, req);
-    return d;
-  }
+    return release ? { ...d, release } : d;
+  };
+  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest });
   if (given) {
     const r = await consumeCode(home, req, given);
-    const d: Decision = { via: "code", kind, digest: r.digest, ...(r.generatedPassword ? { generatedPassword: r.generatedPassword } : {}) };
-    await countAction(home);
-    await auditDecision(home, d, req);
-    return d;
+    return allowed({ via: "code", kind, digest: r.digest, ...(r.generatedPassword ? { generatedPassword: r.generatedPassword } : {}) });
   }
   if (!reason) {
     throw new UpError("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
   }
   const host = await askHost(req, kind);
-  if (host === "accept") {
-    const d: Decision = { via: "host", kind, digest };
-    await countAction(home);
-    await auditDecision(home, d, req);
-    return d;
-  }
+  if (host === "accept") return allowed({ via: "host", kind, digest });
   if (host === "decline") throw new UpError("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
   const approval = await issueCode(home, req);
   const hint = `show the human details.confirmation in plain words, then details.approval.say verbatim, and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
-  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval } });
-  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval } });
+  const handling = req.handling !== undefined ? { handling: req.handling } : {};
+  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
+  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
 }
 
 

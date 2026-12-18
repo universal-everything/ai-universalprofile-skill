@@ -289,6 +289,14 @@ export function controllerValueContext(ctx: VerbContext, entryValue: bigint): Ve
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
 
+/** The relay window of a confirmation's lsp25 block: "unlimited" (until "unlimited" or 0), else until − from in seconds. */
+export function relayDuration(validFrom: string | undefined, validUntil: string): bigint | "unlimited" {
+  if (validUntil === "unlimited" || validUntil === "0") return "unlimited";
+  const d = BigInt(validUntil) - BigInt(validFrom ?? "0");
+  if (d < 0n) throw new UpError("BAD_ARGS", `relay validity window ends (${validUntil}) before it starts (${validFrom})`);
+  return d;
+}
+
 /**
  * Asks for consent once for the whole request. Every call goes into ConsentRequest.calls (full calldata): the
  * policy is checked per call inside requireConsent (all transports), and the calls, the relay validity duration
@@ -305,9 +313,10 @@ export async function consentForRequest(ctx: VerbContext, req: ExecRequestExt, c
   const first = calls[0];
   const target = first ? first.to : decoded?.kind === "ownership" && decoded.targets[0] ? decoded.targets[0] : req.profile;
   const selector = first ? innerSel(first.data) : (payload.slice(0, 10).toLowerCase() as Hex);
-  // the relay validity is bound as a duration (or "unlimited"), never as absolute times
+  // the relay validity is bound as a duration in whole seconds (bigint) or "unlimited" (validUntil 0, whatever
+  // validFrom says), never as absolute times; a window that ends before it starts is refused (fail closed)
   const lsp25 = (confirmation as { lsp25?: { validFrom?: string; validUntil?: string } }).lsp25;
-  const relayValidity = lsp25?.validUntil === undefined ? undefined : lsp25.validUntil === "unlimited" ? ("unlimited" as const) : Number(BigInt(lsp25.validUntil) - BigInt(lsp25.validFrom ?? "0"));
+  const relayValidity = lsp25?.validUntil === undefined ? undefined : relayDuration(lsp25.validFrom, lsp25.validUntil);
   return ctx.consent({
     verb,
     risk,
