@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d193fd75bc0f (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 8769d5af3741 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -716,21 +716,15 @@ function policyAllows(p, req) {
   }
   return { ok: true };
 }
-async function requireConsent(home, flags, req, confirm2) {
+async function requireConsent(home, flags, req) {
   if (req.risk === "local" || req.risk === "read") return;
   if (flags.dryRun) return;
   const policy = await loadPolicy(home);
   const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
   const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || req.risk === "admin" && !policy.allowAdmin;
   let decision;
-  if (flags.approval && flags.approval.trim().length >= 3) {
-    if (req.prompt && !await confirm2?.(req.prompt)) {
-      throw new UpError("CONSENT_REQUIRED", "the host did not confirm this action", {
-        hint: "use an interactive terminal or a trusted MCP client supporting form elicitation"
-      });
-    }
-    decision = "approval";
-  } else if (!needsHuman && flags.yes) {
+  if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
+  else if (!needsHuman && flags.yes) {
     const verdict = policyAllows(policy, req);
     if (!verdict.ok) {
       throw new UpError("POLICY_DENIED", `outside the delegated policy: ${verdict.reason}`, {
@@ -753,14 +747,7 @@ async function requireConsent(home, flags, req, confirm2) {
     });
   }
   await ensureDir(home);
-  const logged = req.auditSummary ? { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : block;
-  const line = toJson({
-    at: (/* @__PURE__ */ new Date()).toISOString(),
-    decision,
-    approval: req.prompt ? void 0 : flags.approval,
-    ...req.prompt && decision === "approval" ? { hostConfirmed: true } : {},
-    ...logged
-  }, false) + "\n";
+  const line = toJson(req.auditSummary ? { at: (/* @__PURE__ */ new Date()).toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : { at: (/* @__PURE__ */ new Date()).toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
   (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
   await appendFile2(paths.audit(home), line, { mode: 384 });
 }
@@ -1823,12 +1810,12 @@ async function sendTx(ctx, signer, req) {
 }
 async function waitForReceipt(ctx, chainId, hash, timeoutMs = Number(process.env.UP_RECEIPT_TIMEOUT_MS ?? 18e4)) {
   const client = ctx.rpc.publicClient(chainId);
-  let confirmations2 = 1;
+  let confirmations = 1;
   try {
-    confirmations2 = ctx.registry.chain(chainId).confirmations ?? 1;
+    confirmations = ctx.registry.chain(chainId).confirmations ?? 1;
   } catch {
   }
-  return await client.waitForTransactionReceipt({ hash, confirmations: confirmations2, timeout: timeoutMs, pollingInterval: Number(process.env.UP_POLL_MS ?? 2e3) });
+  return await client.waitForTransactionReceipt({ hash, confirmations, timeout: timeoutMs, pollingInterval: Number(process.env.UP_POLL_MS ?? 2e3) });
 }
 var init_tx = __esm({
   "src/chain/tx.ts"() {
@@ -7618,7 +7605,7 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
   if (!onChainCompute.matches) {
     throw new UpError("INTERNAL", `factory on chain ${chainId} computes ${onchain.profile}/${onchain.keyManager}, manifest says ${m.profile}/${m.keyManager}`, { hint: "the factory at the canonical address behaves differently on this chain; do not deploy", details: onChainCompute });
   }
-  const confirmation2 = {
+  const confirmation = {
     action: "deploy Universal Profile via LSP23",
     chainId,
     profile: m.profile,
@@ -7642,7 +7629,7 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
     m.deployments[String(chainId)] = { ...m.deployments[String(chainId)] ?? {}, ...rec };
     if (!m.chains.includes(chainId)) m.chains.push(chainId);
     if (!ctx.flags.dryRun) await saveManifest(ctx.home, m);
-    return { chainId, profile: m.profile, keyManager: m.keyManager, status: "already-deployed", verified: verified2, adoption, onChainCompute, prerequisites, confirmation: confirmation2 };
+    return { chainId, profile: m.profile, keyManager: m.keyManager, status: "already-deployed", verified: verified2, adoption, onChainCompute, prerequisites, confirmation };
   }
   await simulate(ctx, { chainId, from: signer.address, to: factory, data: m.deployCalldata });
   const g = await gasCheck(ctx, signer.address, { chainId, to: factory, data: m.deployCalldata });
@@ -7655,15 +7642,15 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
     }
   })();
   const gasInfo = { payer: signer.address, symbol, maxCost: formatEther5(g.maxCostWei), balance: formatEther5(g.balanceWei), enough: g.enough, ...g.enough ? {} : { missing: formatEther5(g.shortfallWei), suggestedFunding: formatEther5(g.suggestedFundingWei) } };
-  confirmation2.gas = gasInfo;
+  confirmation.gas = gasInfo;
   if (!g.enough && !ctx.flags.dryRun) {
     throw new UpError("TX_FAILED", `the agent's key ${signer.address} needs gas on chain ${chainId}: it has ${gasInfo.balance} ${symbol}, the deployment may cost up to ${gasInfo.maxCost} ${symbol}`, {
       hint: `ask the human to send about ${gasInfo.suggestedFunding} ${symbol} to ${signer.address} (show it as a QR: up display address ${signer.address} --chain ${chainId}); then deploy. The human only sends gas; never ask them to sign, connect a wallet or pay the deployment`,
       details: { reason: "needs-gas", gas: gasInfo }
     });
   }
-  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation2, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) });
-  if (ctx.flags.dryRun) return { chainId, profile: m.profile, keyManager: m.keyManager, status: "dry-run", onChainCompute, prerequisites, confirmation: confirmation2, gas: gasInfo };
+  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) });
+  if (ctx.flags.dryRun) return { chainId, profile: m.profile, keyManager: m.keyManager, status: "dry-run", onChainCompute, prerequisites, confirmation, gas: gasInfo };
   const tx = await sendTx(ctx, signer, { chainId, to: factory, data: m.deployCalldata });
   const verified = await verifyDeployment(ctx, chainId, m);
   const allOk = Object.values(verified).every(Boolean);
@@ -7673,7 +7660,7 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
   if (!allOk) {
     throw new UpError("TX_FAILED", `deployment transaction ${tx.hash} succeeded but post-deployment checks failed`, { details: verified });
   }
-  return { chainId, profile: m.profile, keyManager: m.keyManager, status: "deployed", txHash: tx.hash, blockNumber: tx.blockNumber, gasUsed: tx.gasUsed, explorerUrl: tx.explorerUrl, verified, onChainCompute, prerequisites, confirmation: confirmation2 };
+  return { chainId, profile: m.profile, keyManager: m.keyManager, status: "deployed", txHash: tx.hash, blockNumber: tx.blockNumber, gasUsed: tx.gasUsed, explorerUrl: tx.explorerUrl, verified, onChainCompute, prerequisites, confirmation };
 }
 var DEFAULT_IMPL_VERSION, LSP23_V2_DEPLOY_GUIDE, chainNameOf;
 var init_lsp23 = __esm({
@@ -8047,7 +8034,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.1.0" : "0.0.0-dev";
-var SOURCE = true ? "d193fd75bc0f" : "source";
+var SOURCE = true ? "8769d5af3741" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8465,13 +8452,7 @@ defineVerb({
       const v = p[field];
       if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
     }
-    const enablesPayments = [p.x402MonthlyUSDC, p.x402MaxPerPaymentUSDC].some((v) => v && /[1-9]/.test(v));
-    await ctx.consent({
-      verb: "policy set",
-      risk: "admin",
-      summary: { newPolicy: p },
-      prompt: enablesPayments ? "Replace the delegation policy including the x402 spending limits? Review the entire policy.\n" + JSON.stringify(p, null, 2) : void 0
-    });
+    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
     return { data: p, text: "policy saved" };
@@ -8758,14 +8739,13 @@ function createContext(opts) {
       const cfg = await config();
       return loadSignerFromConfig2(cfg, chainId ?? verbChain());
     },
-    confirm: opts.confirm,
     async consent(req) {
       if (req.risk === "write" && !opts.flags.dryRun && !(opts.flags.approval && opts.flags.approval.trim().length >= 3)) {
         const { loadPolicy: loadPolicy2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
         const { guardTokenMoves: guardTokenMoves2 } = await Promise.resolve().then(() => (init_token_guard(), token_guard_exports));
         await guardTokenMoves2(ctx, await loadPolicy2(home), req);
       }
-      return requireConsent(home, opts.flags, req, ctx.confirm);
+      return requireConsent(home, opts.flags, req);
     },
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
@@ -10006,14 +9986,14 @@ function confirmationBlock(ctx, req, x) {
     warnings: x.warnings?.length ? x.warnings : void 0
   };
 }
-function assertControllerValueApproved(ctx, entryValue, confirmation2) {
+function assertControllerValueApproved(ctx, entryValue, confirmation) {
   if (entryValue === 0n || ctx.flags.dryRun || (ctx.flags.approval?.trim().length ?? 0) >= 3) return;
   throw new UpError("CONSENT_REQUIRED", "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance; only the human's own approval covers that", {
     hint: 'drop --fund-from-controller so the profile pays from its own balance (if it lacks the amount, ask the human to send it to the profile address); use it only when the human asked for exactly this, with --approval "<their exact words>"',
-    details: { confirmation: confirmation2 }
+    details: { confirmation }
   });
 }
-async function consentForRequest(ctx, req, confirmation2) {
+async function consentForRequest(ctx, req, confirmation) {
   const payload = upPayload(req);
   const decoded = req.calls?.length ? void 0 : decodeProfilePayload(payload);
   const derived = decoded ? decoded.risk : "write";
@@ -10024,7 +10004,7 @@ async function consentForRequest(ctx, req, confirmation2) {
     const policy = await loadPolicy(ctx.home);
     for (const c of calls) {
       const v = policyAllows(policy, { verb, risk, chainId: req.chainId, summary: {}, value: c.value, target: c.to, selector: innerSel(c.data) });
-      if (!v.ok) throw new UpError("POLICY_DENIED", `batch call outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation: confirmation2 } });
+      if (!v.ok) throw new UpError("POLICY_DENIED", `batch call outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation } });
     }
   }
   const first = calls[0];
@@ -10034,7 +10014,7 @@ async function consentForRequest(ctx, req, confirmation2) {
     verb,
     risk,
     chainId: req.chainId,
-    summary: decoded ? { ...confirmation2, payloadDecoded: { kind: decoded.kind, totalValue: decoded.totalValue.toString(), targets: decoded.targets, innerSelectors: decoded.innerSelectors, dataKeys: decoded.dataKeys } } : confirmation2,
+    summary: decoded ? { ...confirmation, payloadDecoded: { kind: decoded.kind, totalValue: decoded.totalValue.toString(), targets: decoded.targets, innerSelectors: decoded.innerSelectors, dataKeys: decoded.dataKeys } } : confirmation,
     value: calls.reduce((s, c) => s + c.value, 0n),
     target,
     selector,
@@ -10088,7 +10068,7 @@ var kmTransport = {
     const warnings = validateRequest(req, keyManager);
     const payload = upPayload(req);
     const entry = buildKmEntry(req, opts.fundFromController === true);
-    const confirmation2 = confirmationBlock(ctx, req, {
+    const confirmation = confirmationBlock(ctx, req, {
       path: "km",
       keyManager,
       gasPayer: `controller EOA ${signer.address}`,
@@ -10098,10 +10078,10 @@ var kmTransport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: keyManager, data: entry.data, value: entry.value });
-    assertControllerValueApproved(ctx, entry.value, confirmation2);
-    await consentForRequest(ctx, req, confirmation2);
+    assertControllerValueApproved(ctx, entry.value, confirmation);
+    await consentForRequest(ctx, req, confirmation);
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value });
-    if (tx.status === "dry-run") return { path: "km", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation: confirmation2, warnings };
+    if (tx.status === "dry-run") return { path: "km", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {
       path: "km",
@@ -10115,7 +10095,7 @@ var kmTransport = {
       gasUsed: tx.gasUsed,
       explorerUrl: tx.explorerUrl,
       entryCalldata: entry.data,
-      confirmation: { ...confirmation2, events },
+      confirmation: { ...confirmation, events },
       warnings
     };
   }
@@ -10137,7 +10117,7 @@ var lsp0Transport = {
     const keyManager = await requireKeyManager(ctx, req.chainId, req.profile);
     const warnings = validateRequest(req, keyManager);
     const entry = buildLsp0Entry(req, opts.fundFromController === true);
-    const confirmation2 = confirmationBlock(ctx, req, {
+    const confirmation = confirmationBlock(ctx, req, {
       path: "lsp0",
       keyManager,
       gasPayer: `controller EOA ${signer.address}`,
@@ -10147,10 +10127,10 @@ var lsp0Transport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: req.profile, data: entry.data, value: entry.value });
-    assertControllerValueApproved(ctx, entry.value, confirmation2);
-    await consentForRequest(ctx, req, confirmation2);
+    assertControllerValueApproved(ctx, entry.value, confirmation);
+    await consentForRequest(ctx, req, confirmation);
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value });
-    if (tx.status === "dry-run") return { path: "lsp0", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation: confirmation2, warnings };
+    if (tx.status === "dry-run") return { path: "lsp0", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {
       path: "lsp0",
@@ -10164,7 +10144,7 @@ var lsp0Transport = {
       gasUsed: tx.gasUsed,
       explorerUrl: tx.explorerUrl,
       entryCalldata: entry.data,
-      confirmation: { ...confirmation2, events },
+      confirmation: { ...confirmation, events },
       warnings
     };
   }
@@ -10413,7 +10393,7 @@ var relayTransport = {
     if (vstate !== "ok") warnings.push(`validity window is ${vstate} at the current block time ${now}`);
     if (validityTimestamps === 0n) warnings.push("unlimited validity: the signed call stays executable until its nonce is used");
     const v = decodeValidityTimestamps(validityTimestamps);
-    const confirmation2 = confirmationBlock(ctx, req, {
+    const confirmation = confirmationBlock(ctx, req, {
       path: "relay",
       keyManager,
       gasPayer: `relayer ${relayer.name} (${relayer.baseUrl})`,
@@ -10428,8 +10408,8 @@ var relayTransport = {
         relayEntry: "KeyManager.executeRelayCall(signature, nonce, validityTimestamps, payload) — the signature is created only after approval; the relayer receives {address, chainId, transaction:{abi: payload, signature, nonce, validityTimestamps}} (no chainId for lukso-live; nonce = the full getNonce value and validityTimestamps, both as exact 0x hex)"
       }
     });
-    await consentForRequest(ctx, req, confirmation2);
-    if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation: confirmation2, warnings };
+    await consentForRequest(ctx, req, confirmation);
+    if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation, warnings };
     if (nonce === void 0 || channel === void 0) throw new UpError("INTERNAL", "relay nonce missing outside a dry run");
     if (!opts.skipQuota) {
       const quota = await client.quota(signer, { chainId, profile: req.profile, caps });
@@ -10437,7 +10417,7 @@ var relayTransport = {
         throw new UpError("RELAYER_ERROR", `relayer ${relayer.name} reports no quota left on chain ${chainId} (${quota.quota} ${quota.unit ?? ""})`, { hint: "nothing was signed or sent: wait for the reset or execute directly with a funded controller (--via km)", details: { code: "quota_exhausted", fallback: "km", quota } });
       }
       if (!quota.available) warnings.push(quota.reason ?? "relayer quota unknown");
-      confirmation2.quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
+      confirmation.quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
     }
     await assertRpcChainId(ctx, chainId);
     const msg = { keyManager, chainId, nonce, validityTimestamps, value: 0n, payload };
@@ -10457,27 +10437,27 @@ var relayTransport = {
       res = await client.execute({ address: req.profile, chainId, transaction: { abi: payload, signature, nonce, validityTimestamps } });
     } catch (e) {
       if (!isAmbiguousSubmitError(e)) throw e;
-      return settleAmbiguous(pending, base, confirmation2, `relayer ${relayer.name} answered /execute ambiguously (${e.message})`, e);
+      return settleAmbiguous(pending, base, confirmation, `relayer ${relayer.name} answered /execute ambiguously (${e.message})`, e);
     }
     let hash;
     try {
       hash = res.taskId && relayer.profile === "lukso-live" ? await waitForTask(client, res.taskId) : res.transactionHash ?? (res.taskId ? await waitForTask(client, res.taskId) : void 0);
     } catch (e) {
-      return settleAmbiguous(pending, base, confirmation2, `relay task ${res.taskId} did not complete (${e.message})`, e, res.taskId);
+      return settleAmbiguous(pending, base, confirmation, `relay task ${res.taskId} did not complete (${e.message})`, e, res.taskId);
     }
-    if (!hash) return settleAmbiguous(pending, base, confirmation2, "relayer did not provide a transaction hash", void 0, res.taskId);
+    if (!hash) return settleAmbiguous(pending, base, confirmation, "relayer did not provide a transaction hash", void 0, res.taskId);
     let receipt;
     try {
       receipt = await waitForReceipt(ctx, chainId, hash);
     } catch (e) {
-      return settleAmbiguous(pending, base, confirmation2, `relayer ${relayer.name} returned transaction ${hash}, but no receipt appeared on chain ${chainId}`, e, res.taskId);
+      return settleAmbiguous(pending, base, confirmation, `relayer ${relayer.name} returned transaction ${hash}, but no receipt appeared on chain ${chainId}`, e, res.taskId);
     }
     const events = decodeReceiptEvents(receipt);
     const match = await matchRelayCall(await ctx.rpc.request(chainId, "eth_getTransactionByHash", [hash]).catch(() => null), pending);
     const verified = events.some((e) => e.event === "PermissionsVerified" && getAddress21(e.address) === getAddress21(keyManager) && String(e.args.signer).toLowerCase() === signer.address.toLowerCase());
     if (receipt.status !== "success" || match.kind !== "ours" || !verified || await getRelayNonce(ctx, chainId, keyManager, signer.address, channel) <= nonce) {
       const why = receipt.status !== "success" ? `relayed transaction ${hash} reverted on chain ${chainId}` : `relayer ${relayer.name} returned transaction ${hash}, but it did not execute this signed call (${match.kind === "undecodable" ? match.reason : match.kind === "other" ? `it carries another call with this nonce (${match.entry})` : match.kind === "unrelated" ? "it does not carry this call" : "no PermissionsVerified for the controller or nonce not used"})`;
-      return settleAmbiguous(pending, base, confirmation2, why, void 0, res.taskId, hash);
+      return settleAmbiguous(pending, base, confirmation, why, void 0, res.taskId, hash);
     }
     return {
       ...base,
@@ -10487,7 +10467,7 @@ var relayTransport = {
       blockNumber: receipt.blockNumber.toString(),
       gasUsed: receipt.gasUsed.toString(),
       explorerUrl: explorerTxUrl(ctx, chainId, hash),
-      confirmation: { ...confirmation2, events, attribution: { transaction: hash, entry: match.entry } }
+      confirmation: { ...confirmation, events, attribution: { transaction: hash, entry: match.entry } }
     };
   }
 };
@@ -10562,7 +10542,7 @@ async function findNonceUse(p, knownHash) {
   if (undecodable.length) return { kind: "unresolved", reason: `the Key Manager was reached through another contract or unreadable calldata in ${undecodable.join(", ")}, which the skill cannot decode`, hashes: undecodable };
   return { kind: "unresolved", reason: logs ? "no transaction that used it was found" : "the Key Manager's logs could not be read", hashes: [] };
 }
-async function settleAmbiguous(p, base, confirmation2, why, cause, taskId, knownHash) {
+async function settleAmbiguous(p, base, confirmation, why, cause, taskId, knownHash) {
   const waitMs2 = Number(process.env.UP_RELAY_AMBIGUOUS_WAIT_MS ?? 6e4);
   const deadline = Date.now() + waitMs2;
   let current = await getRelayNonce(p.ctx, p.chainId, p.keyManager, p.signer, p.channel);
@@ -10613,7 +10593,7 @@ async function settleAmbiguous(p, base, confirmation2, why, cause, taskId, known
     blockNumber: BigInt(use.receipt.blockNumber).toString(),
     gasUsed: BigInt(use.receipt.gasUsed).toString(),
     explorerUrl: explorerTxUrl(p.ctx, p.chainId, use.hash),
-    confirmation: { ...confirmation2, events: decodeReceiptEvents({ logs: use.receipt.logs ?? [] }), attribution: { transaction: use.hash, entry: use.entry }, relayResolution: pendingDetails },
+    confirmation: { ...confirmation, events: decodeReceiptEvents({ logs: use.receipt.logs ?? [] }), attribution: { transaction: use.hash, entry: use.entry }, relayResolution: pendingDetails },
     warnings: [...base.warnings ?? [], `${why}; the chain shows that this exact signed call executed in ${use.hash} (${use.entry}, decoded from that transaction)`]
   };
 }
@@ -12887,7 +12867,7 @@ defineVerb({
       ...files.map((f) => ({ what: FIELD_LABEL[f.field], source: f.source, file: f.input, bytes: f.size, size: formatBytes(f.size), type: f.mimeType, width: f.image?.width, height: f.image?.height, keccak256: f.hash, upload: f.existingUrl ? `none (already ${f.existingUrl})` : "IPFS" })),
       { what: "LSP3 metadata JSON", upload: "IPFS", keccak256: "computed after the image uploads (it contains their ipfs:// URLs)" }
     ];
-    const confirmation2 = {
+    const confirmation = {
       effect: "set the profile metadata (LSP3Profile): upload to IPFS, then setData as the profile",
       actor: profile,
       chainId,
@@ -12904,13 +12884,13 @@ defineVerb({
     const plan = await planPath(ctx, chainId, profile, signer, opts0);
     let via = plan.path;
     const runOpts = { ...opts0, via, relayer: plan.relayer ?? opts0.relayer, skipQuota: false, chainChecked: true };
-    Object.assign(confirmation2, {
+    Object.assign(confirmation, {
       path: plan.fallbackToKm ? "relay (direct km if the relayer reports no quota; the agent's key then pays the gas)" : via,
       ...opts0.via === "auto" ? { autoDecision: { path: plan.path, relayer: plan.relayer, reason: plan.reason } } : {},
       quotaLogin: plan.quotaCheck === "after-consent" ? `signed only after approval, before any upload — ${QUOTA_LOGIN_FORMAT}` : plan.quotaCheck === "unavailable" ? "not available for this relayer (LUKSO live relayer: quota and registration cannot be checked; if the profile is not registered there, the write fails after the upload)" : "not needed"
     });
     const placeholder = encodeLsp3Value("ipfs://pending-upload", serialiseLsp3(draft.json).hash);
-    const simulateOn = (path) => executeAsProfile(simulationContext(ctx), requestFor(placeholder, confirmation2), { ...runOpts, via: path });
+    const simulateOn = (path) => executeAsProfile(simulationContext(ctx), requestFor(placeholder, confirmation), { ...runOpts, via: path });
     const sim = await simulateOn(via);
     const media = [];
     if (ctx.flags.dryRun) {
@@ -12923,13 +12903,13 @@ defineVerb({
       if (!selection.provider) warnings.push(`no IPFS upload provider is configured yet (${selection.missing}): before the real run the human must set one (UP_IPFS_UPLOAD_KEY or up config set ipfs-upload-key, or ipfs-provider pinata/kubo); see up docs profile-metadata`);
       return {
         media,
-        data: { dryRun: true, chainId, profile, changed: draft.changed, confirmation: confirmation2, draft: plainJson(draft.json), simulation: { path: sim.path, gasPayer: sim.gasPayer, status: sim.status, plan }, providerReady: !!selection.provider },
+        data: { dryRun: true, chainId, profile, changed: draft.changed, confirmation, draft: plainJson(draft.json), simulation: { path: sim.path, gasPayer: sim.gasPayer, status: sim.status, plan }, providerReady: !!selection.provider },
         text: [
           `DRY RUN — nothing uploaded, signed or sent.`,
           `Profile metadata of your profile ${profile} on ${where}${explicit ? "" : " (the default chain for profile metadata)"} would change (${a.replace ? "replace" : "merge"}):`,
           ...changeLines(changes),
           `Uploads to IPFS (public and permanent): ${toUpload.length ? `${toUpload.map((f) => FIELD_LABEL[f.field]).join(", ")} and ` : ""}the metadata JSON via ${selection.provider ? selection.provider.label : "— no provider configured yet —"}`,
-          `Write: setData(${confirmation2.writes.join(", ")}) as the profile via ${String(confirmation2.path)} (gas: ${sim.gasPayer}); simulation ok`
+          `Write: setData(${confirmation.writes.join(", ")}) as the profile via ${String(confirmation.path)} (gas: ${sim.gasPayer}); simulation ok`
         ].join("\n"),
         warnings
       };
@@ -12939,7 +12919,7 @@ defineVerb({
       hint: `ask the human to fund the agent's key ${signer.address} on ${where}: up display address ${signer.address} --chain ${l.arg}; or use a relayer if one covers ${l.name} (up relayer list)`
     });
     if ((via === "km" || via === "lsp0") && await getBalance(ctx, chainId, signer.address) === 0n) throw noGas();
-    await ctx.consent({ verb: VERB_SET, risk: "write", chainId, summary: confirmation2, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n });
+    await ctx.consent({ verb: VERB_SET, risk: "write", chainId, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n });
     if (via === "relay" && plan.quotaCheck === "after-consent") {
       const relayer = await selectRelayer(ctx, chainId, runOpts.relayer);
       if (relayer) {
@@ -12997,7 +12977,7 @@ defineVerb({
     }
     let out;
     try {
-      out = await executeAsProfile(consentedContext(ctx, chainId, payloadFor(value), via), requestFor(value, { ...confirmation2, path: via, uploaded, value }), runOpts);
+      out = await executeAsProfile(consentedContext(ctx, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
     } catch (e) {
       throw withUploads(e, uploaded, "the files were uploaded but the profile was not changed: fix the cause and run the same command again");
     }
@@ -13364,12 +13344,12 @@ defineVerb({
       data = encodeFunctionData13({ abi: KM_ABI, functionName: "execute", args: [accept] });
       route = `new Key Manager ${pending}.execute(acceptOwnership()) — needs CHANGEOWNER for ${signer.address}`;
     }
-    const confirmation2 = { actor: profile, chainId, action: "accept ownership (LSP14 step 2/2)", pendingOwner: pending, route, gasPayer: `controller EOA ${signer.address}`, entry: { to, calldata: data } };
+    const confirmation = { actor: profile, chainId, action: "accept ownership (LSP14 step 2/2)", pendingOwner: pending, route, gasPayer: `controller EOA ${signer.address}`, entry: { to, calldata: data } };
     await simulate(ctx, { chainId, from: signer.address, to, data });
-    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, summary: confirmation2, value: 0n, target: to, selector: data.slice(0, 10) });
+    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10) });
     const tx = await sendTx(ctx, signer, { chainId, to, data });
     const owner = tx.status === "success" ? getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "owner") ?? zeroAddress6) : void 0;
-    return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation: confirmation2 }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };
+    return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };
   }
 });
 var RENOUNCE_STARTED_TOPIC = keccak25616(toBytes6("RenounceOwnershipStarted()"));
@@ -13545,8 +13525,7 @@ async function signFlow(ctx, a, kind) {
     warnings: warnings.length ? warnings : void 0
   };
   const verifyingContract = td && td.domain?.verifyingContract ? getAddress31(td.domain.verifyingContract) : void 0;
-  const prompt = td && /^(TransferWithAuthorization|ReceiveWithAuthorization)$/.test(td.primaryType) ? "Sign an EIP-3009 transfer outside the x402 budget? Review the signer, token, amount and recipient.\n" + JSON.stringify(summary, (_key, value) => typeof value === "bigint" ? String(value) : value, 2) : void 0;
-  await ctx.consent({ verb: `sign ${kind}`, prompt, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || void 0, valueMoving: valueMoving || void 0 }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
+  await ctx.consent({ verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || void 0, valueMoving: valueMoving || void 0 }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message) : await signer.signTypedData(td);
   let verification;
@@ -13827,7 +13806,7 @@ defineVerb({
   group: "x402",
   risk: "write",
   summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
-  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. For exceptions, use --dry-run, --quote and --approval with interactive host confirmation. Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.",
   params: [
     { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
     { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
@@ -18847,9 +18826,6 @@ defineVerb({
 // src/verbs/index.ts
 init_funding();
 
-// src/cli/main.ts
-import { createInterface } from "node:readline/promises";
-
 // src/core/args.ts
 function parseArgv(argv) {
   const words = [];
@@ -18948,18 +18924,6 @@ function overview() {
   }
   return lines.join("\n");
 }
-async function confirm(message) {
-  if (!process.stdin.isTTY || !process.stderr.isTTY || containsSecret(message)) return false;
-  const input = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const reply = await input.question(message + "\nType APPROVE to confirm this action: ", { signal: AbortSignal.timeout(9e4) });
-    return reply === "APPROVE";
-  } catch {
-    return false;
-  } finally {
-    input.close();
-  }
-}
 async function runCli(argv) {
   const { words, options } = parseArgv(argv);
   const json2 = options.json === true || !process.stdout.isTTY && options.json !== false;
@@ -19001,7 +18965,6 @@ async function runCli(argv) {
     });
     const args = coerceArgs(verb, raw);
     const ctx = createContext({
-      confirm,
       flags: { json: json2, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile },
       log: (msg) => process.stderr.write(`· ${guardOutput(msg, false)}
 `)
@@ -19020,51 +18983,9 @@ async function runCli(argv) {
   }
 }
 
-// src/mcp/confirmation.ts
-init_secret_guard();
-import { randomUUID as randomUUID2 } from "node:crypto";
-function confirmations(send2, timeout = 9e4) {
-  let supported = false;
-  let active;
-  function cancel(parent) {
-    if (parent === void 0 || parent === active?.parent) active?.finish(false);
-  }
-  return {
-    initialize(version, modes) {
-      cancel();
-      supported = (version === "2025-11-25" || version === "2025-06-18") && !!modes && typeof modes === "object" && !Array.isArray(modes) && (Object.keys(modes).length === 0 || "form" in modes && !!modes.form && typeof modes.form === "object");
-    },
-    cancel,
-    response(msg) {
-      if (!active || msg?.method !== void 0 || msg?.id !== active.id) return;
-      active.finish(msg.jsonrpc === "2.0" && !msg.error && msg.result?.action === "accept" && msg.result?.content?.approve === true);
-    },
-    ask(parent, message) {
-      if (!supported || active || parent == null || containsSecret(message)) return Promise.resolve(false);
-      return new Promise((resolve6) => {
-        const id = randomUUID2();
-        const timer = setTimeout(() => cancel(parent), timeout);
-        active = { id, parent, finish(ok) {
-          clearTimeout(timer);
-          active = void 0;
-          resolve6(ok);
-        } };
-        send2({ jsonrpc: "2.0", id, method: "elicitation/create", params: {
-          message,
-          requestedSchema: {
-            type: "object",
-            properties: { approve: { type: "boolean", title: "Approve this action once", default: false } },
-            required: ["approve"]
-          }
-        } });
-      });
-    }
-  };
-}
-
 // src/mcp/server.ts
 init_verbs();
-import { createInterface as createInterface2 } from "node:readline";
+import { createInterface } from "node:readline";
 import { readdirSync as readdirSync4, readFileSync as readFileSync12, existsSync as existsSync17 } from "node:fs";
 import { join as join15 } from "node:path";
 init_lock();
@@ -19100,7 +19021,6 @@ function referenceFiles() {
   if (existsSync17(skill)) out.unshift({ uri: "up://SKILL.md", name: "SKILL.md", path: skill });
   return out;
 }
-var confirmation = confirmations(send);
 async function handleMcpMessage(msg) {
   const { id, method, params } = msg ?? {};
   const isRequest = id !== void 0 && id !== null;
@@ -19109,7 +19029,6 @@ async function handleMcpMessage(msg) {
   try {
     switch (method) {
       case "initialize": {
-        confirmation.initialize(params?.protocolVersion, params?.capabilities?.elicitation);
         const requested = params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
         return ok({
@@ -19122,10 +19041,7 @@ async function handleMcpMessage(msg) {
       case "notifications/initialized":
         return void 0;
       case "notifications/cancelled":
-        if (params?.requestId !== void 0) {
-          confirmation.cancel(params.requestId);
-          cancelled.add(params.requestId);
-        }
+        if (params?.requestId !== void 0) cancelled.add(params.requestId);
         return void 0;
       case "ping":
         return ok({});
@@ -19148,7 +19064,7 @@ risk: ${v.risk}`,
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
-            const ctx = createContext({ confirm: (message) => confirmation.ask(id, message), flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
+            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
             await preloadConfig(ctx);
             return v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
               await ctx.refreshConfig?.();
@@ -19184,7 +19100,7 @@ risk: ${v.risk}`,
 }
 async function runMcpServer() {
   process.env.UP_MCP_SERVER = "1";
-  const rl = createInterface2({ input: process.stdin, crlfDelay: Infinity });
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = /* @__PURE__ */ new Set();
   rl.on("line", (line) => {
     const trimmed = line.trim();
@@ -19199,10 +19115,6 @@ async function runMcpServer() {
     const p = (async () => {
       const batch = Array.isArray(msg) ? msg : [msg];
       for (const m of batch) {
-        if (m && m.method === void 0 && m.id != null) {
-          confirmation.response(m);
-          continue;
-        }
         const res = await handleMcpMessage(m);
         if (res) send(res);
       }
@@ -19211,7 +19123,6 @@ async function runMcpServer() {
     p.finally(() => pending.delete(p));
   });
   await new Promise((resolve6) => rl.on("close", resolve6));
-  confirmation.cancel();
   await Promise.allSettled([...pending]);
 }
 

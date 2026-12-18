@@ -52,10 +52,8 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
   let receiptValue = 50000n;
   let missingReceipts = 0;
   const sign = vi.fn(agent.signTypedData);
-  const confirm = vi.fn(async (_prompt: string) => true);
   const ctx = (flags = {}) => {
     const c = testContext(home, { ...agent, signTypedData: sign }, flags);
-    c.confirm = confirm;
     const request = async (id: number, method: string, params: any[] = []) => {
       expect(id).toBe(chainId);
       if (method === "eth_blockNumber") return "0x100";
@@ -76,7 +74,7 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
     if (!("quote" in data)) throw new Error("expected a preview");
     return data.quote;
   };
-  return { ctx, input, quote, home, sign, probe, confirm, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
+  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
     logs = [
       { address: token, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
       { address: token, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
@@ -189,7 +187,9 @@ it("pays alone inside the human-set limits and needs the human above them, witho
   f.receiptAmount(60000n);
   const result = await pay(f.ctx({ ...approved, yes: true }), { ...input, quote: (over.data as { quote: string }).quote }, get);
   expect(result.data).toMatchObject({ settled: true, delivery: "delivered" });
-  expect(readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ decision: "approval", hostConfirmed: true });
+  const approvedLine = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
+  expect(approvedLine).toMatchObject({ action: "x402 pay", decision: "approval" });
+  expect(approvedLine.approval).toBeUndefined();
   expect(readFileSync(paths.policy(f.home), "utf8")).toBe(policyBefore);
   // the approved payment counted (0.05 + 0.06 > 0.10): the next autonomous one is outside the monthly budget
   f.receiptAmount(50000n);
@@ -319,7 +319,6 @@ it("shows the public query only during confirmation and keeps it out of persiste
   await pay(f.ctx(approved), { ...input, quote: (data as { quote: string }).quote }, get);
   const audit = readFileSync(paths.audit(f.home), "utf8");
   expect(audit).not.toContain("berlin");
-  expect(f.confirm.mock.calls[0][0]).toContain(shown);
   expect(audit).not.toContain(approved.approval);
 });
 
@@ -371,18 +370,23 @@ it("never reports a delivery as settled when the receipt shows another authoriza
   expect(lessPaid.data).toMatchObject({ settled: "unconfirmed" });
 });
 
-it("rejects tool-supplied approval without a host decision, or on refusal", async () => {
+it("pays above the limits with the human's approval relayed in chat alone, no terminal or MCP prompt", async () => {
   const f = await fixture();
-  const input = { ...f.input, quote: await f.quote() };
-  const ctx = f.ctx(approved);
-  ctx.confirm = undefined;
-  await expect(pay(ctx, input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-  f.confirm.mockResolvedValueOnce(false);
-  await expect(pay(f.ctx(approved), input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-  expect(f.confirm).toHaveBeenCalledOnce();
-  expect(f.confirm.mock.calls[0][0]).toContain(to);
+  const quote = await f.quote();
+  // no approval words: nothing is signed or reserved
+  await expect(pay(f.ctx({ yes: false }), { ...f.input, quote }, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
   expect(f.sign).not.toHaveBeenCalled();
   expect(existsSync(join(f.home, "x402"))).toBe(false);
+  // a chat-only host relays the human's words as --approval; nothing else is asked
+  const get = async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "chat", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  const policyBefore = readFileSync(paths.policy(f.home), "utf8");
+  expect((await pay(f.ctx(approved), { ...f.input, quote }, get)).data).toMatchObject({ settled: true, withinLimits: false });
+  expect(readFileSync(paths.policy(f.home), "utf8")).toBe(policyBefore);
+  expect(f.sign).toHaveBeenCalledOnce();
 });
 
 it("persists a confirmed payment when delivery fails after the headers, then checks the nonce read-only", async () => {

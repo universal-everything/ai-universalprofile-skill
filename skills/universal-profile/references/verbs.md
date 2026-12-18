@@ -1970,7 +1970,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. For exceptions, use --dry-run, --quote and --approval with interactive host confirmation. Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**

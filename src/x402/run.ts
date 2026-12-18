@@ -126,12 +126,10 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const hash = hashTypedData(typed);
   const { nonce, validBefore } = typed.message;
   const record = { ...summary, nonce, validBefore: String(validBefore), hash };
-  // Bind the independent host prompt to the same fields as the preview. Keep the
-  // full URL out of the audit log and out of the authorization journal.
+  // Inside both limits --yes passes (policy path); above them only the human's approval, relayed in chat
+  // (--approval), lets this one payment through. Keep the full URL out of the audit log and the journal.
   const { resource, ...auditSummary } = record;
-  const prompt = "Confirm one USDC payment? The seller can collect even if delivery fails.\n" +
-    JSON.stringify({ ...summary, reason: outside }, null, 2);
-  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, prompt, outside });
+  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, outside });
   const fromBlock = await ctx.rpc.request<Hex>(chainId, "eth_blockNumber", []);
   if (!/^0x[0-9a-f]{1,16}$/i.test(fromBlock)) throw new UpError("RPC_UNAVAILABLE", "cannot locate the current block");
   if (monthUTC() !== month || (args.quote !== undefined && now() - issued > 300) || BigInt(now() + 6) >= validBefore) {

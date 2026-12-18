@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d193fd75bc0f (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 8769d5af3741 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s14, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -435,8 +435,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const { nonce, validBefore } = typed.message;
   const record = { ...summary, nonce, validBefore: String(validBefore), hash };
   const { resource, ...auditSummary } = record;
-  const prompt = "Confirm one USDC payment? The seller can collect even if delivery fails.\n" + JSON.stringify({ ...summary, reason: outside }, null, 2);
-  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, prompt, outside });
+  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, outside });
   const fromBlock = await ctx.rpc.request(chainId, "eth_blockNumber", []);
   if (!/^0x[0-9a-f]{1,16}$/i.test(fromBlock)) throw new UpError4("RPC_UNAVAILABLE", "cannot locate the current block");
   if (monthUTC() !== month || args.quote !== void 0 && now() - issued > 300 || BigInt(now() + 6) >= validBefore) {

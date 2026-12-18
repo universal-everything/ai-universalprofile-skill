@@ -232,9 +232,7 @@ export interface ConsentRequest {
   /** Set when the action exceeds a limit the human set for this verb (e.g. the x402 budget): --yes is then
    *  refused with this reason and only the human's --approval lets this one action through. */
   outside?: string;
-  /** A host-side decision, independent of tool arguments, for a human override. */
-  prompt?: string;
-  /** A minimal alternative to the preview for persistent logs. */
+  /** Replaces the preview in the audit log (and omits the approval text there), e.g. for x402 pay. */
   auditSummary?: Record<string, unknown>;
 }
 
@@ -272,7 +270,6 @@ export interface VerbContext {
    */
   signer(chainId?: number): Promise<Signer>;
   /** Throws CONSENT_REQUIRED (with the confirmation block) unless policy/flags allow the action. */
-  confirm?: (message: string) => Promise<boolean>;
   consent(req: ConsentRequest): Promise<void>;
   /** Resolve chain from args/flags/config default. */
   chainId(arg?: string | number): number;

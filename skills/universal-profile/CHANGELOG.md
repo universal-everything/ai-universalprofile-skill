@@ -12,7 +12,7 @@ All notable changes to the Universal Profile Agent Skill. Versions follow Semant
 
 ### Changed
 - Separate settlement and delivery outcomes. Keep delivered bodies private by default and report `X402_DELIVERY_FAILED` even if settlement succeeded. Check the nonce before authorizing a new purchase.
-- Verify x402 budget grants, one-off approvals and generic EIP-3009 authorizations through a terminal or MCP confirmation. Reject credential-like URLs before contacting the merchant.
+- x402 approvals stay in chat: a purchase above the limits needs the human's `--approval` for that one payment, and an x402 budget is set with `up policy set` and their approval. No terminal or MCP prompt is required, so chat-only hosts work. Reject credential-like URLs before contacting the merchant.
 - Verified one deployed profile payment on Base Sepolia through the public x402 test facilitator with a local HTTPS merchant.
 - `build/publish-main.mjs` signs the publish commit (`git commit-tree -S`) when the git config has `commit.gpgsign`, and replaces an unsigned `publish/vX.Y.Z` commit instead of reusing it.
 

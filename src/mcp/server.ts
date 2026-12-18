@@ -3,7 +3,6 @@
 // tools/list, tools/call, resources/list, resources/read (bundled references).
 // Each verb is one tool named up_<verb_words>. Tool results carry the same JSON
 // payload as the CLI (structuredContent + text), plus generated media paths.
-import { confirmations } from "./confirmation.ts";
 import { createInterface } from "node:readline";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -53,8 +52,6 @@ function referenceFiles(): { uri: string; name: string; path: string }[] {
   return out;
 }
 
-const confirmation = confirmations(send);
-
 export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
   const { id, method, params } = msg ?? {};
   const isRequest = id !== undefined && id !== null;
@@ -63,7 +60,6 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
   try {
     switch (method) {
       case "initialize": {
-        confirmation.initialize(params?.protocolVersion, params?.capabilities?.elicitation);
         const requested = params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
         return ok({
@@ -77,10 +73,7 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
       case "notifications/initialized":
         return undefined;
       case "notifications/cancelled":
-        if (params?.requestId !== undefined) {
-          confirmation.cancel(params.requestId);
-          cancelled.add(params.requestId);
-        }
+        if (params?.requestId !== undefined) cancelled.add(params.requestId);
         return undefined;
       case "ping":
         return ok({});
@@ -101,7 +94,7 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
-            const ctx = createContext({ confirm: (message) => confirmation.ask(id, message), flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
+            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
             await preloadConfig(ctx);
             return v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
               // re-read the config inside the lock: another command may have switched keys meanwhile
@@ -154,10 +147,6 @@ export async function runMcpServer(): Promise<void> {
     const p = (async () => {
       const batch = Array.isArray(msg) ? msg : [msg];
       for (const m of batch) {
-        if (m && m.method === undefined && m.id != null) {
-          confirmation.response(m);
-          continue;
-        }
         const res = await handleMcpMessage(m);
         if (res) send(res);
       }
@@ -166,6 +155,5 @@ export async function runMcpServer(): Promise<void> {
     p.finally(() => pending.delete(p));
   });
   await new Promise<void>((resolve) => rl.on("close", resolve));
-  confirmation.cancel();
   await Promise.allSettled([...pending]);
 }

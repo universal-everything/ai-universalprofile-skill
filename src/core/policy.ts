@@ -131,7 +131,7 @@ export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: bo
   return { ok: true };
 }
 
-export async function requireConsent(home: string, flags: Flags, req: ConsentRequest, confirm?: (message: string) => Promise<boolean>): Promise<void> {
+export async function requireConsent(home: string, flags: Flags, req: ConsentRequest): Promise<void> {
   if (req.risk === "local" || req.risk === "read") return;
   if (flags.dryRun) return; // caller must not send in dry-run mode
   const policy = await loadPolicy(home);
@@ -140,15 +140,8 @@ export async function requireConsent(home: string, flags: Flags, req: ConsentReq
   // secret (key lifecycle), trust configuration and policy changes always need the human; admin needs the human unless delegated.
   const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || (req.risk === "admin" && !policy.allowAdmin);
   let decision: "approval" | "policy" | undefined;
-  if (flags.approval && flags.approval.trim().length >= 3) {
-    // Words supplied by a tool caller are not a second channel. A host must confirm this exact action.
-    if (req.prompt && !(await confirm?.(req.prompt))) {
-      throw new UpError("CONSENT_REQUIRED", "the host did not confirm this action", {
-        hint: "use an interactive terminal or a trusted MCP client supporting form elicitation",
-      });
-    }
-    decision = "approval";
-  } else if (!needsHuman && flags.yes) {
+  if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
+  else if (!needsHuman && flags.yes) {
     const verdict = policyAllows(policy, req);
     if (!verdict.ok) {
       throw new UpError("POLICY_DENIED", `outside the delegated policy: ${verdict.reason}`, {
@@ -173,9 +166,11 @@ export async function requireConsent(home: string, flags: Flags, req: ConsentReq
     });
   }
   await ensureDir(home);
-  const logged = req.auditSummary ? { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : block;
-  const line = toJson({ at: new Date().toISOString(), decision, approval: req.prompt ? undefined : flags.approval,
-    ...(req.prompt && decision === "approval" ? { hostConfirmed: true } : {}), ...logged }, false) + "\n";
+  // A verb with an audit summary (x402 pay) keeps the resource URL and the free-form approval text out of the
+  // persistent log: `decision: "approval"` records that the human's words were given.
+  const line = toJson(req.auditSummary
+    ? { at: new Date().toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary }
+    : { at: new Date().toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
   (await import("./secret-guard.ts")).assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths.audit(home), line, { mode: 0o600 });
 }

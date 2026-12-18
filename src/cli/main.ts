@@ -1,5 +1,4 @@
 // CLI: `up <verb words> [positionals] [--options]`.
-import { createInterface } from "node:readline/promises";
 import { parseArgv } from "../core/args.ts";
 import { allVerbs, coerceArgs, didYouMean, GLOBAL_PARAMS, matchVerb } from "../core/verbs.ts";
 import { createContext, preloadConfig } from "../core/context.ts";
@@ -8,7 +7,7 @@ import { renderError, renderResult } from "../core/output.ts";
 import { UpError, asUpError } from "../core/errors.ts";
 import type { VerbDef } from "../core/types.ts";
 import { VERSION } from "../version.ts";
-import { containsSecret, guardOutput, safeWords } from "../core/secret-guard.ts";
+import { guardOutput, safeWords } from "../core/secret-guard.ts";
 
 function helpFor(v: VerbDef): string {
   const pos = v.params.filter((p) => p.positional !== undefined).sort((a, b) => a.positional! - b.positional!);
@@ -33,16 +32,6 @@ function overview(): string {
     lines.push("");
   }
   return lines.join("\n");
-}
-
-async function confirm(message: string) {
-  if (!process.stdin.isTTY || !process.stderr.isTTY || containsSecret(message)) return false;
-  const input = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const reply = await input.question(message + "\nType APPROVE to confirm this action: ", { signal: AbortSignal.timeout(90_000) });
-    return reply === "APPROVE";
-  } catch { return false; }
-  finally { input.close(); }
 }
 
 export async function runCli(argv: string[]): Promise<number> {
@@ -88,7 +77,6 @@ export async function runCli(argv: string[]): Promise<number> {
     });
     const args = coerceArgs(verb, raw);
     const ctx = createContext({
-      confirm,
       flags: { json, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile },
       log: (msg) => process.stderr.write(`· ${guardOutput(msg, false)}\n`),
     });

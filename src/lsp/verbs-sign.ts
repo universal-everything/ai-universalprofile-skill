@@ -176,11 +176,7 @@ async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "message
     warnings: warnings.length ? warnings : undefined,
   };
   const verifyingContract = td && (td.domain as any)?.verifyingContract ? getAddress((td.domain as any).verifyingContract) : undefined;
-  // The generic signer is also capable of moving USDC independently of the x402 ledger.
-  const prompt = td && /^(TransferWithAuthorization|ReceiveWithAuthorization)$/.test(td.primaryType)
-    ? "Sign an EIP-3009 transfer outside the x402 budget? Review the signer, token, amount and recipient.\n" +
-      JSON.stringify(summary, (_key, value) => typeof value === "bigint" ? String(value) : value, 2) : undefined;
-  await ctx.consent({ verb: `sign ${kind}`, prompt, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
+  await ctx.consent({ verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message!) : await signer.signTypedData(td!);
   let verification: unknown;

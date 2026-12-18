@@ -115,7 +115,7 @@ Anything that spends or changes permissions follows the limits you set; outside 
 - **Be social:** follow and unfollow profiles, and read followers ([LSP26](https://github.com/lukso-network/LIPs/blob/main/LSPs/LSP-26-FollowerSystem.md)).
 - **Choose how to execute:** directly through the Key Manager, directly on the account, via relayers (gasless), or via ERC-4337.
 
-**Paying an API with x402** requires a deployed, funded profile, a controller with `SIGN` and a facilitator accepting ERC-1271. The [payment guide](references/protocols.md#x402-http-payments) covers public HTTPS GETs in native USDC on Base and Base Sepolia. Set per-payment and monthly limits to delegate purchases. Both start at zero and apply only to `x402 pay`. Exceptions need your confirmation through a trusted host. Use `x402 status` to check a purchase without paying again. Native LUKSO settlement remains outside this command.
+**Paying an API with x402** requires a deployed, funded profile, a controller with `SIGN` and a facilitator accepting ERC-1271. The [payment guide](references/protocols.md#x402-http-payments) covers public HTTPS GETs in native USDC on Base and Base Sepolia. Set per-payment and monthly limits to delegate purchases. Both start at zero and apply only to `x402 pay`. Anything above them needs your approval in chat for that one payment. Use `x402 status` to check a purchase without paying again. Native LUKSO settlement remains outside this command.
 
 The skill has 118 commands in total. Each is both a CLI command and an MCP tool. Full reference: [`references/verbs.md`](references/verbs.md).
 
