@@ -148,6 +148,21 @@ describe("profile metadata set", () => {
     expect(r.text).toMatch(/DRY RUN — nothing uploaded, signed or sent/);
     expect(ipfs.uploads).toHaveLength(0);
     expect(await h.request("eth_getTransactionCount", [signer.address, "latest"])).toBe(nonce);
+    // D8 HIGH-4: outside the limits, the preview itself issues the code (the consent comes before the dry-run return)
+    const { existsSync: ex, readFileSync: rd, writeFileSync: wr, rmSync } = await import("node:fs");
+    const { join: j } = await import("node:path");
+    const pf = j(home, "policy.json");
+    const before = ex(pf) ? rd(pf, "utf8") : undefined;
+    wr(pf, JSON.stringify({ chains: [] }));
+    try {
+      const pctx = testContext(home, signer, { dryRun: true, yes: false });
+      await run(pctx, "profile metadata set", inputs());
+      const offer = pctx.issuedApprovals!()[0];
+      expect(offer?.kind).toBe("action");
+    } finally {
+      if (before === undefined) rmSync(pf);
+      else wr(pf, before);
+    }
     expect(await lsp3Raw()).toBe("0x");
   });
 

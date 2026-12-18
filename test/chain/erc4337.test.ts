@@ -125,7 +125,8 @@ const testKmTransport: ExecTransport = {
         ? encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [BigInt(calls[0].operation), calls[0].to, calls[0].value, calls[0].data] })
         : encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [calls.map((c) => BigInt(c.operation)), calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data)] }));
     const verb = (req as any).verb ?? "exec send";
-    await ctx.consent({ verb, risk: (req as any).risk ?? "write", chainId: req.chainId, summary: { path: "km (test)", description: req.description } });
+    // the request shape of the real transports (exec/common.ts consentForRequest): profile, calls, or the raw payload
+    await ctx.consent({ verb, risk: (req as any).risk ?? "write", chainId: req.chainId, profile: req.profile, calls: calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })), ...(req.payload ? { body: { payload: req.payload.toLowerCase() } } : {}), summary: { path: "km (test)", description: req.description } });
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: km, data: encodeFunctionData({ abi: KM_ABI, functionName: "execute", args: [payload] }) });
     return { path: "km", chainId: req.chainId, profile: req.profile, keyManager: km, gasPayer: signer.address, status: tx.status === "dry-run" ? "dry-run" : "success", txHash: tx.hash, blockNumber: tx.blockNumber, confirmation: {} };
   },
@@ -639,6 +640,13 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     const w2 = await previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
     expect(w2.offer.say).toMatch(/withdraw the profile's EntryPoint deposit to another address/);
     expect(await balance(h, stranger)).toBe(parseEther("0.01"));
+
+    // D8 HIGH-1 guard: the signer is part of the digest; a code previewed with one key passes no other key
+    const otherKey = testSigner();
+    const depBeforeGuard = await depositOf(ctx, LOCAL_CHAIN_ID, A.up);
+    await expect(previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger }, {}, { realSigner: otherKey })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await expect(previewThenApprove(home, agent, "account 4337 deposit", { chain, profile: A.up, amount: "0.01 ether", from: "controller" }, {}, { realSigner: otherKey })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(depBeforeGuard);
   });
 
   describe("through a bundler (ERC-7769 stub)", () => {

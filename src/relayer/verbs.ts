@@ -60,19 +60,7 @@ defineVerb({
     const warnings: string[] = [];
     if (!known) warnings.push(unknownRelayerWarning(url.host));
     if (shadows.length) warnings.push(`the name ${name} hides the skill's bundled relayer ${shadows.join(", ")}: this host is used instead`);
-    await ctx.consent({
-      verb: "relayer add",
-      risk: "config",
-      summary: {
-        effect: `send the profile's relay calls through ${url.host}${a.chains?.length ? ` on chain(s) ${(a.chains as string[]).join(", ")}` : ""}; a configured relayer is used before the bundled ones`,
-        relayer: name,
-        host: url.host,
-        bundled: known,
-        ...(replaces.length ? { replaces } : {}),
-        ...(shadows.length ? { shadowsBundled: shadows } : {}),
-        ...(known ? {} : { warning: unknownRelayerWarning(url.host) }),
-      },
-    });
+    // the chains are resolved (capability document) BEFORE the consent, so the code binds the chain set it names
     const draft = { name, baseUrl, chainIds: [] as number[], profile };
     const caps = await getCapabilities(ctx, { ...draft, chainIds: [0] }, { refresh: true });
     let chainIds: number[];
@@ -86,6 +74,21 @@ defineVerb({
     }
     if (caps.legacy && chainIds.length > 1) warnings.push("legacy relayer (no capability document): one base URL normally serves exactly one chain");
     if (profile === "lukso-live") warnings.push("LUKSO's live relayer only serves registered profiles; quota checks need a LUKSO account (JWT), which this skill does not use");
+    await ctx.consent({
+      verb: "relayer add",
+      risk: "config",
+      body: { name, baseUrl, chainIds: [...chainIds].sort((x, y) => x - y), profile },
+      summary: {
+        effect: `send the profile's relay calls through ${url.host} on chain(s) ${chainIds.join(", ")}; a configured relayer is used before the bundled ones`,
+        relayer: name,
+        host: url.host,
+        chains: chainIds,
+        bundled: known,
+        ...(replaces.length ? { replaces } : {}),
+        ...(shadows.length ? { shadowsBundled: shadows } : {}),
+        ...(known ? {} : { warning: unknownRelayerWarning(url.host) }),
+      },
+    });
     const entry = { name, baseUrl, chainIds, profile };
     if (ctx.flags.dryRun) return { data: { relayer: entry, capabilities: caps, dryRun: true }, text: `Dry run: relayer ${name} (${url.host}) would be saved for chain(s) ${chainIds.join(", ")}`, warnings };
     cfg.relayers = [...(cfg.relayers ?? []).filter((r) => r.name !== name), entry];

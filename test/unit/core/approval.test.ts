@@ -265,3 +265,29 @@ describe("design-review fixes (D8)", () => {
     expect((await issueCode(home, send({ feeCeiling: 10n ** 16n }))).say).toContain(`fee ceiling ${10n ** 16n} wei`);
   });
 });
+
+describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan", () => {
+  it("stepsOf: same chain and profile, the plan's calls or payload, and the relay window the plan named", async () => {
+    const { stepsOf } = await import("../../../src/core/context.ts");
+    const call = { to: TO, value: 1n, data: "0xb760faf9" as const, operation: 0 };
+    const top: ConsentRequest = { verb: "account 4337 enable", risk: "admin", chainId: 42, profile: PROFILE, summary: {}, calls: [call], body: { payload: "0xABCD" } };
+    const covers = stepsOf(top);
+    expect(covers({ verb: "account 4337 deposit", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call] })).toBe(true);
+    expect(covers({ verb: "account 4337 enable", risk: "admin", chainId: 42, profile: PROFILE, summary: {}, calls: [], body: { payload: "0xabcd" } })).toBe(true);
+    expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [{ ...call, value: 2n }] })).toBe(false);
+    expect(covers({ verb: "x", risk: "write", chainId: 1, profile: PROFILE, summary: {}, calls: [call] })).toBe(false);
+    expect(covers({ verb: "x", risk: "write", chainId: 42, profile: OTHER, summary: {}, calls: [call] })).toBe(false);
+    expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: "unlimited" })).toBe(false);
+    expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {} })).toBe(false);
+    const relayed = stepsOf({ ...top, relayValidity: 660n });
+    expect(relayed({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: 660 })).toBe(true);
+    expect(relayed({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: 7200n })).toBe(false);
+  });
+
+  it("the default relay window constant matches what relay.ts signs (validityWindow(now, 600))", async () => {
+    const { DEFAULT_RELAY_WINDOW } = await import("../../../src/core/context.ts");
+    const { decodeValidityTimestamps, validityWindow } = await import("../../../src/lsp/lsp25.ts");
+    const v = decodeValidityTimestamps(validityWindow(1_800_000_000n, 600));
+    expect(v.end - v.start).toBe(DEFAULT_RELAY_WINDOW);
+  });
+});

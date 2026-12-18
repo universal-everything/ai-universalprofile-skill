@@ -121,6 +121,24 @@ describe("decodedPermissions property names (finding 1)", () => {
     scanHome(h);
   });
 
+  it("D8 HIGH-1 guard: a KEYSTORE code for one backup file never imports a changed file at the same path", async () => {
+    const { previewThenApprove } = await import("../../support/context.ts");
+    const r = await run("backup export", {}, { approval: APPROVAL });
+    const original = readFileSync(r.data.path, "utf8");
+    const file = writeTemp("swap.json", JSON.parse(original));
+    const password = r.data.password;
+    clearSecretsForTests();
+    const h = fresh();
+    // the same keys and profiles, other bytes (another SHA-256): the code previewed for the first file does not pass
+    const swapped = previewThenApprove(h, undefined, "backup import", { path: file, password, offline: true, "all-keys": true }, {}, { between: () => writeFileSync(file, JSON.stringify(JSON.parse(original), undefined, 4)) });
+    await expect(swapped).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    // unchanged, the preview's code restores it
+    clearSecretsForTests();
+    const ok = await previewThenApprove(fresh(), undefined, "backup import", { path: file, password, offline: true, "all-keys": true });
+    expect(ok.offer.kind).toBe("KEYSTORE");
+    expect((ok.result.data as any).restored).toBe(true);
+  });
+
   it("a plain-text file: the keys are loaded, and still no name reaches any output", async () => {
     const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
     const file = writeTemp("crafted-plain.json", crafted(JSON.parse(readFileSync(r.data.path, "utf8"))));

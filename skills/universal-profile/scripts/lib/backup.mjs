@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 65fa0bbc7929 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 6ba09c2d2cae (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s14, $s15, $s16, $s20, $s24, $s25, $s27, $s28, $s29, $s32, $s33, $s34, $s35, $s36 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1247,7 +1247,8 @@ async function runExport(ctx, a) {
       warnings
     };
     assertNoKeyMaterial("the export confirmation", summary);
-    await ctx.consent({ verb: "backup export", risk: "secret", summary });
+    const lower = (xs) => xs.map((x) => x.toLowerCase());
+    await ctx.consent({ verb: "backup export", risk: "secret", summary, body: { mode, legacy, dest: a.path?.trim() ? dest : "backups folder (default name)", profiles: lower(profiles), keys: lower(built.keys.map((k) => k.address)), chains: built.chains } });
   }
   if (ctx.flags.dryRun) {
     return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...iterations !== void 0 ? { iterations, legacy, kdf } : {}, appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
@@ -1525,7 +1526,7 @@ async function runImport(ctx, a) {
     ...offline ? { warning: "the check on the networks is skipped: whether the backup's keys control the profiles is not confirmed" } : {}
   };
   assertNoKeyMaterial("the import confirmation", summary);
-  await ctx.consent({ verb: "backup import", risk: "secret", summary });
+  await ctx.consent({ verb: "backup import", risk: "secret", summary, body: { sha256: f.sha256, keys: keysToRestore.map((k) => k.address.toLowerCase()), profiles: chosen.map((x) => x.account.address.toLowerCase()), keyStore: backend?.id ?? null, activeKey: activeAddress?.toLowerCase() ?? null, offline } });
   if (ctx.flags.dryRun) return { data: { dryRun: true, ...plan }, text: `Dry run: ${plural(chosen.length, "profile", "profiles")} and ${plural(keysToRestore.length, "key", "keys")} would be restored from ${plan.file}.` };
   const keyResults = keysToRestore.length ? await restoreKeys(ctx, keysToRestore, backend, opened.parsed.backupDate, known, activeAddress) : [];
   const restoredKeys = keyResults.filter((r) => r.status === "restored").map((r) => r.address);

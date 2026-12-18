@@ -335,7 +335,7 @@ defineVerb({
     if (a.out !== undefined) {
       const file = await assertSafeOutputPath(String(a.out), { home: ctx.home, what: "manifest export" });
       // writing a file is a state change: --yes within the policy or the human's approval, with an audit line
-      await ctx.consent({ verb: "account manifest export", risk: "write", summary: { effect: "write the deployment manifest (public data) to a new file", profile, file } });
+      await ctx.consent({ verb: "account manifest export", risk: "write", profile, body: { file }, summary: { effect: "write the deployment manifest (public data) to a new file", profile, file } });
       if (ctx.flags.dryRun) return { data: { dryRun: true, file, profile }, text: `Dry run: the manifest would be written to ${file}` };
       const written = await writeNewFileExclusive(file, toJson(m) + "\n");
       return { data: { file, profile }, text: `manifest written to ${file}`, ...(written.warning ? { warnings: [written.warning] } : {}) };

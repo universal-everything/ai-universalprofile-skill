@@ -373,7 +373,7 @@ defineVerb({
     }
     const confirmation = { actor: profile, chainId, action: "accept ownership (LSP14 step 2/2)", pendingOwner: pending, route, gasPayer: `controller EOA ${signer.address}`, entry: { to, calldata: data } };
     await simulate(ctx, { chainId, from: signer.address, to, data });
-    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10) as Hex });
+    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, profile, signer: signer.address, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10) as Hex, calls: [{ to, value: 0n, data }] });
     const tx = await sendTx(ctx, signer, { chainId, to, data });
     const owner = tx.status === "success" ? getAddress(await tryRead<Address>(ctx, chainId, profile, UP_ABI, "owner") ?? zeroAddress) : undefined;
     return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };

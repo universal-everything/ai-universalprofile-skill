@@ -453,6 +453,8 @@ export const keyBackupVerb = defineVerb({
     await ctx.consent({
       verb: "key backup",
       risk: "secret",
+      signer: c.address,
+      body: { key: c.address.toLowerCase(), backend: c.backend, file },
       summary: {
         effect: "write an encrypted copy of the controller key to a file",
         controller: c.address,
@@ -501,6 +503,8 @@ export const keyNewCandidateVerb = defineVerb({
     await ctx.consent({
       verb: "key new-candidate",
       risk: "secret",
+      signer: c.address,
+      body: { backend: c.backend },
       summary: {
         effect: "create an additional controller key (not used until activated)",
         activeController: c.address,
@@ -569,6 +573,7 @@ export const keyActivateVerb = defineVerb({
     await ctx.consent({
       verb: "key activate",
       risk: "secret",
+      body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId },
       summary: {
         effect: "switch the agent's active (default) controller key",
         from: current?.address ?? null,
@@ -644,6 +649,7 @@ async function activateForChain(ctx: VerbContext, args: Record<string, any>, add
     verb: "key activate",
     risk: "secret",
     chainId,
+    body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId, toDefault },
     summary: {
       effect: toDefault ? `use the default key again on ${where}` : `use ${address} as the agent's key on ${where} only`,
       chain: where,

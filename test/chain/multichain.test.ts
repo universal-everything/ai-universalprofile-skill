@@ -283,6 +283,24 @@ describe("EIP-712 typed data is signed with the key of the chain it names (domai
   });
 });
 
+describe("D8 HIGH-1 guard: relayer add binds the chain set it resolved", () => {
+  it("a CONFIG code previewed for the chains a relayer listed does not register it for more chains", async () => {
+    const supported = [B];
+    const r = await startMockRelayer({ request: hB.request, chainId: B, relayerAccount: hB.accounts[1], chainIdRequired: true, supportedChainIds: supported });
+    try {
+      const between = () => void supported.push(A); // the relayer's capability document now lists one more chain
+      await expect(previewThenApprove(home, undefined, "relayer add", { url: r.url, name: "guard-relayer" }, {}, { between })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+      const relayers = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).relayers ?? [];
+      expect(relayers.some((x: { name: string }) => x.name === "guard-relayer")).toBe(false);
+      const ok = await previewThenApprove(home, undefined, "relayer add", { url: r.url, name: "guard-relayer" });
+      expect(ok.offer.say).toMatch(new RegExp(`on chain\\(s\\) (${A}, ${B}|${B}, ${A})`));
+      await run(testContext(home, undefined, { approval: "the human approves" }), "relayer remove", { name: "guard-relayer" });
+    } finally {
+      await r.close();
+    }
+  });
+});
+
 describe("a different address on one chain: profile link", () => {
   let other: Address;
 
@@ -298,6 +316,14 @@ describe("a different address on one chain: profile link", () => {
     await savePolicy(home, DEFAULT_POLICY);
     await expect(run(ctx, "profile link", { address: other })).rejects.toMatchObject({ code: "BAD_ARGS" });
     await expect(run(ctx, "profile link", { address: hB.accounts[7], chain: String(B) })).rejects.toMatchObject({ code: "NOT_DEPLOYED" });
+    // D8 HIGH-1 guard: the profile is bound; a code previewed for the default profile does not link another one when
+    // the default changes between the preview and the real call
+    const cfgFile = join(home, "config.json");
+    const cfgBefore = readFileSync(cfgFile, "utf8");
+    await expect(
+      previewThenApprove(home, undefined, "profile link", { address: other, chain: String(B) }, {}, { between: () => writeFileSync(cfgFile, JSON.stringify({ ...JSON.parse(cfgBefore), defaultProfile: hB.accounts[5] })) }),
+    ).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    writeFileSync(cfgFile, cfgBefore);
     // 2.0.0: preview → one CONFIG code → the real link, in fresh contexts a minute apart
     const { offer, result: l } = await previewThenApprove(home, undefined, "profile link", { address: other, chain: String(B) });
     expect(offer).toMatchObject({ kind: "CONFIG", reply: expect.stringMatching(/^CONFIG /) });

@@ -86,7 +86,7 @@ export function decideFor(home: string, flags: Partial<Flags> & { approval?: str
  * the CLI's), then — a minute later — the real call in a fresh context with only the reply the human typed.
  * Proves the preview's digest matches the real call and that one code finishes the whole verb.
  */
-export async function previewThenApprove(home: string, signer: Signer | undefined, name: string, raw: Record<string, unknown>, flags: Partial<Flags> = {}) {
+export async function previewThenApprove(home: string, signer: Signer | undefined, name: string, raw: Record<string, unknown>, flags: Partial<Flags> = {}, opts: { between?: () => unknown; realSigner?: Signer } = {}) {
   const { getVerb, coerceArgs } = await import("../../src/core/verbs.ts");
   const { setApprovalClock } = await import("../../src/core/approval.ts");
   const v = getVerb(name)!;
@@ -95,9 +95,11 @@ export async function previewThenApprove(home: string, signer: Signer | undefine
   const preview = await v.run(pre, args);
   const offer = pre.issuedApprovals!()[0];
   if (!offer) throw new Error(`${name}: the preview issued no code`);
+  // the guard tests change something between the preview and the real call (file, default profile, signer, chain set)
+  await opts.between?.();
   setApprovalClock(() => Date.now() + 61_000);
   try {
-    const real = testContext(home, signer, { ...flags, dryRun: false, yes: false, approval: offer.reply, args });
+    const real = testContext(home, opts.realSigner ?? signer, { ...flags, dryRun: false, yes: false, approval: offer.reply, args });
     return { preview, offer, result: await v.run(real, args) };
   } finally {
     setApprovalClock();

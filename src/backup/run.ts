@@ -143,7 +143,10 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
       warnings,
     };
     assertNoKeyMaterial("the export confirmation", summary); // it is shown, and written to the audit log
-    await ctx.consent({ verb: "backup export", risk: "secret", summary });
+    // bound: what the file will hold (keys, profiles, chains), its lock and where it goes (a given path resolved; the
+    // default name is time-stamped, so only "the backups folder" is bound for it)
+    const lower = (xs: readonly string[]) => xs.map((x) => x.toLowerCase());
+    await ctx.consent({ verb: "backup export", risk: "secret", summary, body: { mode, legacy, dest: a.path?.trim() ? dest : "backups folder (default name)", profiles: lower(profiles), keys: lower(built.keys.map((k) => k.address)), chains: built.chains } });
   }
   if (ctx.flags.dryRun) {
     return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...(iterations !== undefined ? { iterations, legacy, kdf } : {}), appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
@@ -468,7 +471,8 @@ export async function runImport(ctx: VerbContext, a: Record<string, any>): Promi
     ...(offline ? { warning: "the check on the networks is skipped: whether the backup's keys control the profiles is not confirmed" } : {}),
   };
   assertNoKeyMaterial("the import confirmation", summary); // it is shown, and written to the audit log
-  await ctx.consent({ verb: "backup import", risk: "secret", summary });
+  // bound: the file's SHA-256 and what it restores (keys, profiles), into which store, which key becomes active
+  await ctx.consent({ verb: "backup import", risk: "secret", summary, body: { sha256: f.sha256, keys: keysToRestore.map((k) => k.address.toLowerCase()), profiles: chosen.map((x) => x.account.address.toLowerCase()), keyStore: backend?.id ?? null, activeKey: activeAddress?.toLowerCase() ?? null, offline } });
   if (ctx.flags.dryRun) return { data: { dryRun: true, ...plan }, text: `Dry run: ${plural(chosen.length, "profile", "profiles")} and ${plural(keysToRestore.length, "key", "keys")} would be restored from ${plan.file}.` };
 
   const keyResults: KeyResult[] = keysToRestore.length ? await restoreKeys(ctx, keysToRestore, backend, opened.parsed.backupDate, known, activeAddress) : [];

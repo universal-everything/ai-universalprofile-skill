@@ -1,7 +1,7 @@
 // Builds the VerbContext handed to every verb.
 import { getAddress, isAddress, type Address } from "viem";
 import { readFileSync, existsSync } from "node:fs";
-import type { ApprovalOffer, ConsentRequest, Decision, Flags, UpConfig, VerbContext } from "./types.ts";
+import type { ApprovalOffer, ConsentCall, ConsentRequest, Decision, Flags, UpConfig, VerbContext } from "./types.ts";
 import { upHome, paths, readJsonStrict, writeJsonWithBackup, ensureDir, isJsonObject } from "./home.ts";
 import { withLock } from "./lock.ts";
 import { UpError } from "./errors.ts";
@@ -227,12 +227,38 @@ export function humanRequired(ctx: VerbContext, reason: string): VerbContext {
  * The context for the steps of one action the human already approved (decision via code or host): the steps
  * listed in that confirmation (e.g. the transactions of 4337 enable) do not ask again, so one code covers one
  * confirmed plan. A preview's steps do not issue codes of their own. Policy decisions are not carried over.
+ * `covers` says which inner requests are steps of the plan (stepsOf); anything else asks again.
  */
-export function withinApproved(ctx: VerbContext, d: Decision, covers: (req: ConsentRequest) => boolean = () => true): VerbContext {
+export function withinApproved(ctx: VerbContext, d: Decision, covers: (req: ConsentRequest) => boolean): VerbContext {
   if (d.via === "policy") return ctx;
   return Object.create(ctx, {
     consent: { value: async (req: ConsentRequest) => (covers(req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req)) },
   });
+}
+
+/** The relay window a relayed step binds with the default validity (relay.ts: validityWindow(now, 600), backdated 60 s). */
+export const DEFAULT_RELAY_WINDOW = 660n;
+
+/** An inner request binds no relay window, or the one the approved request named. */
+export const sameRelayWindow = (top: ConsentRequest, req: ConsentRequest) => req.relayValidity === undefined || (top.relayValidity !== undefined && String(req.relayValidity) === String(top.relayValidity));
+
+/**
+ * covers() for withinApproved: an inner request is a step of the approved plan `top` only when it is on the same chain
+ * and profile, binds no other relay window, and each of its calls is one of the plan's calls (`top.calls`) or its
+ * payload is the plan's payload (`top.body.payload`).
+ */
+export function stepsOf(top: ConsentRequest): (req: ConsentRequest) => boolean {
+  const key = (c: ConsentCall) => `${c.to.toLowerCase()}|${c.value}|${c.data.toLowerCase()}|${c.operation ?? ""}`;
+  const calls = new Set((top.calls ?? []).map(key));
+  const payloadOf = (r: ConsentRequest) => (r.body as { payload?: unknown } | undefined)?.payload;
+  const payload = typeof payloadOf(top) === "string" ? (payloadOf(top) as string).toLowerCase() : undefined;
+  return (req) => {
+    if (req.chainId !== top.chainId || !sameRelayWindow(top, req)) return false;
+    if (req.profile !== undefined && top.profile !== undefined && req.profile.toLowerCase() !== top.profile.toLowerCase()) return false;
+    if (req.calls?.length) return req.calls.every((c) => calls.has(key(c)));
+    const p = payloadOf(req);
+    return payload !== undefined && typeof p === "string" && p.toLowerCase() === payload;
+  };
 }
 
 export async function preloadConfig(ctx: VerbContext): Promise<UpConfig> {

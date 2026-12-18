@@ -202,7 +202,7 @@ defineVerb({
     const f = await nickFactoryStatus(ctx, chainId);
     if (!f.matches) throw nickFactoryGap(chainId, f);
     const signer = await ctx.signer(chainId);
-    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, target: f.address, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
+    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "EntryPoint v0.6", address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
     const r = await deployEntryPoint(ctx, signer, chainId);
     return { data: json(r), text: r.status === "dry-run" ? `dry-run: EntryPoint v0.6 would be deployed at ${r.address}` : `EntryPoint v0.6 deployed at ${r.address} (tx ${r.txHash})` };
   },
@@ -225,7 +225,7 @@ defineVerb({
     if (!existing || existing === "0x") {
       const f = await nickFactoryStatus(ctx, chainId);
       if (!f.matches) throw nickFactoryGap(chainId, f);
-      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, target: f.address, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
+      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06.toLowerCase(), address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
     }
     const r = await deployExtension(ctx, signer, chainId, ENTRYPOINT_V06);
     return { data: json(r), warnings, text: r.status === "already-deployed" ? `Extension4337 already deployed at ${r.address}` : r.status === "dry-run" ? `dry-run: Extension4337 would be deployed at ${r.address}` : `Extension4337 deployed at ${r.address} (tx ${r.txHash})` };

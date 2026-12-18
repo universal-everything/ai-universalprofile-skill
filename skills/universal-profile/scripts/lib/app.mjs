@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 65fa0bbc7929 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 6ba09c2d2cae (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7960,7 +7960,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "65fa0bbc7929" : "source";
+var SOURCE = true ? "6ba09c2d2cae" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8754,11 +8754,26 @@ function humanRequired(ctx, reason) {
     consent: { value: (req) => ctx.consent({ ...req, needsHuman: req.needsHuman ? `${req.needsHuman}; ${reason}` : reason }) }
   });
 }
-function withinApproved(ctx, d, covers2 = () => true) {
+function withinApproved(ctx, d, covers2) {
   if (d.via === "policy") return ctx;
   return Object.create(ctx, {
     consent: { value: async (req) => covers2(req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req) }
   });
+}
+var DEFAULT_RELAY_WINDOW = 660n;
+var sameRelayWindow = (top, req) => req.relayValidity === void 0 || top.relayValidity !== void 0 && String(req.relayValidity) === String(top.relayValidity);
+function stepsOf(top) {
+  const key = (c) => `${c.to.toLowerCase()}|${c.value}|${c.data.toLowerCase()}|${c.operation ?? ""}`;
+  const calls = new Set((top.calls ?? []).map(key));
+  const payloadOf = (r) => r.body?.payload;
+  const payload = typeof payloadOf(top) === "string" ? payloadOf(top).toLowerCase() : void 0;
+  return (req) => {
+    if (req.chainId !== top.chainId || !sameRelayWindow(top, req)) return false;
+    if (req.profile !== void 0 && top.profile !== void 0 && req.profile.toLowerCase() !== top.profile.toLowerCase()) return false;
+    if (req.calls?.length) return req.calls.every((c) => calls.has(key(c)));
+    const p = payloadOf(req);
+    return payload !== void 0 && typeof p === "string" && p.toLowerCase() === payload;
+  };
 }
 async function preloadConfig(ctx) {
   return ctx.config();
@@ -9242,6 +9257,8 @@ var keyBackupVerb = defineVerb({
     await ctx.consent({
       verb: "key backup",
       risk: "secret",
+      signer: c.address,
+      body: { key: c.address.toLowerCase(), backend: c.backend, file: file2 },
       summary: {
         effect: "write an encrypted copy of the controller key to a file",
         controller: c.address,
@@ -9281,6 +9298,8 @@ var keyNewCandidateVerb = defineVerb({
     await ctx.consent({
       verb: "key new-candidate",
       risk: "secret",
+      signer: c.address,
+      body: { backend: c.backend },
       summary: {
         effect: "create an additional controller key (not used until activated)",
         activeController: c.address,
@@ -9344,6 +9363,7 @@ var keyActivateVerb = defineVerb({
     await ctx.consent({
       verb: "key activate",
       risk: "secret",
+      body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId },
       summary: {
         effect: "switch the agent's active (default) controller key",
         from: current?.address ?? null,
@@ -9412,6 +9432,7 @@ async function activateForChain(ctx, args, address, chainId) {
     verb: "key activate",
     risk: "secret",
     chainId,
+    body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId, toDefault },
     summary: {
       effect: toDefault ? `use the default key again on ${where}` : `use ${address} as the agent's key on ${where} only`,
       chain: where,
@@ -11049,7 +11070,7 @@ defineVerb({
       permanent: "a saved channel is never replaced: every relayed call of this profile from this state folder uses it",
       ...st.restored ? { note: "restored from a backup: a relayed action signed before the restore may still be pending on the earlier channel; check it first (up exec receipt <hash>) or wait until its validity window has passed. Continuing the earlier channel keeps such a call in order with new ones; a new random channel does not" } : {}
     };
-    await ctx.consent({ verb: "nonce channel create", risk: st.restored ? "admin" : "write", summary });
+    await ctx.consent({ verb: "nonce channel create", risk: st.restored ? "admin" : "write", profile: identity, body: { channel: adopt !== void 0 ? adopt.toString() : "random", restored: st.restored }, summary });
     if (ctx.flags.dryRun) {
       return {
         data: { dryRun: true, profile: identity, relayChannel: null, created: false, wouldCreate: { source, channel: adopt?.toString() ?? null }, restored: st.restored, scope: CHANNEL_SCOPE },
@@ -12038,7 +12059,7 @@ defineVerb({
     if (!m) throw new UpError("BAD_ARGS", `no deployment manifest stored for ${profile}`);
     if (a.out !== void 0) {
       const file2 = await assertSafeOutputPath(String(a.out), { home: ctx.home, what: "manifest export" });
-      await ctx.consent({ verb: "account manifest export", risk: "write", summary: { effect: "write the deployment manifest (public data) to a new file", profile, file: file2 } });
+      await ctx.consent({ verb: "account manifest export", risk: "write", profile, body: { file: file2 }, summary: { effect: "write the deployment manifest (public data) to a new file", profile, file: file2 } });
       if (ctx.flags.dryRun) return { data: { dryRun: true, file: file2, profile }, text: `Dry run: the manifest would be written to ${file2}` };
       const written = await writeNewFileExclusive(file2, toJson(m) + "\n");
       return { data: { file: file2, profile }, text: `manifest written to ${file2}`, ...written.warning ? { warnings: [written.warning] } : {} };
@@ -12454,7 +12475,7 @@ defineVerb({
     if (a.unlink) {
       if (a.address !== void 0) throw new UpError("BAD_ARGS", "--unlink takes no address");
       if (!previous) return { data: { profile: identity, chainId, linked: null, changed: false }, text: `Your profile ${identity} has no linked address on ${where}; it uses ${identity} there.` };
-      await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
+      await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, body: { unlink: previous.toLowerCase() }, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
       if (ctx.flags.dryRun) return { data: { dryRun: true, profile: identity, chainId, removedLink: previous }, text: `DRY RUN: the link ${previous} on ${where} would be removed.` };
       await updateProfileRecord(ctx.home, identity, (latest) => {
         const next = { ...chainAddressesOf(latest) };
@@ -12491,7 +12512,7 @@ defineVerb({
       checks: { deployed: true, lsp0: true, keyManager: km.keyManager, agentKey: agentKey ?? null, agentIsController: agentIsController ?? null },
       note: "assets sent to your profile on this chain must go to the linked address; a wrong link would point the human to someone else's contract"
     };
-    await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary, target: address });
+    await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, summary, target: address, body: { link: address.toLowerCase(), previous: previous?.toLowerCase() ?? null } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, ...summary }, text: `DRY RUN: on ${where} your profile would be ${address}.`, warnings };
     await updateProfileRecord(ctx.home, identity, (latest) => {
       const evidence = { ...latest.linkEvidence ?? {} };
@@ -12510,12 +12531,12 @@ defineVerb({
 // src/lsp/verbs-metadata.ts
 init_verbs();
 init_errors();
+import { getAddress as getAddress29 } from "./vendor-viem.mjs";
 init_permissions();
 init_auto();
 init_registry2();
 init_client();
 init_transport();
-import { getAddress as getAddress29 } from "./vendor-viem.mjs";
 init_gateway();
 init_providers();
 init_constants();
@@ -12667,12 +12688,13 @@ function parseInputs(a) {
 function simulationContext(ctx) {
   return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async () => ({ via: "preview", kind: "action", digest: "" }) } });
 }
-function consentedContext(ctx, decision, chainId, payload, path) {
+function consentedContext(ctx, decision, top, payload, path) {
   return Object.create(ctx, {
     consent: {
       value: async (req) => {
         const s = req.summary;
-        if (req.verb === VERB_SET && req.risk === "write" && req.chainId === chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value) return decision;
+        const same2 = req.verb === VERB_SET && req.risk === "write" && req.chainId === top.chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value;
+        if (same2 && sameRelayWindow(top, req) && (req.profile === void 0 || req.profile.toLowerCase() === top.profile?.toLowerCase())) return decision;
         return ctx.consent(req);
       }
     }
@@ -12851,7 +12873,9 @@ defineVerb({
     const simulateOn = (path) => executeAsProfile(simulationContext(ctx), requestFor(placeholder, confirmation), { ...runOpts, via: path });
     const sim = await simulateOn(via);
     const media = [];
+    const consentReq = { verb: VERB_SET, risk: "write", chainId, profile, signer: signer.address, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() }, ...via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {} };
     if (ctx.flags.dryRun) {
+      await ctx.consent(consentReq);
       try {
         const { writeMediaFile: writeMediaFile2 } = await Promise.resolve().then(() => (init_media(), media_exports));
         for (const f of files) if (f.image && f.size <= PREVIEW_MAX_BYTES) media.push(await writeMediaFile2(ctx.home, `preview-${f.field}`, f.bytes, f.ext, f.mimeType, `preview of the new ${FIELD_LABEL[f.field]} (${describeFile(f)})`));
@@ -12877,7 +12901,7 @@ defineVerb({
       hint: `ask the human to fund the agent's key ${signer.address} on ${where}: up display address ${signer.address} --chain ${l.arg}; or use a relayer if one covers ${l.name} (up relayer list)`
     });
     if ((via === "km" || via === "lsp0") && await getBalance(ctx, chainId, signer.address) === 0n) throw noGas();
-    const decision = await ctx.consent({ verb: VERB_SET, risk: "write", chainId, profile, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() } });
+    const decision = await ctx.consent(consentReq);
     if (via === "relay" && plan.quotaCheck === "after-consent") {
       const relayer = await selectRelayer(ctx, chainId, runOpts.relayer);
       if (relayer) {
@@ -12935,7 +12959,7 @@ defineVerb({
     }
     let out;
     try {
-      out = await executeAsProfile(consentedContext(ctx, decision, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
+      out = await executeAsProfile(consentedContext(ctx, decision, consentReq, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
     } catch (e) {
       throw withUploads(e, uploaded, "the files were uploaded but the profile was not changed: fix the cause and run the same command again");
     }
@@ -13304,7 +13328,7 @@ defineVerb({
     }
     const confirmation = { actor: profile, chainId, action: "accept ownership (LSP14 step 2/2)", pendingOwner: pending, route, gasPayer: `controller EOA ${signer.address}`, entry: { to, calldata: data } };
     await simulate(ctx, { chainId, from: signer.address, to, data });
-    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10) });
+    await ctx.consent({ verb: "ownership accept", risk: "admin", chainId, profile, signer: signer.address, summary: confirmation, value: 0n, target: to, selector: data.slice(0, 10), calls: [{ to, value: 0n, data }] });
     const tx = await sendTx(ctx, signer, { chainId, to, data });
     const owner = tx.status === "success" ? getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "owner") ?? zeroAddress6) : void 0;
     return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };
@@ -13643,19 +13667,6 @@ defineVerb({
     const warnings = [];
     if (!known) warnings.push(unknownRelayerWarning(url.host));
     if (shadows.length) warnings.push(`the name ${name} hides the skill's bundled relayer ${shadows.join(", ")}: this host is used instead`);
-    await ctx.consent({
-      verb: "relayer add",
-      risk: "config",
-      summary: {
-        effect: `send the profile's relay calls through ${url.host}${a.chains?.length ? ` on chain(s) ${a.chains.join(", ")}` : ""}; a configured relayer is used before the bundled ones`,
-        relayer: name,
-        host: url.host,
-        bundled: known,
-        ...replaces.length ? { replaces } : {},
-        ...shadows.length ? { shadowsBundled: shadows } : {},
-        ...known ? {} : { warning: unknownRelayerWarning(url.host) }
-      }
-    });
     const draft = { name, baseUrl, chainIds: [], profile };
     const caps = await getCapabilities(ctx, { ...draft, chainIds: [0] }, { refresh: true });
     let chainIds;
@@ -13669,6 +13680,21 @@ defineVerb({
     }
     if (caps.legacy && chainIds.length > 1) warnings.push("legacy relayer (no capability document): one base URL normally serves exactly one chain");
     if (profile === "lukso-live") warnings.push("LUKSO's live relayer only serves registered profiles; quota checks need a LUKSO account (JWT), which this skill does not use");
+    await ctx.consent({
+      verb: "relayer add",
+      risk: "config",
+      body: { name, baseUrl, chainIds: [...chainIds].sort((x, y) => x - y), profile },
+      summary: {
+        effect: `send the profile's relay calls through ${url.host} on chain(s) ${chainIds.join(", ")}; a configured relayer is used before the bundled ones`,
+        relayer: name,
+        host: url.host,
+        chains: chainIds,
+        bundled: known,
+        ...replaces.length ? { replaces } : {},
+        ...shadows.length ? { shadowsBundled: shadows } : {},
+        ...known ? {} : { warning: unknownRelayerWarning(url.host) }
+      }
+    });
     const entry = { name, baseUrl, chainIds, profile };
     if (ctx.flags.dryRun) return { data: { relayer: entry, capabilities: caps, dryRun: true }, text: `Dry run: relayer ${name} (${url.host}) would be saved for chain(s) ${chainIds.join(", ")}`, warnings };
     cfg.relayers = [...(cfg.relayers ?? []).filter((r) => r.name !== name), entry];
@@ -14041,9 +14067,9 @@ async function getNonce(ctx, chainId, sender, key, entryPoint = ENTRYPOINT_V06) 
 
 // src/erc4337/extension.ts
 init_errors();
-import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress37, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
 init_transport();
 init_tx();
+import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress37, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
 
 // src/erc4337/lsp6.ts
 init_errors();
@@ -14964,12 +14990,19 @@ async function enable4337(ctx, signer, o) {
     allowedCalls: safe(() => decodeAllowedCalls2(scope.allowedCalls), scope.allowedCalls),
     allowedDataKeys: safe(() => decodeCompactBytesArray(scope.allowedDataKeys), [])
   };
-  const decision = await ctx.consent({
+  const depositFrom = o.depositFrom ?? "profile";
+  const depositCall = steps[3].status === "todo" ? { to: entryPoint, value: o.deposit, data: depositToCalldata(s.profile), ...depositFrom === "profile" ? { operation: OPERATION.CALL } : {} } : void 0;
+  const top = {
     verb: o.verb ?? "account 4337 enable",
     risk: "admin",
     chainId,
+    profile: s.profile,
+    signer: signer.address,
     target: s.profile,
     value: o.deposit,
+    ...depositCall ? { calls: [depositCall] } : {},
+    ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+    body: { payload: plan.payload?.toLowerCase() ?? null, entryPoint, extension, deposit: depositCall ? { amount: o.deposit, from: depositFrom } : null },
     summary: {
       profile: s.profile,
       trustModel: TRUST_MODEL,
@@ -14979,15 +15012,13 @@ async function enable4337(ctx, signer, o) {
       entryPointPermissions: scopeView,
       signer4337: signer.address,
       dataChanges: plan.changes.map((c) => ({ label: c.label, key: c.key, to: c.to, requires: c.requires })),
-      gasPayer: `controller EOA ${signer.address} (deployments) / ${o.via ?? "km"} path (profile changes)`
+      gasPayer: `controller EOA ${signer.address} (deployments) / ${o.via ?? "km"} path (profile changes)`,
+      ...depositCall ? { deposit: { amount: o.deposit.toString(), from: depositFrom === "controller" ? `controller EOA ${signer.address} (its own funds)` : "the profile's balance" } } : {}
     }
-  });
+  };
+  const decision = await ctx.consent(top);
   const dry = ctx.flags.dryRun;
-  const sctx = withinApproved(ctx, decision);
-  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && decision.via === "policy" && !dry) {
-    const verdict = policyAllows(await loadPolicy(ctx.home), { verb: "account 4337 deposit", risk: "write", chainId, summary: {}, target: entryPoint, selector: depositToCalldata(s.profile).slice(0, 10), value: o.deposit });
-    if (!verdict.ok) throw new UpError("POLICY_DENIED", `the requested deposit is outside the delegated policy: ${verdict.reason}`, { hint: "pass the human's approval with --approval, or enable without --deposit and deposit separately" });
-  }
+  const sctx = withinApproved(ctx, decision, stepsOf(top));
   const run = async (i, f) => {
     try {
       const r = await f();
@@ -15010,7 +15041,7 @@ async function enable4337(ctx, signer, o) {
   }
   if (steps[3].status === "todo") {
     if (dry && !s.entryPoint.deployed) steps[3] = { ...steps[3], status: "dry-run", detail: { note: "not simulated: the EntryPoint is deployed by an earlier step" } };
-    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
+    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: depositFrom, via: o.via }));
   }
   let verification;
   let after;
@@ -15066,10 +15097,16 @@ async function disable4337(ctx, signer, o) {
     { step: "set-data (unlink extension, remove EntryPoint controller, remove signer bit 23)", status: plan.payload ? "todo" : "skipped", detail: planView(plan) }
   ];
   if (steps.every((x) => x.status === "skipped")) return { chainId, profile: s.profile, steps, plan, warnings: [...plan.warnings, "ERC-4337 is not enabled on this profile; nothing to do"] };
-  const decision = await ctx.consent({
+  const withdrawTo = o.withdrawTo ?? s.profile;
+  const top = {
     verb: o.verb ?? "account 4337 disable",
     risk: "admin",
     chainId,
+    profile: s.profile,
+    signer: signer.address,
+    ...withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {},
+    ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+    body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,
     value: o.withdrawTo && withdrawAmount > 0n && o.withdrawTo.toLowerCase() !== s.profile.toLowerCase() ? withdrawAmount : void 0,
     summary: {
@@ -15078,13 +15115,15 @@ async function disable4337(ctx, signer, o) {
       dataChanges: plan.changes.map((c) => ({ label: c.label, key: c.key, to: c.to, requires: c.requires })),
       withdraw: withdrawAmount > 0n ? { amount: withdrawAmount.toString(), to: o.withdrawTo ?? s.profile } : void 0
     }
-  });
+  };
+  const decision = await ctx.consent(top);
+  const sctx = withinApproved(ctx, decision, stepsOf(top));
   if (steps[0].status === "todo") {
-    const r = await withdraw4337(withinApproved(ctx, decision), signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
+    const r = await withdraw4337(sctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
   }
   if (steps[1].status === "todo") {
-    const out = await executeAsProfile(withinApproved(ctx, decision), profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
+    const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
     steps[1] = { ...steps[1], status: out.status === "dry-run" ? "dry-run" : "done", detail: { ...planView(plan), outcome: execView(out) } };
   }
   const after = ctx.flags.dryRun ? void 0 : await status4337(ctx, chainId, s.profile, signer.address, entryPoint);
@@ -15096,9 +15135,7 @@ async function deposit4337(ctx, signer, o) {
   const data = depositToCalldata(o.profile);
   let outcome;
   if (o.from === "controller") {
-    if (!o.skipConsent) {
-      await ctx.consent({ verb: "account 4337 deposit", risk: "write", chainId: o.chainId, target: entryPoint, selector: data.slice(0, 10), value: o.amount, summary: { from: `controller EOA ${signer.address} (its own funds, credited to the profile's EntryPoint deposit)`, profile: o.profile, amount: o.amount.toString() } });
-    }
+    await ctx.consent({ verb: "account 4337 deposit", risk: "write", chainId: o.chainId, profile: o.profile, signer: signer.address, target: entryPoint, selector: data.slice(0, 10), value: o.amount, calls: [{ to: entryPoint, value: o.amount, data }], summary: { from: `controller EOA ${signer.address} (its own funds, credited to the profile's EntryPoint deposit)`, profile: o.profile, amount: o.amount.toString() } });
     const tx = await sendTx(ctx, signer, { chainId: o.chainId, to: entryPoint, data, value: o.amount });
     outcome = { ...tx, receipt: void 0 };
   } else {
@@ -15108,7 +15145,7 @@ async function deposit4337(ctx, signer, o) {
   const depositAfter = ctx.flags.dryRun ? void 0 : await depositOf(ctx, o.chainId, o.profile, entryPoint);
   return { from: o.from, amount: o.amount, entryPoint, outcome, depositAfter };
 }
-async function withdraw4337(ctx, _signer, o) {
+async function withdraw4337(ctx, signer, o) {
   const entryPoint = ENTRYPOINT_V06;
   const current = await depositOf(ctx, o.chainId, o.profile, entryPoint);
   const amount = o.amount ?? current;
@@ -15117,15 +15154,20 @@ async function withdraw4337(ctx, _signer, o) {
   const to = o.to ?? o.profile;
   let wctx = ctx;
   if (to.toLowerCase() !== o.profile.toLowerCase()) {
-    wctx = withinApproved(ctx, await ctx.consent({
+    const top = {
       verb: "account 4337 withdraw",
       risk: "write",
       chainId: o.chainId,
+      profile: o.profile,
+      signer: signer.address,
       target: to,
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10),
-      summary: { action: "withdraw the profile's EntryPoint deposit to another address", profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
-    }));
+      calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
+      ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+      summary: { action: "withdraw the profile's EntryPoint deposit to another address", description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
+    };
+    wctx = withinApproved(ctx, await ctx.consent(top), stepsOf(top));
   }
   const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? void 0 : await depositOf(ctx, o.chainId, o.profile, entryPoint);
@@ -15633,7 +15675,7 @@ defineVerb({
     const f = await nickFactoryStatus(ctx, chainId);
     if (!f.matches) throw nickFactoryGap(chainId, f);
     const signer = await ctx.signer(chainId);
-    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, target: f.address, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
+    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "EntryPoint v0.6", address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
     const r = await deployEntryPoint(ctx, signer, chainId);
     return { data: json(r), text: r.status === "dry-run" ? `dry-run: EntryPoint v0.6 would be deployed at ${r.address}` : `EntryPoint v0.6 deployed at ${r.address} (tx ${r.txHash})` };
   }
@@ -15655,7 +15697,7 @@ defineVerb({
     if (!existing || existing === "0x") {
       const f = await nickFactoryStatus(ctx, chainId);
       if (!f.matches) throw nickFactoryGap(chainId, f);
-      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, target: f.address, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
+      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06.toLowerCase(), address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
     }
     const r = await deployExtension(ctx, signer, chainId, ENTRYPOINT_V06);
     return { data: json(r), warnings, text: r.status === "already-deployed" ? `Extension4337 already deployed at ${r.address}` : r.status === "dry-run" ? `dry-run: Extension4337 would be deployed at ${r.address}` : `Extension4337 deployed at ${r.address} (tx ${r.txHash})` };
