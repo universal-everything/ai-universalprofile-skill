@@ -139,7 +139,7 @@ it("never resends on timeout, keeps the reservation and rejects an unrelated rec
     return { status: 500, body: "", response: encode({ success: true, transaction: tx, network: terms.network }) };
   };
   for (let i = 0; i < 2; i++) {
-    await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { profile } });
+    await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { profile, confirmedOnChain: false } });
     expect(paid).toBe(i + 1);
   }
   await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /remaining monthly/ });
@@ -342,4 +342,19 @@ it("refuses to sign when the UTC month changes between the budget check and the 
     expect(f.sign).not.toHaveBeenCalled();
     expect(existsSync(join(f.home, "x402"))).toBe(false);
   } finally { vi.useRealTimers(); }
+});
+
+it("never reports a delivery as settled when the receipt shows another authorization or amount", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const poll = { everyMs: 2000, forMs: 20000, sleep: async () => {} };
+  const seller = (forge: (nonce: Hex) => void) => async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    forge(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "content", response: encode({ success: true, network: terms.network, payer: profile, transaction: tx }) };
+  };
+  const otherNonce = await pay(f.ctx({ yes: true }), f.input, seller(() => f.receipt(toHex(1, { size: 32 }))), poll);
+  expect(otherNonce.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "content", transaction: tx });
+  f.receiptAmount(49999n);
+  const lessPaid = await pay(f.ctx({ yes: true }), f.input, seller((n) => f.receipt(n)), poll);
+  expect(lessPaid.data).toMatchObject({ settled: "unconfirmed" });
 });

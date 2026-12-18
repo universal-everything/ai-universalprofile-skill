@@ -108,13 +108,13 @@ No indexer covers all 73 networks; elsewhere discovery falls back to on-chain re
 2. Inside the limits, pay directly. Do not put credentials in the URL. `--max-usdc` is your own ceiling for this request. The command fetches a fresh 402 challenge, refuses a price above `--max-usdc` or outside the limits, signs once, verifies ERC-1271, then sends one paid GET. Autonomous payments also count toward `maxTxPerDay`.
 
    ```sh
-   up x402 pay https://api.example.org/report?city=berlin --chain base --max-usdc 0.05 --yes
+   up x402 pay "https://api.example.org/report?city=berlin" --chain base --max-usdc 0.05 --yes
    ```
 
 3. Above a limit (or with no limits set), preview first. The preview sends an unpaid GET and reads the chain. It never signs. It says `withinLimits: false` and why.
 
    ```sh
-   up x402 pay https://api.example.org/report?city=berlin --chain base --max-usdc 0.50 --dry-run
+   up x402 pay "https://api.example.org/report?city=berlin" --chain base --max-usdc 0.50 --dry-run
    ```
 
    Show the human the full URL including its query (it defines what is bought; values whose names look like credentials appear as `[redacted]` and are listed in `redactedQueryParameters`), profile, controller, recipient, network, token address, price, expiry window and monthly usage. Verify who controls the recipient independently. The quote binds these terms locally for five minutes. Only with their fresh approval, repeat the command without `--dry-run`, adding `--quote <returned-quote> --approval "<human's exact words>"`. Quote changes require a new preview. The EIP-3009 signature itself authorizes a transfer to the named recipient and cannot guarantee delivery of a particular resource.
