@@ -122,6 +122,13 @@ No indexer covers all 73 networks; elsewhere discovery falls back to on-chain re
 
 The counter covers authorizations made through this command across all profiles in the same `UP_HOME`, separately per chain. A signature counts before ERC-1271 verification and stays counted even on rejection, timeout or lost response, and a payment the human approved above the limits counts too. An RPC that receives a signature can see it. Use trusted providers. This local counter cannot restrict generic signatures, other clients or other state folders, so fund the profile on the payment chain with no more USDC than the budget: that balance is the real limit.
 
+**Which facilitators accept a profile (checked 2026-12-18).** A profile's signature is its controller's 65-byte ECDSA signature, which recovers to the controller, not to the profile. It is valid only through ERC-1271 (`isValidSignature` on the profile, checked by the Key Manager).
+
+- *On chain, it works.* Native USDC on Base, Base Sepolia and Ethereum runs FiatToken v2.2. Its `transferWithAuthorization` checks contract signers with ERC-1271 (Circle's `SignatureChecker`) in both the `bytes` and the `(v,r,s)` overloads. The skill's tests run Circle's real v2.2 bytecode from Base and settle a profile-signed authorization through both.
+- *The specification is stricter than the code.* The [exact EVM scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_evm.md) says the EIP-3009 signature must "recover to `authorization.from`". Taken literally, that refuses every contract payer.
+- *The reference facilitators accept it.* The x402 Foundation's TypeScript, Go and Python facilitators (commit `b2028c6`) verify with ERC-1271 whenever the payer has code, and settle 65-byte signatures through the `(v,r,s)` overload, which USDC v2.2 accepts from a profile.
+- *Hosted facilitators are unverified.* No live payment from a profile has been made with the x402.org testnet facilitator, Coinbase CDP or any other hosted facilitator. Which code they run is not known. Try one small payment on Base Sepolia first. If a facilitator refuses the signature, the payment fails before settlement, but the authorization still counts toward the budget.
+
 Only public DNS names resolving to public IPv4 over HTTPS port 443 are supported. Expect a UTF-8 response up to 256 KiB. No automatic discovery of credentials, redirects, POSTs, Permit2 approvals, AP2 mandates or native LUKSO settlement. An LSP7 transfer on LUKSO does not implement EIP-3009. Never substitute a different token or chain, or fall back to `sign typed-data` for a refused purchase.
 
 ## Other references
