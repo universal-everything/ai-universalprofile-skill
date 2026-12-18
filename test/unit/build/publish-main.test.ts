@@ -263,6 +263,26 @@ describe.skipIf(!SSH_KEYGEN)("publish-main.mjs: the publish commit is signed whe
   });
 });
 
+describe.skipIf(!TOOLS)("publish-main.mjs: signing required but no key available", () => {
+  it("stops with a clear message instead of a raw exception and pushes nothing", () => {
+    const r = repo();
+    r.git("config", "gpg.format", "ssh");
+    r.git("config", "user.signingkey", join(r.base, "no-such-key"));
+    r.git("config", "commit.gpgsign", "true");
+    const p = publish(r, "--push");
+    expect(p.status).toBe(1);
+    expect(p.stderr).toMatch(/^✗ commit\.gpgsign is set but git could not sign the publish commit \(.+\); nothing was pushed\. Check user\.signingkey and gpg\.format/m);
+    expect(p.stderr).not.toMatch(/\n\s+at |Error: Command failed/);
+    expect(r.origin("for-each-ref", "--format=%(refname)")).toBe("refs/heads/source");
+  });
+  it("says when the pushed publish commit is unsigned", () => {
+    const r = repo();
+    const p = publish(r, "--push");
+    expect(p.status, p.stderr).toBe(0);
+    expect(p.stdout).toMatch(/! the publish commit [0-9a-f]{7} is unsigned: .*before tagging/);
+  });
+});
+
 /** A stand-in for the GitHub CLI: logs every call, answers `pr list` with `prs`, `pr create` with a URL (or fails). */
 const GH_STUB = `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);

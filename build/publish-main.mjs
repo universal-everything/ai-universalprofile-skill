@@ -171,7 +171,9 @@ if (!push) {
 // 5) Push to publish/v<version> (the only branch this script force-updates); reuse it when it already holds this tree.
 //    The publish commit is signed (commit-tree -S) when the git config signs commits (commit.gpgsign), as a
 //    maintainer's does: rules on the repository may require signed commits. In GitHub Actions no key is configured,
-//    so the commit stays unsigned there. A signing setup never reuses an unsigned commit.
+//    so the commit stays unsigned there and would be blocked by a rule requiring signed commits: the maintainer's
+//    signed manual publish before tagging is required (AGENTS.md, release step 7). A signing setup never reuses an
+//    unsigned commit. With signing set but no usable key, the script stops with a clear message and pushes nothing.
 const sign = tryGit("config", "--bool", "commit.gpgsign") === "true";
 const signed = (c) => /^gpgsig(-sha256)? /m.test(git("cat-file", "commit", c).split("\n\n")[0]);
 const existing = tryGit("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`);
@@ -184,9 +186,17 @@ if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-p
     console.log(`::error title=publish main by hand before tagging::The publish commit adds or changes ${workflowChanges.join(", ")} on main, which GITHUB_TOKEN may not push: ${byHand}.`);
     fail(`not pushed: the publish commit changes ${workflowChanges.join(", ")}; ${byHand}`);
   }
-  commit = execFileSync("git", ["commit-tree", ...(sign ? ["-S"] : []), tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
+  try {
+    commit = execFileSync("git", ["commit-tree", ...(sign ? ["-S"] : []), tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (e) {
+    const why = String(e.stderr ?? e.message ?? "").trim().split("\n")[0].slice(0, 200);
+    // A missing key must not surface as a raw exception: say what to fix, and that nothing was pushed.
+    if (sign) fail(`commit.gpgsign is set but git could not sign the publish commit (${why}); nothing was pushed. Check user.signingkey and gpg.format (an SSH key file must exist or be loaded in ssh-agent), then run the command again`);
+    fail(`git commit-tree failed (${why}); nothing was pushed`);
+  }
   if (sign && !signed(commit)) fail("commit.gpgsign is set but the publish commit is not signed; check the signing key");
   if (sign) console.log(`✓ signed the publish commit ${commit.slice(0, 7)}`);
+  else console.log(`! the publish commit ${commit.slice(0, 7)} is unsigned: rules on the repository that require signed commits block it; a maintainer publishes with \`npm run publish:main -- --push --pr\` with commit.gpgsign set, before tagging`);
   execFileSync("git", ["push", "origin", `+${commit}:refs/heads/${branch}`], { cwd: root, stdio: "inherit" });
   console.log(`✓ pushed ${commit.slice(0, 7)} to ${branch}`);
 }
