@@ -18,6 +18,7 @@ import { decodeDeployment, hasDefinedPermission, permissionMismatch } from "../.
 import { parseBackup } from "../../../src/backup/lsp30-format.ts";
 import { analyseAccounts, openBackup, writeProfileRecords } from "../../../src/backup/restore.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { renderResult } from "../../../src/core/output.ts";
@@ -43,7 +44,7 @@ let ma: ReturnType<typeof fakeManifest>;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string; dryRun?: boolean } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
@@ -173,7 +174,7 @@ describe("a profile record is checked as a whole before it is stored (finding 2)
       else if (field === "dataValues") bad.plan.dataValues = [...bad.plan.dataValues, `0x${key}`];
       else if (field === "salt") bad.salt = `0x${key}`;
       else bad.label = `my ${key}`;
-      const ctx = createContext({ home: h, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
+      const ctx = createTestContext({ home: h, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
       const e = await fail(writeProfileRecords(ctx, [{ analysis: x, manifest: bad }], info));
       if (field === "deployCalldata") {
         // calldata that was extended no longer re-derives the profile: such a manifest is never stored at all
@@ -286,7 +287,7 @@ describe("the freshness fingerprint covers networks and controllers (finding 9)"
   it("a retained network or controller changes the fingerprint and an older backup stops being current", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
     expect((await run("backup list")).data.current).toBe(true);
-    const before = fingerprints(await collectState(createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } })));
+    const before = fingerprints(await collectState(createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } })));
 
     // a network kept from an import
     await updateProfileRecord(home, ma.profile, () => ({ imported: { chains: [{ chainId: 8453, provenance: "imported, unverified", controllers: [] }] } }));
@@ -296,7 +297,7 @@ describe("the freshness fingerprint covers networks and controllers (finding 9)"
 
     // a controller kept for a network
     await updateProfileRecord(home, ma.profile, () => ({ imported: { chains: [{ chainId: 42, provenance: "imported, unverified", controllers: [addr(A1)] }] } }));
-    const state = await collectState(createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } }));
+    const state = await collectState(createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } }));
     const fp = fingerprints(state);
     expect(fp.full).not.toBe(before.full);
     expect(fp.profiles).not.toBe(before.profiles);

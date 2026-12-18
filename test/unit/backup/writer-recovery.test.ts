@@ -13,6 +13,7 @@ import "../../../src/verbs/index.ts";
 import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { appendIndex } from "../../../src/backup/store.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { assertNotKeyMaterialPath, clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -58,7 +59,7 @@ let home: string;
 
 async function run(name: string, raw: Record<string, unknown> = {}) {
   process.env.UP_HOME = home;
-  const ctx = createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: APPROVAL } });
+  const ctx = createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: APPROVAL } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };

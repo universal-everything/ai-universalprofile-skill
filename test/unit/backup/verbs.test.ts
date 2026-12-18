@@ -12,6 +12,7 @@ import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { guardOutput, clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -40,7 +41,7 @@ let joined: Address;
 /** Runs a verb the way the CLI does: fresh context, coerced arguments. */
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string; dryRun?: boolean } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
@@ -433,12 +434,12 @@ describe("backup import into a fresh machine", () => {
   };
   const offline = { approval: "yes, restore it, offline please" };
 
-  it("needs the human's approval, and --offline needs their words to say so", async () => {
+  it("needs the human's KEYSTORE code; --offline is named in its confirmation and part of what the code covers (no keyword gate)", async () => {
     const h = fresh();
-    expect((await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: "yes" }, h))).message).toMatch(/needs the human's approval to say so/);
-    const e = await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: undefined }, h));
-    expect(e.message).toMatch(/needs the human's approval to say so/);
-    expect((await fail(run("backup import", { path: file.path, password: file.password, offline: true }, {}, h))).code).toBe("BAD_ARGS");
+    const e = await fail(run("backup import", { path: file.path, password: file.password, offline: true }, {}, h));
+    expect(e).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "KEYSTORE", reply: expect.stringMatching(/^KEYSTORE /) }, confirmation: { warning: expect.stringMatching(/check on the networks is skipped/) } } });
+    // the code without its KEYSTORE word is refused; free words never pass
+    expect(await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: (e as any).details.approval.code }, h))).toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "wrong-kind" } });
     expect(existsSync(paths.profiles(h))).toBe(false);
   });
 
@@ -892,7 +893,10 @@ describe("MCP", () => {
     expect(exportTool.description).toContain("600,000");
     expect(exportTool.description).toContain("secrets.iterations");
     expect(exportTool.description).not.toMatch(/only 10,000 times/);
-    const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: APPROVAL } } });
+    const asked: any = await handleMcpMessage({ jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "up_backup_export", arguments: {} } });
+    expect(asked.result.structuredContent.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" } } });
+    expect((await handleMcpMessage({ jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: APPROVAL } } }) as any).result.structuredContent.error.code).toBe("APPROVAL_CODE_REQUIRED");
+    const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: asked.result.structuredContent.error.details.approval.reply } } });
     expect(res.result.isError).toBe(false);
     const pw = res.result.structuredContent.data.password;
     expect(res.result.structuredContent.data).toMatchObject({ iterations: 600_000, legacy: false });

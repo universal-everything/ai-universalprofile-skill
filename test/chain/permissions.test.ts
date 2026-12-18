@@ -2,6 +2,7 @@
 // agent-operator), AllowedCalls/AllowedERC725YDataKeys enforcement (decoded
 // NotAllowedCall / NotAuthorised / NoERC725YDataKeysAllowed), edit, remove, last-admin
 // guard, LSP14 ownership transfer/accept (new Key Manager and EOA) and renounce.
+import { savePolicy, DEFAULT_POLICY } from "../../src/core/policy.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -151,13 +152,20 @@ describe("controllers", () => {
     await run(ctx, "controller add", { address: h.lsp["LSP1UniversalReceiverDelegateUP@0.14.0"], bits: "0x20080" });
   });
 
-  it("refuses to remove/strip the last admin controller unless the approval says so explicitly", async () => {
+  it("refuses to remove/strip the last admin controller without the human's code, which names the consequence", async () => {
     await run(ctx, "controller remove", { address: human.address });
-    const e1 = await run(ctx, "controller remove", { address: agent.address }).catch((e) => e);
+    // delegated admin (allowAdmin) + --yes never covers locking the profile
+    const auto = testContext(ctx.home, agent, { yes: true });
+    await savePolicy(ctx.home, { ...DEFAULT_POLICY, allowAdmin: true });
+    const e1 = await run(auto, "controller remove", { address: agent.address }).catch((e) => e);
     expect(e1.code).toBe("CONSENT_REQUIRED");
     expect(e1.message).toMatch(/LAST controller/);
-    const e2 = await run(ctx, "controller edit", { address: agent.address, permissions: ["CALL"] }).catch((e) => e);
+    expect(e1.details.approval.say).toMatch(/nobody could change controllers again/);
+    const e2 = await run(auto, "controller edit", { address: agent.address, permissions: ["CALL"] }).catch((e) => e);
     expect(e2.code).toBe("CONSENT_REQUIRED");
+    // the code for the remove never passes the edit
+    await expect(run(testContext(ctx.home, agent, { yes: true, approval: e1.details.approval.reply }), "controller edit", { address: agent.address, permissions: ["CALL"] })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await savePolicy(ctx.home, DEFAULT_POLICY);
     // explicit approval on a throwaway profile
     const t = (await deployProfileFor(ctx, agent, h.chainId)).profile;
     const lockCtx = testContext(ctx.home, agent, { approval: "I understand this removes the last admin controller and locks the profile" });
@@ -219,7 +227,7 @@ describe("ownership (LSP14)", () => {
 
   it("renounce: approval mentioning 'renounce' per step, start → wait 200 blocks → confirm", async () => {
     const p = (await deployProfileFor(ctx, agent, h.chainId)).profile;
-    await expect(run(ctx, "ownership renounce", { profile: p })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    await expect(run(testContext(ctx.home, agent, { yes: true }), "ownership renounce", { profile: p })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { say: expect.stringMatching(/permanently uncontrollable/) } } });
     const rctx = testContext(ctx.home, agent, { approval: "I want to renounce ownership of this test profile" });
     const s1 = await run(rctx, "ownership renounce", { profile: p });
     expect(s1.data.step).toBe("start");

@@ -170,7 +170,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
       next: [
         "Send `say` to the human with the QR code from `media` attached. Do not shorten or rewrite the link.",
         `When the human says it is done: up permissions check-grant${req.profile ? "" : " --profile <their profile address>"}`,
-        "If it reports exact or narrower: up profile join <profile> --chains 42 --approval \"<the human's words that gave you this profile>\" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.",
+        "If it reports exact or narrower: up profile join <profile> --chains 42 --approval \"CONFIG <code from their reply>\" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.",
         "Never deploy a new profile for this, never ask for a key, seed phrase or password, and do not act on the profile before check-grant confirms the permission on-chain.",
       ],
     }, "url", "link"),
@@ -255,7 +255,7 @@ export async function runCheckGrant(ctx: VerbContext, a: Record<string, any>): P
   const ownDefault = cfg.defaultProfile && cfg.defaultProfile.toLowerCase() !== profile.toLowerCase() && (await profileRole(ctx, cfg.defaultProfile as Address)) === "own";
   // making it the default profile is the human's decision (SKILL-12): their own words that named this profile are the approval
   const becomesDefault = !ownDefault && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
-  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "<the human's words that gave you this profile>"` : ""}`;
+  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "CONFIG <code from their reply>"` : ""}`;
   const say = {
     exact: `Done: your profile now lets me do exactly what you approved. I can't change owners, controllers or permissions.`,
     narrower: `Done: your profile lets me do part of what I asked${missing.length ? ` (not: ${missing.join(", ")})` : ""}. That's fine; I'll only do what you allowed.`,

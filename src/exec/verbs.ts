@@ -139,7 +139,7 @@ defineVerb({
   params: [...CALL_PARAMS, { name: "calls", type: "json", description: "Optional JSON array of calls (batch) instead of --to/--data." }, ...PATH_PARAMS],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    const sim: VerbContext = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => {} };
+    const sim: VerbContext = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => ({ via: "preview" as const, kind: "action" as const, digest: "" }) };
     let req: ExecRequestExt;
     let unit: (string | undefined)[];
     if (a.calls !== undefined) {

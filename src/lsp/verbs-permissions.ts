@@ -14,7 +14,8 @@ import { LSP14_RENOUNCE_DELAY, LSP14_RENOUNCE_PERIOD } from "./constants.ts";
 import { PRESETS, decodePermissions, encodePermissions, explainPermissions, getPreset, PERMISSION_INFO } from "./permissions.ts";
 import { describeAllowedCall, encodeAllowedCalls, type AllowedCallInput } from "./allowed.ts";
 import { allowedKeyFor } from "./schemas.ts";
-import { buildAddController, buildEditController, buildRemoveController, requireLockApproval, wouldLockProfile, type ControllerSpec, type WriteSet } from "./controllers.ts";
+import { humanRequired } from "../core/context.ts";
+import { buildAddController, buildEditController, buildRemoveController, LOCK_REASON, wouldLockProfile, type ControllerSpec, type WriteSet } from "./controllers.ts";
 import { readControllerPermissions, readControllers, resolveKeyManager, type ControllerInfo } from "./profile.ts";
 import { hasCode, latestBlock, tryRead } from "./read.ts";
 import { addressArg, permissionValueFrom } from "./verbs-account.ts";
@@ -218,9 +219,9 @@ defineVerb({
     } catch (e) {
       throw new UpError("BAD_ARGS", (e as Error).message);
     }
-    if (next !== undefined && wouldLockProfile(state, { address, permissions: next })) requireLockApproval(ctx.flags.approval);
+    const locks = next !== undefined && wouldLockProfile(state, { address, permissions: next });
     const ws = buildEditController(state, address, { permissions: next, allowedCalls: allowedCallsArg(a["allowed-calls"]), allowedDataKeys: allowedKeysArg(a["allowed-keys"]) });
-    const out = await applyWriteSet(ctx, a, "controller edit", chainId, profile, ws);
+    const out = await applyWriteSet(locks ? humanRequired(ctx, LOCK_REASON) : ctx, a, "controller edit", chainId, profile, ws);
     const verified = out.status === "success" ? await readBack(ctx, chainId, profile, address, { permissions: next }) : undefined;
     return { data: { ...out, change: ws.summary, verified }, text: outcomeText(out), warnings: [...ws.warnings, ...(out.warnings ?? [])] };
   },
@@ -236,9 +237,9 @@ defineVerb({
     const { chainId, profile } = await chainAndProfile(ctx, a);
     const address = addressArg(a.address, "address");
     const state = await readControllers(ctx, chainId, profile);
-    if (wouldLockProfile(state, { address, permissions: null })) requireLockApproval(ctx.flags.approval);
+    const locks = wouldLockProfile(state, { address, permissions: null });
     const ws = buildRemoveController(state, address);
-    const out = await applyWriteSet(ctx, a, "controller remove", chainId, profile, ws);
+    const out = await applyWriteSet(locks ? humanRequired(ctx, LOCK_REASON) : ctx, a, "controller remove", chainId, profile, ws);
     const verified = out.status === "success" ? await readBack(ctx, chainId, profile, address, { removed: true }) : undefined;
     return { data: { ...out, change: ws.summary, verified }, text: outcomeText(out), warnings: [...ws.warnings, ...(out.warnings ?? [])] };
   },
@@ -389,9 +390,6 @@ defineVerb({
   params: [...PATH_PARAMS],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    if (!ctx.flags.dryRun && !/renounce/i.test(ctx.flags.approval ?? "")) {
-      throw new UpError("CONSENT_REQUIRED", "renouncing ownership makes the profile permanently uncontrollable (no owner, no controllers, no recovery)", { hint: 'only with the human\'s explicit words for THIS step, e.g. --approval "I want to renounce ownership of <profile>"; it is asked again for the confirmation call' });
-    }
     const delay = (await tryRead<bigint>(ctx, chainId, profile, UP_ABI, "RENOUNCE_OWNERSHIP_CONFIRMATION_DELAY")) ?? LSP14_RENOUNCE_DELAY;
     const period = (await tryRead<bigint>(ctx, chainId, profile, UP_ABI, "RENOUNCE_OWNERSHIP_CONFIRMATION_PERIOD")) ?? LSP14_RENOUNCE_PERIOD;
     const head = (await latestBlock(ctx, chainId)).number;
@@ -405,7 +403,9 @@ defineVerb({
       throw new UpError("BAD_ARGS", `renounce was started at block ${started}; it can be confirmed between blocks ${started + delay} and ${started + delay + period} (now ${head})`, { hint: "wait, then run up ownership renounce again with a fresh approval" });
     } else step = "confirm";
     const payload = encodeFunctionData({ abi: UP_ABI, functionName: "renounceOwnership" });
-    const out = await executeAuto(ctx, { chainId, profile, payload, verb: `ownership renounce (${step})`, risk: "admin", summaryExtra: { ownership: { action: "renounceOwnership", step: step === "start" ? "1/2 start (no effect yet; confirm within the window)" : "2/2 CONFIRM — the profile will have NO owner", startedAtBlock: started?.toString(), window: started !== undefined ? [String(started + delay), String(started + delay + period)] : undefined } } } as ExecRequestExt, execOptions(a));
+    // each step needs its own code; the confirmation names the consequence (no keyword gate)
+    const rctx = humanRequired(ctx, "renouncing ownership makes the profile permanently uncontrollable: no owner, no controllers, no recovery");
+    const out = await executeAuto(rctx, { chainId, profile, payload, verb: `ownership renounce (${step})`, risk: "admin", summaryExtra: { ownership: { action: "renounceOwnership", step: step === "start" ? "1/2 start (no effect yet; confirm within the window)" : "2/2 CONFIRM — the profile will have NO owner", startedAtBlock: started?.toString(), window: started !== undefined ? [String(started + delay), String(started + delay + period)] : undefined } } } as ExecRequestExt, execOptions(a));
     const window = step === "start" && out.blockNumber ? { confirmFrom: (BigInt(out.blockNumber) + delay).toString(), confirmUntil: (BigInt(out.blockNumber) + delay + period).toString() } : undefined;
     return {
       data: { ...out, step, window },

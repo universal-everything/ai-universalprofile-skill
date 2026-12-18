@@ -1,3 +1,4 @@
+import { decideFor } from "../../support/context.ts";
 // Regression tests for the final-review findings fixed in src/core and src/chain.
 import { describe, expect, it, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
@@ -23,19 +24,19 @@ describe("policy: token moves, secret verbs, policy changes", () => {
     expect(VALUE_MOVING_SELECTORS.has("0x760d9bba")).toBe(true); // LSP7 transfer
     expect(VALUE_MOVING_SELECTORS.has("0xa22cb465")).toBe(true); // setApprovalForAll
     const token = "0x00000000000000000000000000000000000000aa";
-    await expect(requireConsent(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, value: 0n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
-    await expect(requireConsent(home, base, { verb: "token approve", risk: "write", chainId: 42, selector: approve, target: token, value: 0n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
-    await requireConsent(home, { ...base, yes: false, approval: "send 1 token" }, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, summary: {} });
+    await expect(decideFor(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, value: 0n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    await expect(decideFor(home, base, { verb: "token approve", risk: "write", chainId: 42, selector: approve, target: token, value: 0n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    await decideFor(home, { ...base, yes: false, approval: "send 1 token" }, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, summary: {} });
     await savePolicy(home, { ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [token] });
-    await requireConsent(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, summary: {} });
-    await expect(requireConsent(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: "0x00000000000000000000000000000000000000bb", summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    await decideFor(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: token, summary: {} });
+    await expect(decideFor(home, base, { verb: "token transfer", risk: "write", chainId: 42, selector: transfer, target: "0x00000000000000000000000000000000000000bb", summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
   });
   it("secret verbs and policy changes always need the human, even with allowAdmin", async () => {
     const home = tmp();
     await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true });
-    await expect(requireConsent(home, base, { verb: "key activate", risk: "secret", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-    await expect(requireConsent(home, base, { verb: "policy set", risk: "admin", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-    await requireConsent(home, base, { verb: "controller add", risk: "admin", summary: {} }); // delegated admin still works
+    await expect(decideFor(home, base, { verb: "key activate", risk: "secret", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    await expect(decideFor(home, base, { verb: "policy set", risk: "admin", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    await decideFor(home, base, { verb: "controller add", risk: "admin", summary: {} }); // delegated admin still works
   });
 });
 

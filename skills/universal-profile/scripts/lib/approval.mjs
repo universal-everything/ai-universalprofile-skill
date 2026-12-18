@@ -1,0 +1,585 @@
+// Universal Profile skill — approval codes (loaded on demand by app.mjs)
+// Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint adcb6055e088 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
+import { createRequire as __upCreateRequire } from "node:module";
+const require = __upCreateRequire(import.meta.url);
+
+
+// src/core/approval.ts
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { appendFile } from "node:fs/promises";
+const { ALWAYS_HUMAN_VERBS, loadPolicy, policyAllows, utcDay } = $s13;
+const { ensureDir, paths, readJson, writeJson } = $s10;
+const { toJson } = $s11;
+const { UpError: UpError2 } = $s9;
+const { writeFileAtomic, isJsonObject } = $s10;
+const { withLock } = $s12;
+const { releaseKeys } = $s11;
+const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s16;
+const { x402Suspension } = $s40;
+
+// src/core/token-guard.ts
+import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
+const { UpError } = $s9;
+var TOKEN_SAFE_SELECTORS = new Set(
+  [
+    "function revokeOperator(address,address,bool,bytes)",
+    // LSP7
+    "function revokeOperator(address,bytes32,bool,bytes)",
+    // LSP8
+    "function decreaseAllowance(address,address,uint256,bytes)",
+    // LSP7
+    "function decreaseAllowance(address,uint256)",
+    // ERC-20 (OZ)
+    "function setData(bytes32,bytes)",
+    // LSP4 metadata (issuer)
+    "function setDataBatch(bytes32[],bytes[])",
+    "function setDataForTokenId(bytes32,bytes32,bytes)",
+    "function setDataBatchForTokenIds(bytes32[],bytes32[],bytes[])",
+    // read-only functions (harmless even when executed as a transaction)
+    "function balanceOf(address)",
+    "function totalSupply()",
+    "function decimals()",
+    "function name()",
+    "function symbol()",
+    "function owner()",
+    "function allowance(address,address)",
+    "function authorizedAmountFor(address,address)",
+    "function getOperatorsOf(address)",
+    "function getOperatorsOf(bytes32)",
+    "function isOperatorFor(address,bytes32)",
+    "function tokenOwnerOf(bytes32)",
+    "function tokenIdsOf(address)",
+    "function getData(bytes32)",
+    "function getDataBatch(bytes32[])",
+    "function getDataForTokenId(bytes32,bytes32)",
+    "function supportsInterface(bytes4)",
+    "function ownerOf(uint256)",
+    "function isApprovedForAll(address,address)",
+    "function getApproved(uint256)"
+  ].map((s) => toFunctionSelector(s).toLowerCase())
+);
+var LSP7_IDS = ["0xc52d6008", "0xb3c4928f", "0xdaa746b7"];
+var LSP8_IDS = ["0x3a271706", "0xecad9f75", "0x30dc5278"];
+var NFT_IDS = ["0x80ac58cd", "0xd9b67a26"];
+var probeAbi = parseAbi(["function supportsInterface(bytes4) view returns (bool)", "function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)"]);
+var cache = /* @__PURE__ */ new Map();
+function isRevert(e) {
+  const code = e?.code;
+  if (code === 3) return true;
+  return /revert|invalid opcode|vm execution error|execution error/i.test(String(e?.message ?? ""));
+}
+var TokenCheckUnavailable = class extends Error {
+};
+async function call(ctx, chainId, to, data) {
+  try {
+    const r = await ctx.rpc.request(chainId, "eth_call", [{ to, data }, "latest"]);
+    return typeof r === "string" ? r : void 0;
+  } catch (e) {
+    if (isRevert(e)) return void 0;
+    throw new TokenCheckUnavailable(String(e?.message ?? e));
+  }
+}
+async function isTokenContract(ctx, chainId, target) {
+  const key = `${chainId}:${target.toLowerCase()}`;
+  if (cache.has(key)) return cache.get(key);
+  let code;
+  try {
+    code = await ctx.rpc.request(chainId, "eth_getCode", [target, "latest"]);
+  } catch (e) {
+    throw new TokenCheckUnavailable(String(e?.message ?? e));
+  }
+  let token = false;
+  if (code && code !== "0x") {
+    for (const id of [...LSP7_IDS, ...LSP8_IDS, ...NFT_IDS]) {
+      const r = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "supportsInterface", args: [id] }));
+      if (r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n) {
+        token = true;
+        break;
+      }
+    }
+    if (!token) {
+      const ts = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "totalSupply" }));
+      const bal = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "balanceOf", args: [target] }));
+      token = Boolean(ts && ts.length === 66 && bal && bal.length === 66);
+    }
+  }
+  cache.set(key, token);
+  return token;
+}
+function delegated(policy, target) {
+  return policy.allowTokenMoves && (policy.tokenTargets.includes("*") || policy.tokenTargets.map((t) => t.toLowerCase()).includes(target.toLowerCase()));
+}
+async function guardTokenMoves(ctx, policy, req) {
+  if (req.chainId === void 0) return;
+  const calls = req.calls?.length ? req.calls.map((c) => ({ target: c.to, selector: c.data.length >= 10 ? c.data.slice(0, 10) : "0x", value: c.value })) : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
+  for (const c of calls) {
+    const sel = (c.selector ?? "0x").toLowerCase();
+    if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
+    if (delegated(policy, c.target)) continue;
+    let token;
+    try {
+      token = await isTokenContract(ctx, req.chainId, c.target);
+    } catch (e) {
+      if (!(e instanceof TokenCheckUnavailable)) throw e;
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
+        hint: "retry when the RPC works again, or show the human details.approval.say and pass the code from their reply with --approval",
+        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" }
+      });
+    }
+    if (token) {
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
+        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set",
+        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel }
+      });
+    }
+  }
+}
+
+// src/core/approval.ts
+const { generatePassword } = $s6;
+
+// src/core/approval-kinds.ts
+var VERB_APPROVAL_KINDS = {
+  // action: a write or admin above the limits
+  "account 4337 deploy-entrypoint": "action",
+  "account 4337 deploy-extension": "action",
+  "account 4337 deposit": "action",
+  "account 4337 disable": "action",
+  "account 4337 enable": "action",
+  "account 4337 withdraw": "action",
+  "account data set": "action",
+  "account deploy": "action",
+  "account extensions add": "action",
+  "account extensions remove": "action",
+  "account manifest export": "action",
+  "account urd set": "action",
+  "allowed-calls set": "action",
+  "allowed-keys set": "action",
+  "contract call": "action",
+  "controller add": "action",
+  "controller edit": "action",
+  "controller remove": "action",
+  "exec batch": "action",
+  "exec relay": "action",
+  "exec send": "action",
+  "exec userop": "action",
+  follow: "action",
+  "follow batch": "action",
+  "nonce channel create": "action",
+  "ownership accept": "action",
+  "ownership renounce": "action",
+  "ownership transfer": "action",
+  "profile metadata set": "action",
+  "relayer execute": "action",
+  "sign message": "action",
+  "sign typed-data": "action",
+  "token approve": "action",
+  "token transfer": "action",
+  unfollow: "action",
+  "x402 pay": "action",
+  // LIMIT: policy set (loosening; until session B's loosening rule every policy set, fail closed)
+  "policy set": "LIMIT",
+  // CONFIG: whom the skill trusts or acts for
+  "bundler set": "CONFIG",
+  "chains rpc set": "CONFIG",
+  "config set": "CONFIG",
+  "relayer add": "CONFIG",
+  "relayer remove": "CONFIG",
+  "profile link": "CONFIG",
+  "profile join": "CONFIG",
+  // KEYSTORE: key store choices and key lifecycle
+  "backup import": "KEYSTORE",
+  "key activate": "KEYSTORE",
+  "key new-candidate": "KEYSTORE",
+  // TODO(session C, WP4 F5): `init --backend <not auto>` and `start --backend/--host` need a KEYSTORE code;
+  // `auto` stays free. Until then both create the first key without consent, as in 1.x.
+  init: "KEYSTORE",
+  start: "KEYSTORE",
+  // EXPORT: every file that carries keys
+  "backup export": "EXPORT",
+  "key backup": "EXPORT",
+  // none: state-changing by the MCP hints, but no consent by design (caches, an index, a link file, a quota login)
+  "backup list": "none",
+  "chains add": "none",
+  "chains refresh": "none",
+  "chains rpc find": "none",
+  "permissions authorize-link": "none",
+  "relayer quota": "none"
+};
+
+// src/core/approval.ts
+var CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+var CODE_LENGTH = 6;
+var CODE_TTL_MS = 5 * 6e4;
+var MAX_ATTEMPTS_PER_CODE = 3;
+var MAX_WRONG_WINDOW = 10;
+var WRONG_WINDOW_MS = 10 * 6e4;
+var MAX_PENDING = 20;
+var HISTORY_MS = 30 * 6e4;
+var SENSITIVE = ["LIMIT", "LEVEL", "CONFIG", "KEYSTORE", "EXPORT"];
+var KIND_WORDS = SENSITIVE;
+var clock = () => Date.now();
+function setApprovalClock(fn) {
+  clock = fn ?? (() => Date.now());
+}
+function resolveKind(req) {
+  if (req.kind) return req.kind;
+  const listed = VERB_APPROVAL_KINDS[req.verb];
+  if (listed && listed !== "none") return listed;
+  if (req.risk === "config") return "CONFIG";
+  if (req.risk === "secret") return "KEYSTORE";
+  return "action";
+}
+var isSensitive = (k) => k !== "action";
+function newCode() {
+  let c = "";
+  for (let i = 0; i < CODE_LENGTH; i++) c += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return c;
+}
+var showCode = (c) => `${c.slice(0, 3)}-${c.slice(3)}`;
+function parseApproval(input) {
+  if (input === void 0) return void 0;
+  const raw = String(input).trim();
+  if (raw === "") return void 0;
+  const m = /^(?:([A-Za-z]+)[\s:]+)?([A-Za-z0-9][A-Za-z0-9\s-]*)$/.exec(raw);
+  let word;
+  let rest = raw;
+  if (m && m[1] && KIND_WORDS.includes(m[1].toUpperCase())) {
+    word = m[1].toUpperCase();
+    rest = m[2];
+  }
+  const code = rest.replace(/[\s-]+/g, "").toUpperCase();
+  if (code.length !== CODE_LENGTH || [...code].some((ch) => !CODE_ALPHABET.includes(ch))) {
+    throw new UpError2("APPROVAL_CODE_REQUIRED", "--approval takes the one-time code the human replied with (like K7M-4QX), not words: in 2.0.0 free text never approves anything", {
+      hint: "run the same command without --approval: the refusal (or a --dry-run preview) carries details.approval with a code and a sentence to show the human. Pass a code only when it appears in the human's own message; never type, guess or reuse one",
+      details: { reason: "not-a-code" }
+    });
+  }
+  return { code, ...word ? { word } : {} };
+}
+function canonical(v) {
+  if (typeof v === "bigint") return JSON.stringify(v.toString());
+  if (v instanceof Uint8Array) return JSON.stringify("0x" + Buffer.from(v).toString("hex"));
+  if (Array.isArray(v)) return `[${v.map((x) => x === void 0 ? "null" : canonical(x)).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v;
+    return `{${Object.keys(o).filter((k) => o[k] !== void 0 && typeof o[k] !== "function").sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+var lowerHex = (s) => typeof s === "string" && /^0x[0-9a-fA-F]*$/.test(s) ? s.toLowerCase() : s;
+function digestBody(req) {
+  const calls = req.calls?.map((c) => ({ to: lowerHex(c.to), value: c.value, data: lowerHex(c.data), operation: c.operation }));
+  return {
+    ...calls?.length ? { calls } : {},
+    ...req.body !== void 0 ? { body: req.body } : {},
+    ...!calls?.length && req.body === void 0 ? { summary: req.summary, value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector) } : {},
+    ...req.relayValidity !== void 0 ? { relayValidity: req.relayValidity } : {},
+    ...req.feeCeiling !== void 0 ? { feeCeiling: req.feeCeiling } : {},
+    ...req.passwordSource !== void 0 ? { passwordSource: req.passwordSource } : {},
+    ...req.outside !== void 0 ? { outside: req.outside } : {},
+    ...req.needsHuman !== void 0 ? { needsHuman: req.needsHuman } : {},
+    ...req.verbArgs !== void 0 ? { args: req.verbArgs } : {}
+  };
+}
+function digestOf(req, kind = resolveKind(req)) {
+  const action = { v: 2, verb: req.verb, kind, chainId: req.chainId ?? null, profile: lowerHex(req.profile) ?? null, signer: lowerHex(req.signer) ?? null, body: digestBody(req) };
+  return createHash("sha256").update(canonical(action)).digest("hex");
+}
+var pendingFile = (home) => join(home, "approvals", "pending.json");
+var empty = () => ({ version: 1, entries: [], wrong: [], past: [] });
+function validStore(v) {
+  if (!isJsonObject(v) || v.version !== 1 || !Array.isArray(v.entries) || !Array.isArray(v.wrong) || !Array.isArray(v.past)) return false;
+  return v.entries.every((e) => isJsonObject(e) && typeof e.digest === "string" && typeof e.codeHash === "string" && typeof e.salt === "string" && typeof e.expiresAt === "number" && typeof e.attempts === "number" && typeof e.kind === "string");
+}
+async function readStore(home) {
+  let text;
+  try {
+    text = await readFile(pendingFile(home), "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return { store: empty(), damaged: false };
+    return { store: empty(), damaged: true };
+  }
+  try {
+    const v = JSON.parse(text);
+    return validStore(v) ? { store: v, damaged: false } : { store: empty(), damaged: true };
+  } catch {
+    return { store: empty(), damaged: true };
+  }
+}
+async function writeStore(home, s) {
+  await writeFileAtomic(pendingFile(home), JSON.stringify(s) + "\n", 384);
+}
+function prune(s, now) {
+  for (const e of s.entries) if (e.expiresAt <= now) s.past.push({ digest: e.digest, salt: e.salt, codeHash: e.codeHash, reason: "expired", at: now });
+  s.entries = s.entries.filter((e) => e.expiresAt > now);
+  s.wrong = s.wrong.filter((t) => now - t < WRONG_WINDOW_MS);
+  s.past = s.past.filter((p) => now - p.at < HISTORY_MS).slice(-200);
+}
+var hashCode = (salt, digest, code) => createHash("sha256").update(`up-approval-code\0${salt}\0${digest}\0${code}`).digest("hex");
+var sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+function passwordKey(code, digest, salt) {
+  return scryptSync(`up-approval-password\0${digest}\0${code}`, salt, 32, { N: 1 << 14, r: 8, p: 1 });
+}
+function seal(password, code, digest) {
+  const salt = randomBytes(16);
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", passwordKey(code, digest, salt), iv);
+  const data = Buffer.concat([c.update(password, "utf8"), c.final()]);
+  return { salt: salt.toString("hex"), iv: iv.toString("hex"), tag: c.getAuthTag().toString("hex"), data: data.toString("hex") };
+}
+function unseal(s, code, digest) {
+  const d = createDecipheriv("aes-256-gcm", passwordKey(code, digest, Buffer.from(s.salt, "hex")), Buffer.from(s.iv, "hex"));
+  d.setAuthTag(Buffer.from(s.tag, "hex"));
+  return Buffer.concat([d.update(Buffer.from(s.data, "hex")), d.final()]).toString("utf8");
+}
+var KIND_WORDING = {
+  action: "",
+  LIMIT: "This changes my limits: what I may do on my own without asking you.",
+  LEVEL: "This changes my autonomy level: what I may do on my own without asking you.",
+  CONFIG: "This changes which relayer, network endpoint or profile I trust and act for.",
+  KEYSTORE: "This changes my keys or where they are stored.",
+  EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. This cannot be undone."
+};
+function describeAction(req) {
+  if (req.describe) return req.describe;
+  const effect = typeof req.summary?.effect === "string" ? req.summary.effect : typeof req.summary?.action === "string" ? req.summary.action : void 0;
+  const where = req.chainId !== void 0 ? ` on chain ${req.chainId}` : "";
+  return effect ? `${effect}${where}` : `run "${req.verb}"${where}`;
+}
+function sayFor(req, kind, reply, password) {
+  const head = kind === "action" ? `I want to ${describeAction(req)}.` : `${KIND_WORDING[kind]} I want to ${describeAction(req)}.`;
+  const pw = password ? ` The backup password will be ${password} (write it down now; I will not repeat it with the file).` : "";
+  const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
+  return `${head}${why}${pw} If that's OK, reply with \`${reply}\` (valid 5 minutes, only for this).`;
+}
+async function issueCode(home, req, opts = {}) {
+  const kind = resolveKind(req);
+  const digest = digestOf(req, kind);
+  const code = newCode();
+  const salt = randomBytes(16).toString("hex");
+  const now = clock();
+  const generate = opts.generatePassword ?? (kind === "EXPORT" && req.passwordSource === "generated");
+  const password = generate ? generatePassword() : void 0;
+  await withLock(home, "approvals", async () => {
+    const { store } = await readStore(home);
+    prune(store, now);
+    for (const e of store.entries.filter((x) => x.digest === digest)) store.past.push({ digest, salt: e.salt, codeHash: e.codeHash, reason: "replaced-by-newer", at: now });
+    store.entries = store.entries.filter((x) => x.digest !== digest);
+    while (store.entries.length >= MAX_PENDING) {
+      const old = store.entries.shift();
+      store.past.push({ digest: old.digest, salt: old.salt, codeHash: old.codeHash, reason: "replaced-by-newer", at: now });
+    }
+    store.entries.push({ kind, digest, salt, codeHash: hashCode(salt, digest, code), issuedAt: now, expiresAt: now + CODE_TTL_MS, attempts: 0, ...password ? { generatedPassword: seal(password, code, digest) } : {} });
+    await writeStore(home, store);
+  });
+  const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
+  const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password) };
+  if (password) {
+    releaseKeys(offer, "say");
+    registerSecretAfterOutput(password);
+  }
+  return offer;
+}
+function invalid(reason) {
+  const what = {
+    wrong: "the code does not match this action (a typo, or a code for another action or other details)",
+    used: "the code was already used (a code works once)",
+    expired: "the code expired (codes work for 5 minutes)",
+    "replaced-by-newer": "a newer code was issued for this action, which replaced this one",
+    "cleared-after-wrong-attempts": "too many wrong codes were tried, so all waiting codes were cleared",
+    "wrong-kind": "the code was given without, or with the wrong, kind word (e.g. LIMIT K7M-4QX)"
+  };
+  return new UpError2("APPROVAL_CODE_INVALID", `approval code not accepted: ${what[reason]}`, {
+    hint: "nothing was sent. Tell the human what happened, run the same command without --approval to get a new code, show its details.approval.say and wait for their reply",
+    details: { reason }
+  });
+}
+async function consumeCode(home, req, given) {
+  const kind = resolveKind(req);
+  const digest = digestOf(req, kind);
+  const now = clock();
+  return withLock(home, "approvals", async () => {
+    const { store, damaged } = await readStore(home);
+    if (damaged) {
+      await writeStore(home, empty());
+      throw new UpError2("APPROVAL_CODE_INVALID", "the approval store was damaged; it was reset and no code was accepted", { hint: "run the same command without --approval to get a new code for the human", details: { reason: "wrong" } });
+    }
+    prune(store, now);
+    const entry = store.entries.find((e) => e.digest === digest);
+    const matches = !!entry && sameHash(entry.codeHash, hashCode(entry.salt, digest, given.code));
+    const wordOk = isSensitive(kind) ? given.word === kind : given.word === void 0;
+    if (entry && matches && wordOk) {
+      store.entries = store.entries.filter((e) => e !== entry);
+      store.past.push({ digest, salt: entry.salt, codeHash: entry.codeHash, reason: "used", at: now });
+      let generatedPassword;
+      if (entry.generatedPassword) {
+        generatedPassword = unseal(entry.generatedPassword, given.code, digest);
+        registerSecret(generatedPassword);
+      }
+      await writeStore(home, store);
+      return { digest, kind, ...generatedPassword ? { generatedPassword } : {} };
+    }
+    let reason = "wrong";
+    if (entry && matches && !wordOk) reason = "wrong-kind";
+    else {
+      const past = [...store.past].reverse().find((p) => p.digest === digest && sameHash(p.codeHash, hashCode(p.salt, digest, given.code)));
+      if (past) reason = past.reason;
+    }
+    if (reason === "wrong" || reason === "wrong-kind") {
+      store.wrong.push(now);
+      if (entry) {
+        entry.attempts += 1;
+        if (entry.attempts >= MAX_ATTEMPTS_PER_CODE) {
+          store.entries = store.entries.filter((e) => e !== entry);
+          store.past.push({ digest, salt: entry.salt, codeHash: entry.codeHash, reason: "cleared-after-wrong-attempts", at: now });
+        }
+      }
+      if (store.wrong.length >= MAX_WRONG_WINDOW) {
+        for (const e of store.entries) store.past.push({ digest: e.digest, salt: e.salt, codeHash: e.codeHash, reason: "cleared-after-wrong-attempts", at: now });
+        store.entries = [];
+        store.wrong = [];
+      }
+    }
+    await writeStore(home, store);
+    throw invalid(reason);
+  });
+}
+async function clearPending(home) {
+  await withLock(home, "approvals", () => writeStore(home, empty()));
+}
+var HOST_CONFIRM_ENV = "UP_HOST_CONFIRM";
+var host = { enabled: false };
+function configureHostApproval(enabled, provider) {
+  host = { enabled, provider };
+}
+function hostApprovalState() {
+  return { enabled: host.enabled, ...host.provider ? { provider: host.provider.id } : {} };
+}
+async function askHost(req, kind) {
+  if (kind !== "action" || !host.enabled || !host.provider) return "unavailable";
+  try {
+    return await host.provider.confirm({ kind: "action", say: `I want to ${describeAction(req)}.${req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : ""} Allow this once?`, digest: digestOf(req, kind), summary: req.summary });
+  } catch {
+    return "unavailable";
+  }
+}
+var selectorOf = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
+async function outsideLimits(ctx, policy, req) {
+  const top = policyAllows(policy, req);
+  if (!top.ok) return top.reason;
+  for (const c2 of req.calls ?? []) {
+    const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c2.to, selector: selectorOf(c2.data), value: c2.value });
+    if (!v.ok) return `call to ${c2.to}: ${v.reason}`;
+  }
+  if (req.risk === "write") {
+    try {
+      await guardTokenMoves(ctx, policy, req);
+    } catch (e) {
+      if (e instanceof UpError2 && e.code === "POLICY_DENIED") return e.message.replace(/^outside the delegated policy: /, "");
+      throw e;
+    }
+  }
+  const c = await readJson(paths.cache(ctx.home, "daily-counter.json"), { day: utcDay(), count: 0 });
+  if (c.day === utcDay() && c.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  return void 0;
+}
+function humanOnly(policy, req, kind) {
+  if (req.needsHuman) return req.needsHuman;
+  if (kind !== "action") return `${KIND_WORDING[kind].replace(/^This /, "it ").replace(/\.$/, "")}`;
+  if (req.risk === "secret") return "it touches the agent's keys";
+  if (req.risk === "config") return "it changes which relayer, endpoint or profile the skill trusts";
+  if (ALWAYS_HUMAN_VERBS.has(req.verb)) return req.verb === "policy set" ? "it changes the agent's limits" : "it changes which contract is the human's profile on a chain";
+  if (req.risk === "admin" && !policy.allowAdmin) return "it changes control of the profile";
+  return void 0;
+}
+async function countAction(home) {
+  const counterFile = paths.cache(home, "daily-counter.json");
+  const c = await readJson(counterFile, { day: utcDay(), count: 0 });
+  const cur = c.day === utcDay() ? c : { day: utcDay(), count: 0 };
+  await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
+}
+async function auditDecision(home, d, req) {
+  await ensureDir(home);
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), decision: d.via, kind: d.kind, digest: d.digest, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary ?? req.summary }, false) + "\n";
+  assertNothingSecretToWrite(line, "the audit log");
+  await appendFile(paths.audit(home), line, { mode: 384 });
+}
+async function decide(ctx, approvalInput, req) {
+  const home = ctx.home;
+  const flags = ctx.flags;
+  const kind = resolveKind(req);
+  if (req.verb === "x402 pay") {
+    if (await x402Suspension(home)) throw new UpError2("POLICY_DENIED", "x402 payments are suspended: paid content contained this agent's own key, so the key is likely leaked", { hint: "tell the human; only a LIMIT-coded up policy set lifts it, after the key is replaced", details: { reason: "X402_SUSPENDED" } });
+  }
+  const given = parseApproval(approvalInput);
+  const policy = await loadPolicy(home);
+  const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
+  const digest = digestOf(req, kind);
+  const human = humanOnly(policy, req, kind);
+  const reason = human ?? await outsideLimits(ctx, policy, req);
+  if (flags.dryRun) {
+    if (!reason) return { via: "preview", kind, digest };
+    return { via: "preview", kind, digest, approval: await issueCode(home, req) };
+  }
+  if (!reason && flags.yes) {
+    const d = { via: "policy", kind, digest };
+    await countAction(home);
+    await auditDecision(home, d, req);
+    return d;
+  }
+  if (given) {
+    const r = await consumeCode(home, req, given);
+    const d = { via: "code", kind, digest: r.digest, ...r.generatedPassword ? { generatedPassword: r.generatedPassword } : {} };
+    await countAction(home);
+    await auditDecision(home, d, req);
+    return d;
+  }
+  if (!reason) {
+    throw new UpError2("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
+  }
+  const host2 = await askHost(req, kind);
+  if (host2 === "accept") {
+    const d = { via: "host", kind, digest };
+    await countAction(home);
+    await auditDecision(home, d, req);
+    return d;
+  }
+  if (host2 === "decline") throw new UpError2("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
+  const approval = await issueCode(home, req);
+  const hint = `show details.approval.say to the human verbatim and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
+  if (flags.yes && !human) throw new UpError2("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval } });
+  throw new UpError2("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval } });
+}
+export {
+  CODE_ALPHABET,
+  CODE_LENGTH,
+  CODE_TTL_MS,
+  HOST_CONFIRM_ENV,
+  KIND_WORDING,
+  MAX_ATTEMPTS_PER_CODE,
+  MAX_PENDING,
+  MAX_WRONG_WINDOW,
+  WRONG_WINDOW_MS,
+  askHost,
+  canonical,
+  clearPending,
+  configureHostApproval,
+  consumeCode,
+  decide,
+  digestBody,
+  digestOf,
+  hostApprovalState,
+  isSensitive,
+  issueCode,
+  newCode,
+  parseApproval,
+  pendingFile,
+  resolveKind,
+  setApprovalClock,
+  showCode
+};

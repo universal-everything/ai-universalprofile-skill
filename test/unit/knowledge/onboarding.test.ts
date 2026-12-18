@@ -49,7 +49,7 @@ describe("onboarding options", () => {
   it("existing profile path starts with the authorization link on LUKSO and keeps the manual hand-over elsewhere", () => {
     const existing = onboardingPaths(ctx)[2];
     expect(existing.next[0]).toMatch(/^up permissions authorize-link --for /);
-    expect(existing.next).toEqual(expect.arrayContaining(["up permissions check-grant --profile <profileAddress>", "up profile join <profileAddress> --approval \"<the human's words that gave you this profile>\"", "up permissions recommend --chain <id>"]));
+    expect(existing.next).toEqual(expect.arrayContaining(["up permissions check-grant --profile <profileAddress>", "up profile join <profileAddress> --approval \"CONFIG <code from their reply>\"", "up permissions recommend --chain <id>"]));
     expect(existing.subtitle).not.toMatch(/deploy|new profile/i);
   });
 

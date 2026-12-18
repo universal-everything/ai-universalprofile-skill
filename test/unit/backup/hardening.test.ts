@@ -14,6 +14,7 @@ import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { parseBackup } from "../../../src/backup/lsp30-format.ts";
 import { assertNoKeyIn, scrubPublicText } from "../../../src/backup/restore.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { renderResult } from "../../../src/core/output.ts";
@@ -42,7 +43,7 @@ let mb: ReturnType<typeof fakeManifest>;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string; dryRun?: boolean } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };

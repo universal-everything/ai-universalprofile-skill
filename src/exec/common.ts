@@ -16,9 +16,9 @@ import {
   type TransactionReceipt,
 } from "viem";
 import { assetJson } from "../core/assets.ts";
-import type { VerbContext } from "../core/types.ts";
+import type { Decision, VerbContext } from "../core/types.ts";
+import { humanRequired } from "../core/context.ts";
 import { UpError } from "../core/errors.ts";
-import { loadPolicy, policyAllows } from "../core/policy.ts";
 import { KM_ABI, UP_ABI } from "../lsp/abis.ts";
 import { classifyDataKey } from "../lsp/schemas.ts";
 import { OPERATION, type ExecCall, type ExecOptions, type ExecOutcome, type ExecPath, type ExecRequest } from "./transport.ts";
@@ -282,22 +282,19 @@ export function confirmationBlock(
 
 /**
  * --fund-from-controller: the transaction itself carries the call value, paid from the agent's gas
- * money instead of the profile's balance. Only the human's own words cover that, never the policy.
+ * money instead of the profile's balance. Only the human's code covers that, never the policy.
  */
-export function assertControllerValueApproved(ctx: VerbContext, entryValue: bigint, confirmation: Record<string, unknown>): void {
-  if (entryValue === 0n || ctx.flags.dryRun || (ctx.flags.approval?.trim().length ?? 0) >= 3) return;
-  throw new UpError("CONSENT_REQUIRED", "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance; only the human's own approval covers that", {
-    hint: 'drop --fund-from-controller so the profile pays from its own balance (if it lacks the amount, ask the human to send it to the profile address); use it only when the human asked for exactly this, with --approval "<their exact words>"',
-    details: { confirmation },
-  });
+export function controllerValueContext(ctx: VerbContext, entryValue: bigint): VerbContext {
+  if (entryValue === 0n) return ctx;
+  return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
 
 /**
- * Asks for consent once for the whole request. For multi-target batches the
- * delegated policy is checked per call first (ConsentRequest carries one target),
- * unless a human approval string is present.
+ * Asks for consent once for the whole request. Every call goes into ConsentRequest.calls (full calldata): the
+ * policy is checked per call inside requireConsent (all transports), and the calls, the relay validity duration
+ * and the profile are the digest a code is bound to.
  */
-export async function consentForRequest(ctx: VerbContext, req: ExecRequestExt, confirmation: Record<string, unknown>): Promise<void> {
+export async function consentForRequest(ctx: VerbContext, req: ExecRequestExt, confirmation: Record<string, unknown>): Promise<Decision> {
   const payload = upPayload(req);
   const decoded = req.calls?.length ? undefined : decodeProfilePayload(payload);
   // never let a caller-supplied risk downgrade what the payload itself is
@@ -305,25 +302,25 @@ export async function consentForRequest(ctx: VerbContext, req: ExecRequestExt, c
   const risk: "write" | "admin" = req.risk === "admin" || derived === "admin" ? "admin" : "write";
   const verb = req.verb ?? "exec send";
   const calls = effectiveCalls(req);
-  if (calls.length > 1 && !ctx.flags.dryRun && !ctx.flags.approval) {
-    const policy = await loadPolicy(ctx.home);
-    for (const c of calls) {
-      const v = policyAllows(policy, { verb, risk, chainId: req.chainId, summary: {}, value: c.value, target: c.to, selector: innerSel(c.data) });
-      if (!v.ok) throw new UpError("POLICY_DENIED", `batch call outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation } });
-    }
-  }
   const first = calls[0];
   const target = first ? first.to : decoded?.kind === "ownership" && decoded.targets[0] ? decoded.targets[0] : req.profile;
   const selector = first ? innerSel(first.data) : (payload.slice(0, 10).toLowerCase() as Hex);
-  await ctx.consent({
+  // the relay validity is bound as a duration (or "unlimited"), never as absolute times
+  const lsp25 = (confirmation as { lsp25?: { validFrom?: string; validUntil?: string } }).lsp25;
+  const relayValidity = lsp25?.validUntil === undefined ? undefined : lsp25.validUntil === "unlimited" ? ("unlimited" as const) : Number(BigInt(lsp25.validUntil) - BigInt(lsp25.validFrom ?? "0"));
+  return ctx.consent({
     verb,
     risk,
     chainId: req.chainId,
+    profile: req.profile,
+    ...(typeof confirmation.signer === "string" ? { signer: confirmation.signer as Address } : {}),
+    ...(relayValidity !== undefined ? { relayValidity } : {}),
+    ...(payload && !calls.length ? { body: { payload: payload.toLowerCase() } } : {}),
     summary: decoded ? { ...confirmation, payloadDecoded: { kind: decoded.kind, totalValue: decoded.totalValue.toString(), targets: decoded.targets, innerSelectors: decoded.innerSelectors, dataKeys: decoded.dataKeys } } : confirmation,
     value: calls.reduce((s, c) => s + c.value, 0n),
     target,
     selector,
-    calls: calls.map((c) => ({ target: c.to, selector: innerSel(c.data), value: c.value })),
+    calls: calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })),
   });
 }
 

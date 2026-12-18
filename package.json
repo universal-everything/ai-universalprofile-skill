@@ -6,7 +6,7 @@
   "license": "MIT-0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.14"
   },
   "repository": {
     "type": "git",

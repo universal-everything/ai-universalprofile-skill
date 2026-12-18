@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint e20e7a0be9ac (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s9, $s10, $s11, $s13, $s14, $s15, $s19, $s23, $s24, $s26, $s27, $s28, $s31, $s32, $s33, $s34, $s35 } from "./app.mjs";
+// Built from source fingerprint adcb6055e088 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s9, $s10, $s11, $s14, $s15, $s16, $s20, $s24, $s25, $s27, $s28, $s29, $s32, $s33, $s34, $s35, $s36 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -12,12 +12,12 @@ import { basename as basename2 } from "node:path";
 const { UpError: UpError7 } = $s9;
 const { paths: paths3 } = $s10;
 const { releaseKeys } = $s11;
-const { readProfileRecord: readProfileRecord2 } = $s13;
+const { readProfileRecord: readProfileRecord2 } = $s14;
 
 // src/core/public-record.ts
 const { UpError } = $s9;
-const { looksLikeKey } = $s14;
-const { containsSecret } = $s15;
+const { looksLikeKey } = $s15;
+const { containsSecret } = $s16;
 var TEXT_FIELDS = /* @__PURE__ */ new Set(["name", "type", "hint", "passwordHint", "encryptionType", "backupDate", "file", "path", "destination", "alias", "label", "note", "effect", "say", "message", "chain", "network"]);
 var PURE_HEX = /^(0x)?[0-9a-f]*$/i;
 var MAX_DEPTH = 24;
@@ -44,35 +44,35 @@ function assertNoKeyMaterial(what, value) {
 }
 
 // src/backup/run.ts
-const { safeFileText: safeFileText3 } = $s14;
-const { chooseBackend, internalBackend: internalBackend3 } = $s31;
+const { safeFileText: safeFileText3 } = $s15;
+const { chooseBackend, internalBackend: internalBackend3 } = $s32;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
 import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-viem.mjs";
 const { UpError: UpError5 } = $s9;
 const { paths: paths2 } = $s10;
-const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s13;
-const { hasCode } = $s28;
-const { planFactory, verifyManifest: verifyManifest2 } = $s24;
-const { readControllers } = $s27;
-const { internalBackend } = $s31;
-const { chainControllerList, controllerFor } = $s34;
-const { keptKeys } = $s35;
+const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s14;
+const { hasCode } = $s29;
+const { planFactory, verifyManifest: verifyManifest2 } = $s25;
+const { readControllers } = $s28;
+const { internalBackend } = $s32;
+const { chainControllerList, controllerFor } = $s35;
+const { keptKeys } = $s36;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
 const { LSP } = $s7;
 const { UpError: UpError3 } = $s9;
-const { PERMISSION_NAMES } = $s23;
-const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s14;
+const { PERMISSION_NAMES } = $s24;
+const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s15;
 
 // src/backup/lsp30-crypto.ts
 import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:crypto";
 import { getAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s9;
-const { registerSecret } = $s15;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s33;
+const { registerSecret } = $s16;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s34;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -412,10 +412,10 @@ function parseBackup(text) {
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
 const { LSP: LSP2 } = $s7;
-const { LSP23_ABI } = $s19;
-const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s23;
-const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s24;
-const { decodePermissions } = $s26;
+const { LSP23_ABI } = $s20;
+const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s24;
+const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s25;
+const { decodePermissions } = $s27;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -557,9 +557,9 @@ import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 const { UpError: UpError4 } = $s9;
 const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s10;
-const { assertNotKeyMaterialPath } = $s15;
-const { looksLikeKey: looksLikeKey2 } = $s14;
-const { writeNewFileExclusive } = $s35;
+const { assertNotKeyMaterialPath } = $s16;
+const { looksLikeKey: looksLikeKey2 } = $s15;
+const { writeNewFileExclusive } = $s36;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -866,16 +866,16 @@ const { checkHint, choosePassword } = $s6;
 import { basename } from "node:path";
 import { getAddress as getAddress5, isAddress as isAddress3 } from "./vendor-viem.mjs";
 const { UpError: UpError6 } = $s9;
-const { updateProfileRecord } = $s13;
-const { containsSecret: containsSecret2 } = $s15;
-const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s14;
-const { verifyManifest: verifyManifest3 } = $s24;
-const { readControllerPermissions } = $s27;
-const { hasCode: hasCode2 } = $s28;
-const { internalBackend: internalBackend2 } = $s31;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s35;
-const { readInventory } = $s32;
-const { chainControllerList: chainControllerList2 } = $s34;
+const { updateProfileRecord } = $s14;
+const { containsSecret: containsSecret2 } = $s16;
+const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s15;
+const { verifyManifest: verifyManifest3 } = $s25;
+const { readControllerPermissions } = $s28;
+const { hasCode: hasCode2 } = $s29;
+const { internalBackend: internalBackend2 } = $s32;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s36;
+const { readInventory } = $s33;
+const { chainControllerList: chainControllerList2 } = $s35;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }
@@ -1378,7 +1378,7 @@ async function runList(ctx, a) {
     ...rows.filter((r) => r.oversized).map((r) => `the backup ${r.file} is larger than ${MAX_BACKUP_BYTES / 1024 / 1024} MiB: it cannot be opened, so it does not count as a backup. Make a new one (up backup export)`)
   ];
   const text = rows.length ? [`${plural(rows.length, "backup", "backups")} made here. ${current ? "The newest backup with keys covers the current keys and profiles." : newestWithKeys ? "The keys or profiles changed since the newest backup with keys." : "No backup with keys yet."}`, ...rows.map((r) => `- ${r.at.slice(0, 10)} ${r.mode}${r.exists ? "" : " (file gone)"}: ${r.file}`)].join("\n") : "No backup has been made on this machine yet.";
-  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...ask ? { next: ['Ask the human once, in your own words, using data.ask.say. If they agree: ask them for a password they will remember (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), or offer to make one up for them; then up backup export --password <theirs> --approval "<their words>" (without --password one is generated). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask.'] } : {} }, text, warnings };
+  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...ask ? { next: ['Ask the human once, in your own words, using data.ask.say. If they agree: ask them for a password they will remember (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), or offer to make one up for them; then up backup export --password <theirs> --approval "<the code from their reply>" (without --password one is generated). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask.'] } : {} }, text, warnings };
 }
 async function runInspect(ctx, a) {
   const f = await readBackupFile(a.path);
@@ -1469,7 +1469,6 @@ async function runVerify(ctx, a) {
 }
 async function runImport(ctx, a) {
   const offline = a.offline === true;
-  if (offline && !/offline/i.test(ctx.flags.approval ?? "")) throw new UpError7("BAD_ARGS", "--offline skips the check that the profile really belongs to the backup's keys; it needs the human's approval to say so", { hint: "ask the human, and pass their words containing 'offline' as --approval" });
   const f = await readBackupFile(a.path);
   const pw = await choosePassword(a, false);
   const opened = await openBackup(f.text, pw?.password);

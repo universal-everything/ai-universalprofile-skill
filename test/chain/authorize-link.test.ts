@@ -84,7 +84,7 @@ describe("authorization link on a local chain", () => {
     expect(r.data).toMatchObject({ status: "exact", authorised: true, withinRequest: true });
     expect(r.data.differences).toMatchObject({ missingPermissions: [], extraPermissions: [], missingAllowedCalls: [], extraAllowedCalls: [], missingDataKeys: [], extraDataKeys: [] });
     // making the human's profile the default needs their approval (1.0.2): their own words are passed along
-    expect(r.data.next[0]).toBe(`up profile join ${profile} --chains ${h.chainId} --approval "<the human's words that gave you this profile>"`);
+    expect(r.data.next[0]).toBe(`up profile join ${profile} --chains ${h.chainId} --approval "CONFIG <code from their reply>"`);
   });
 
   it("profile join takes over: no deployment, the human's profile stays separate, link-based comparison", async () => {

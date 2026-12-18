@@ -410,7 +410,7 @@ export const keyBackendVerb = defineVerb({
 
 export const MIN_PASSPHRASE_LENGTH = 12;
 const PASSPHRASE_HINT =
-  "a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval \"<your words>\"; unset UP_BACKUP_PASSPHRASE";
+  "a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval \"EXPORT <code from their reply>\"; unset UP_BACKUP_PASSPHRASE";
 
 // writeNewFileExclusive lives in core/home.ts (shared with manifest export); re-exported here for its callers
 import { writeNewFileExclusive } from "../core/home.ts";

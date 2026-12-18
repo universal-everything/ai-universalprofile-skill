@@ -21,7 +21,25 @@ const key = generatePrivateKey();
 const controller = privateKeyToAccount(key).address;
 let env: NodeJS.ProcessEnv;
 
-async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<{ ok: boolean; data: any; error?: any; raw: string; code: number | null }> {
+type UpOut = { ok: boolean; data: any; error?: any; raw: string; code: number | null };
+
+/**
+ * Runs `up`. `--approval "<words>"` stands for "the human approves this": the command runs first without it, the
+ * refusal's one-time code (details.approval.reply) is what the human types, and the command runs again with it,
+ * in a new process each time (2.0.0: refuse → code → pass, across processes).
+ */
+async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
+  const i = args.indexOf("--approval");
+  if (i < 0 || /^\s*([A-Z]+\s+)?[2-9A-HJKMNP-TV-Z]{3}-?[2-9A-HJKMNP-TV-Z]{3}\s*$/i.test(args[i + 1] ?? "")) return upOnce(args, extraEnv);
+  // the agent's own --yes covers what is inside the limits; above them the refusal carries the code
+  const without = [...args.slice(0, i), ...args.slice(i + 2), ...(args.includes("--yes") ? [] : ["--yes"])];
+  const first = await upOnce(without, extraEnv);
+  const reply = first.error?.details?.approval?.reply;
+  if (first.ok || !reply) return first;
+  return upOnce([...without, "--approval", reply], extraEnv);
+}
+
+async function upOnce(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
   // async spawn: the local chain's RPC server lives in this process and must keep serving
   const child = spawn(process.execPath, [join(scripts, "up.mjs"), ...args, "--json"], { env: { ...env, ...extraEnv } });
   let stdout = "";
@@ -84,6 +102,27 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     const info = await up(["account", "info", "--profile", profile]);
     expect(info.ok, info.raw).toBe(true);
     expect(JSON.stringify(info.data).toLowerCase()).toContain(controller.toLowerCase());
+  });
+
+  it("2.0.0 approval codes across processes: words are refused, the refusal carries a code, the code passes once", async () => {
+    await h.fund(profile, 10n ** 19n);
+    const recipient = privateKeyToAccount(generatePrivateKey()).address;
+    const args = ["exec", "send", "--profile", profile, "--to", recipient, "--value", "7", "--via", "km"];
+    const words = await upOnce([...args, "--approval", "yes, the human confirmed this"]);
+    expect(words.error).toMatchObject({ code: "APPROVAL_CODE_REQUIRED" });
+    const preview = await upOnce([...args, "--dry-run"]);
+    expect(preview.ok, preview.raw).toBe(true);
+    expect(preview.data.approval).toMatchObject({ kind: "action", code: expect.stringMatching(/^[2-9A-Z]{3}-[2-9A-Z]{3}$/), say: expect.stringContaining(preview.data.approval.code) });
+    const other = await upOnce(["exec", "send", "--profile", profile, "--to", recipient, "--value", "8", "--via", "km", "--approval", preview.data.approval.reply]);
+    expect(other.error).toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const paid = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(paid.ok, paid.raw).toBe(true);
+    const again = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(again.error).toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+    expect(BigInt(await h.request("eth_getBalance", [recipient, "latest"]))).toBe(7n);
+    const audit = readFileSync(join(home, "audit.log"), "utf8");
+    expect(audit).toContain('"decision":"code"');
+    expect(audit).not.toContain(preview.data.approval.code);
   });
 
   it("acts as the profile: native transfer via km and lsp0; target sees the profile as msg.sender", async () => {

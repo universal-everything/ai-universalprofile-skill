@@ -11,6 +11,7 @@ import { getAddress, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { chainAddressesOf, linkEvidenceOf, readProfileRecord, updateProfileRecord } from "../../../src/core/profile-record.ts";
 import { clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -47,7 +48,7 @@ let ma: ReturnType<typeof fakeManifest>;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string } = { approval: APPROVAL }, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };

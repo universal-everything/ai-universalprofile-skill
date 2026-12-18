@@ -50,7 +50,7 @@ describe("token-move guard (allowlist)", () => {
   });
   it("checks every call of a batch", async () => {
     const ctx = fakeCtx();
-    await expect(guardTokenMoves(ctx, DEFAULT_POLICY, req(PLAIN, sel("doSomething()"), { calls: [{ target: PLAIN, selector: sel("doSomething()") }, { target: LSP7, selector: sel("batchCalls(bytes[])") }] }))).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    await expect(guardTokenMoves(ctx, DEFAULT_POLICY, req(PLAIN, sel("doSomething()"), { calls: [{ to: PLAIN, value: 0n, data: sel("doSomething()") }, { to: LSP7, value: 0n, data: sel("batchCalls(bytes[])") }] }))).rejects.toMatchObject({ code: "POLICY_DENIED" });
   });
   it("allows harmless token functions, non-token targets, native transfers, and delegated tokens", async () => {
     const ctx = fakeCtx();

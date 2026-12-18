@@ -252,7 +252,7 @@ defineVerb({
     { name: "deposit-from", type: "string", enum: ["profile", "controller"], default: "profile", description: "Deposit source: the profile balance (UP.execute → depositTo) or the controller EOA." },
     VIA,
   ],
-  examples: ["up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval \"<human words>\""],
+  examples: ["up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval \"<the code from their reply>\""],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
     const signer = await ctx.signer(chainId);
@@ -416,7 +416,7 @@ defineVerb({
   summary: 'Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).',
   description:
     "The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). " +
-    "A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
+    "A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval \"<the code from their reply>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
   risk: "config",
   params: [
     { name: "chain", type: "string", required: true, positional: 0, description: "Chain id or name." },

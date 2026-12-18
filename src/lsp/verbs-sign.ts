@@ -159,9 +159,6 @@ async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "message
       details: { hash },
     });
   }
-  if (valueMoving && !ctx.flags.dryRun && !(ctx.flags.approval && ctx.flags.approval.trim().length >= 3)) {
-    throw new UpError("CONSENT_REQUIRED", `"${String(td!.primaryType)}" typed data (${String((td!.domain as any)?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs a human approval`, { hint: 'show the decoded message to the human and pass their words with --approval "..."' });
-  }
   const preview = kind === "message" ? (typeof message === "string" ? message.slice(0, 300) : (message as { raw: Hex }).raw.slice(0, 300)) : { domain: td!.domain, primaryType: td!.primaryType, message: td!.message };
   const summary = {
     as,
@@ -176,7 +173,14 @@ async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "message
     warnings: warnings.length ? warnings : undefined,
   };
   const verifyingContract = td && (td.domain as any)?.verifyingContract ? getAddress((td.domain as any).verifyingContract) : undefined;
-  await ctx.consent({ verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
+  await ctx.consent({
+    verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, profile, signer: signer.address,
+    summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address,
+    // the digest binds what is signed (its hash) and how, never the free-form preview
+    body: { as, scheme: summary.scheme, hash },
+    describe: `sign ${kind === "message" ? "a message" : `"${String(td!.primaryType)}" typed data`} (hash ${hash}) as ${as}`,
+    ...(valueMoving ? { needsHuman: `"${String(td!.primaryType)}" typed data (${String((td!.domain as any)?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : {}),
+  });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message!) : await signer.signTypedData(td!);
   let verification: unknown;

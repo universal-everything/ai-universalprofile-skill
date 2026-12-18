@@ -148,7 +148,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
       const r = await run(approved(), "relayer add", { url, name: "dev", chains: ["42"] });
       expect(r.data.relayer).toMatchObject({ name: "dev", baseUrl: url, chainIds: [42] });
       expect(r.warnings.join(" ")).toMatch(/127\.0\.0\.1:\d+ is not one of the skill's bundled relayers.*sees every call it relays.*cannot change a signed call/);
-      expect(audit(home)).toEqual([expect.objectContaining({ action: "relayer add", risk: "config", decision: "approval", approval: "yes, the human confirmed this" })]);
+      expect(audit(home)).toEqual([expect.objectContaining({ action: "relayer add", risk: "config", decision: "code", kind: "CONFIG" })]);
     });
   });
 
@@ -172,7 +172,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     expect(config(home).relayers).toHaveLength(1);
     await run(approved(), "relayer remove", { name: "dev" });
     expect(config(home).relayers).toEqual([]);
-    expect(audit(home)).toEqual([expect.objectContaining({ action: "relayer remove", decision: "approval" })]);
+    expect(audit(home)).toEqual([expect.objectContaining({ action: "relayer remove", decision: "code" })]);
   });
 
   it("chains rpc set: https only (http only for loopback), refused with --yes, audited with approval", async () => {
@@ -184,7 +184,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     await run(approved(), "chains rpc set", { chain: "42", urls: ["https://rpc.example/key123", "http://127.0.0.1:8545", "http://localhost:8545", "http://[::1]:8545"] });
     expect(config(home).rpcOverrides["42"]).toHaveLength(4);
     const line = audit(home)[0];
-    expect(line).toMatchObject({ action: "chains rpc set", risk: "config", decision: "approval", chainId: 42 });
+    expect(line).toMatchObject({ action: "chains rpc set", risk: "config", decision: "code", chainId: 42 });
     expect(JSON.stringify(line)).not.toContain("key123"); // hosts only: a URL may carry an access token
   });
 
@@ -193,7 +193,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     expect(await fail(run(approved(), "bundler set", { chain: "42", url: "http://bundler.example/rpc", verify: false }))).toMatchObject({ code: "BAD_ARGS" });
     await run(approved(), "bundler set", { chain: "42", url: "https://bundler.example/rpc", verify: false });
     expect(config(home).bundlers["42"]).toBe("https://bundler.example/rpc");
-    expect(audit(home)).toEqual([expect.objectContaining({ action: "bundler set", risk: "config", decision: "approval" })]);
+    expect(audit(home)).toEqual([expect.objectContaining({ action: "bundler set", risk: "config", decision: "code" })]);
   });
 
   it("config set: default-profile, alias and IPFS endpoints need approval; an alias is never overwritten without it; other keys do not", async () => {
@@ -209,7 +209,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     expect(config(home).aliases.boss).toBe(PROFILE);
     await run(approved(), "config set", { key: "default-profile", value: PROFILE });
     expect(config(home)).toMatchObject({ defaultChain: 42, defaultProfile: PROFILE });
-    expect(audit(home).map((l) => [l.action, l.key, l.decision])).toEqual([["config set", "alias", "approval"], ["config set", "default-profile", "approval"]]);
+    expect(audit(home).map((l) => [l.action, l.key, l.decision])).toEqual([["config set", "alias", "code"], ["config set", "default-profile", "code"]]);
   });
 
   it("profile join: the checks run without approval; making it the default or saving an alias needs the human", async () => {
@@ -229,13 +229,14 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
     const plain = await run(testContext(home, undefined, { yes: true }), "profile join", { address: PROFILE, chains: ["42"], alias: "boss" });
     expect(plain.data.chains).toHaveLength(1);
     expect(plain.data.configChange).toMatchObject({ status: "needs-approval", confirmation: { action: "profile join", risk: "config" } });
-    expect(plain.warnings.join(" ")).toMatch(/needs the human's approval/);
+    expect(plain.warnings.join(" ")).toMatch(/needs the human's CONFIG code/);
+    expect(plain.data.configChange.approval).toMatchObject({ kind: "CONFIG", reply: expect.stringMatching(/^CONFIG /) });
     expect(config(home)).toMatchObject({ defaultProfile: OTHER, aliases: { boss: OTHER } });
     expect(audit(home)).toEqual([]);
     const ok = await run(approved("use my profile 0x…a1"), "profile join", { address: PROFILE, chains: ["42"], alias: "boss" });
     expect(ok.data.configChange.status).toBe("saved");
     expect(config(home)).toMatchObject({ defaultProfile: PROFILE, aliases: { boss: PROFILE } });
-    expect(audit(home)).toEqual([expect.objectContaining({ action: "profile join", risk: "config", decision: "approval" })]);
+    expect(audit(home)).toEqual([expect.objectContaining({ action: "profile join", risk: "config", decision: "code" })]);
     // already the default, no alias: nothing to approve
     const again = await run(testContext(home, undefined, { yes: false }), "profile join", { address: PROFILE, chains: ["42"] });
     expect(again.data.configChange.status).toBe("unchanged");
@@ -350,3 +351,4 @@ describe("SHOT-1: unknown look-alike commands and modified scripts", () => {
     expect(clean.data.checks).toContainEqual(expect.objectContaining({ name: "skill-scripts", ok: true }));
   });
 });
+

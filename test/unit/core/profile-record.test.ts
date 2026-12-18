@@ -12,6 +12,7 @@ import { getAddress, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { paths } from "../../../src/core/home.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { profileAddressOn, readProfileRecord, updateProfileRecord } from "../../../src/core/profile-record.ts";
@@ -53,7 +54,7 @@ function writeRecord(home: string, id: Address, text: string) {
 }
 async function run(name: string, raw: Record<string, unknown>, home: string, flags: { approval?: string; dryRun?: boolean } = {}) {
   process.env.UP_HOME = home;
-  const ctx = createContext({ home, flags: { json: true, dryRun: flags.dryRun ?? false, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home, flags: { json: true, dryRun: flags.dryRun ?? false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };

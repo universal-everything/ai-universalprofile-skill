@@ -101,6 +101,21 @@ describe("relayer verbs and the relay path", () => {
     expect(req.body.transaction.abi.slice(0, 10)).toBe("0x44c028fe");
   });
 
+  it("2.0.0: the code a relay --dry-run preview issues passes the real relay call (validity bound as a duration), once", async () => {
+    const before = await bal(recA);
+    const preview = testContext(actx.home, agent, { dryRun: true, yes: false });
+    const dry = await run(preview, "exec relay", { to: recA, value: "777", data: "0x01020304" });
+    expect(dry.data.status).toBe("dry-run");
+    const offer = preview.issuedApprovals!()[0];
+    expect(offer).toMatchObject({ kind: "action" });
+    // a longer validity window is another action
+    await expect(run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304", validity: 3000 })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const r = await run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304" });
+    expect(r.data.status).toBe("success");
+    expect(await bal(recA)).toBe(before + 777n);
+    await expect(run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304" })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+  });
+
   it("exec send --via auto chooses relay (relayer covers the chain, quota > 0)", async () => {
     const r = await run(actx, "exec send", { to: recA, data: "0x05", via: "auto" });
     expect(r.data.path).toBe("relay");

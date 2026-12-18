@@ -1,5 +1,6 @@
 // Account verbs: account precompute / deploy / info / data get|set / manifest show|export /
 // extensions add|remove / urd set, and profile join (J2 / any existing profile).
+import { humanRequired } from "../core/context.ts";
 import type { MediaFile } from "../core/types.ts";
 import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
@@ -20,7 +21,7 @@ import { LSP } from "../chain/registry.ts";
 import { readProfileRecord, updateProfileRecord } from "../core/profile-record.ts";
 import { getData, getDataBatch, readControllerPermissions, readControllers, readProfileInfo, resolveKeyManager, type ControllerInfo } from "./profile.ts";
 import { allowedKeyFor, classifyDataKey, decodeDataValue, encodeDataValue, resolveDataKey } from "./schemas.ts";
-import { recommend, setDataPayload, buildAddController, requireLockApproval, type RecommendationOptions } from "./controllers.ts";
+import { recommend, setDataPayload, buildAddController, LOCK_REASON, type RecommendationOptions } from "./controllers.ts";
 import { latestAuthorizeRequest } from "./authorize-store.ts";
 import { ADMIN_PERMISSIONS } from "./constants.ts";
 import { hasCode } from "./read.ts";
@@ -216,7 +217,7 @@ export async function manifestFor(ctx: VerbContext, a: Record<string, any>, chai
   const profile = await ctx.identity(a.profile);
   const here = await ctx.profile(a.profile, chainId);
   if (here !== profile) {
-    throw new UpError("BAD_ARGS", `your profile ${profile} is linked to ${here} on chain ${chainId}: it already exists there at that address, so there is nothing to replay`, { hint: `check it with: up account info --chain ${chainId}; remove the link only if it is wrong: up profile link --unlink --chain ${chainId} --approval "<human's words>"` });
+    throw new UpError("BAD_ARGS", `your profile ${profile} is linked to ${here} on chain ${chainId}: it already exists there at that address, so there is nothing to replay`, { hint: `check it with: up account info --chain ${chainId}; remove the link only if it is wrong: up profile link --unlink --chain ${chainId} --approval "<the code from their reply>"` });
   }
   const m = await loadManifest(ctx.home, profile);
   if (!m) throw new UpError("BAD_ARGS", `no deployment manifest for ${profile}`, { hint: "deploy a new profile with --salt or --seed/--candidate (see up account precompute), or copy the manifest file of that profile into profiles/; a profile this agent did not create must be deployed on a new chain by the human (same inputs, same address)" });
@@ -242,13 +243,11 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     if (a["creation-tx"] !== undefined && !/^0x[0-9a-fA-F]{64}$/.test(a["creation-tx"])) throw new UpError("BAD_ARGS", "--creation-tx must be a 32-byte transaction hash");
     const m = await manifestFor(ctx, a, chainId);
-    if ((BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n) && !ctx.flags.dryRun) {
-      // nobody could ever add/edit controllers or change ownership of such a profile
-      requireLockApproval(ctx.flags.approval);
-    }
+    // nobody could ever add/edit controllers or change ownership of such a profile: only the human's code
+    const locks = (BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n);
     // gas is paid by the agent's key for this chain; the profile's first controller is the manifest's
     const signer = await ctx.signer(chainId);
-    const out = await deployFromManifest(ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
+    const out = await deployFromManifest(locks ? humanRequired(ctx, LOCK_REASON) : ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
     const warnings: string[] = [];
     if (getAddress(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress(m.controller)} --chain ${chainId}`);
@@ -272,7 +271,7 @@ defineVerb({
     let next: string[] | undefined;
     if (out.status === "dry-run" && g && g.enough) {
       say = `Everything is ready to create my profile on ${chainName}. I send and pay this myself from my gas address (it uses at most ${g.maxCost} ${g.symbol} of the ${g.balance} ${g.symbol} there), so you don't need to sign anything. Shall I create it now?`;
-      next = ["When they agree: run the same command without --dry-run, with --approval \"<their words>\".", noWallet];
+      next = ["When they agree: run the same command without --dry-run, with --approval \"<the code from their reply>\".", noWallet];
     } else if (out.status === "dry-run" && g) {
       say = `To create my profile on ${chainName} I need a little gas on my gas address first. You only send a small amount once; you don't sign or approve anything else.`;
       next = [`Run up funding suggest --chain ${chainId} and send its text together with the one QR of your gas address ${g.payer} (references/onboarding-ux.md, step 4). At least ${g.suggestedFunding ?? g.missing} ${g.symbol} is needed for the deployment itself.`, "When the gas has arrived, run this dry run again, then ask whether to create the profile.", noWallet];
@@ -616,7 +615,7 @@ defineVerb({
   group: "account",
   summary: "Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.",
   description:
-    "Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval \"<their exact words>\"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.",
+    "Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval \"<the code from their reply>\"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.",
   risk: "read",
   changesState: true, // records the join; with the human's approval sets the default profile / alias
   params: [
@@ -648,19 +647,20 @@ defineVerb({
     const setDefault = a["set-default"] === true && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
     const setAlias = !!a.alias && cfg.aliases?.[a.alias]?.toLowerCase() !== profile.toLowerCase();
     const configWarnings: string[] = [];
-    let configChange: { status: "unchanged" | "saved" | "needs-approval" | "dry-run"; confirmation?: unknown; hint?: string } = { status: "unchanged" };
+    let configChange: { status: "unchanged" | "saved" | "needs-approval" | "dry-run"; confirmation?: unknown; approval?: unknown; hint?: string } = { status: "unchanged" };
     if (setDefault || setAlias) {
       const summary = {
         effect: [setDefault ? `use ${profile} as the default profile${cfg.defaultProfile ? ` instead of ${cfg.defaultProfile}` : ""}` : "", setAlias ? `save the alias ${a.alias} for ${profile}${cfg.aliases?.[a.alias] ? ` (replaces ${cfg.aliases[a.alias]})` : ""}` : ""].filter(Boolean).join("; "),
         profile,
       };
       try {
-        await ctx.consent({ verb: "profile join", risk: "config", summary });
-        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved" };
+        const d = await ctx.consent({ verb: "profile join", risk: "config", summary });
+        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved", ...(d.approval ? { approval: d.approval } : {}) };
       } catch (e) {
         if (!(e instanceof UpError && e.code === "CONSENT_REQUIRED")) throw e;
-        configChange = { status: "needs-approval", confirmation: (e.details as { confirmation?: unknown } | undefined)?.confirmation, hint: e.hint };
-        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's approval. Show them the confirmation and re-run with --approval "<their exact words>"`);
+        const det = e.details as { confirmation?: unknown; approval?: { say?: string; reply?: string } } | undefined;
+        configChange = { status: "needs-approval", confirmation: det?.confirmation, ...(det?.approval ? { approval: det.approval } : {}), hint: e.hint };
+        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's CONFIG code. Show them configChange.approval.say and re-run with --approval "<the code from their reply>"`);
       }
       if (configChange.status === "saved") {
         if (setDefault) cfg.defaultProfile = profile;

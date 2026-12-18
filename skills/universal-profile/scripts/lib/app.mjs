@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint e20e7a0be9ac (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint adcb6055e088 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -18,268 +18,6 @@ var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
-
-// src/core/assets.ts
-var assets_exports = {};
-__export(assets_exports, {
-  assetExists: () => assetExists,
-  assetJson: () => assetJson,
-  assetText: () => assetText,
-  assetsDir: () => assetsDir,
-  skillDir: () => skillDir
-});
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-function assetsDir() {
-  if (cached) return cached;
-  if (process.env.UP_ASSETS_DIR) return cached = resolve(process.env.UP_ASSETS_DIR);
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    join(here, "..", "..", "assets"),
-    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
-    join(here, "..", "..", "skills", "universal-profile", "assets")
-    // src/core -> repo root
-  ];
-  for (const c of candidates) if (existsSync(join(c, "registry"))) return cached = c;
-  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
-}
-function skillDir() {
-  return dirname(assetsDir());
-}
-function assetJson(...rel) {
-  const file2 = join(assetsDir(), ...rel);
-  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync(file2, "utf8")));
-  return jsonCache.get(file2);
-}
-function assetText(...rel) {
-  return readFileSync(join(assetsDir(), ...rel), "utf8");
-}
-function assetExists(...rel) {
-  return existsSync(join(assetsDir(), ...rel));
-}
-var cached, jsonCache;
-var init_assets = __esm({
-  "src/core/assets.ts"() {
-    jsonCache = /* @__PURE__ */ new Map();
-  }
-});
-
-// src/core/errors.ts
-var errors_exports = {};
-__export(errors_exports, {
-  UpError: () => UpError,
-  asUpError: () => asUpError
-});
-function asUpError(e) {
-  if (e instanceof UpError) return e;
-  const msg = e instanceof Error ? e.message : String(e);
-  return new UpError("INTERNAL", msg, { cause: e });
-}
-var UpError;
-var init_errors = __esm({
-  "src/core/errors.ts"() {
-    UpError = class extends Error {
-      code;
-      hint;
-      details;
-      constructor(code, message, opts = {}) {
-        super(message, opts.cause !== void 0 ? { cause: opts.cause } : void 0);
-        this.name = "UpError";
-        this.code = code;
-        this.hint = opts.hint;
-        this.details = opts.details;
-      }
-      toJSON() {
-        return { code: this.code, message: this.message, hint: this.hint, details: this.details };
-      }
-    };
-  }
-});
-
-// src/core/verbs.ts
-var verbs_exports = {};
-__export(verbs_exports, {
-  DID_YOU_MEAN: () => DID_YOU_MEAN,
-  GLOBAL_PARAMS: () => GLOBAL_PARAMS,
-  allVerbs: () => allVerbs,
-  coerceArgs: () => coerceArgs,
-  defineVerb: () => defineVerb,
-  didYouMean: () => didYouMean,
-  getVerb: () => getVerb,
-  inputSchema: () => inputSchema,
-  matchVerb: () => matchVerb,
-  mcpAnnotations: () => mcpAnnotations,
-  mcpToolName: () => mcpToolName,
-  verbEffects: () => verbEffects,
-  verbFromToolName: () => verbFromToolName
-});
-function defineVerb(def) {
-  if (verbs.has(def.name)) throw new Error(`verb "${def.name}" registered twice`);
-  for (const p of def.params) {
-    if (!/^[a-z][a-z0-9-]*$/.test(p.name)) throw new Error(`verb "${def.name}": bad param name "${p.name}"`);
-  }
-  verbs.set(def.name, def);
-  return def;
-}
-function allVerbs() {
-  return [...verbs.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-function getVerb(name) {
-  return verbs.get(name);
-}
-function matchVerb(words) {
-  for (let n = Math.min(4, words.length); n >= 1; n--) {
-    const name = words.slice(0, n).join(" ");
-    const v = verbs.get(name);
-    if (v) return { verb: v, rest: words.slice(n) };
-  }
-  return void 0;
-}
-function verbEffects(v) {
-  const movesAssets = v.movesAssets ?? v.risk === "write";
-  const changesState = v.changesState ?? (movesAssets || !(v.risk === "local" || v.risk === "read"));
-  return { changesState: changesState || movesAssets, movesAssets };
-}
-function mcpAnnotations(v) {
-  const e = verbEffects(v);
-  return {
-    readOnlyHint: !e.changesState,
-    destructiveHint: e.movesAssets || v.risk === "admin" || v.risk === "secret" || v.risk === "config",
-    openWorldHint: v.risk !== "local"
-  };
-}
-function didYouMean(words) {
-  const w = words.map((x) => x.toLowerCase());
-  for (let n = Math.min(3, w.length); n >= 1; n--) {
-    const hit = DID_YOU_MEAN[w.slice(0, n).join(" ")];
-    if (hit) return [...hit];
-  }
-  return [];
-}
-function mcpToolName(verbName) {
-  return "up_" + verbName.replace(/[ -]/g, "_");
-}
-function verbFromToolName(tool) {
-  for (const v of verbs.values()) if (mcpToolName(v.name) === tool) return v;
-  return void 0;
-}
-function jsonSchemaFor(p) {
-  const base = { description: p.description };
-  switch (p.type) {
-    case "string":
-      base.type = "string";
-      break;
-    case "number":
-      base.type = "number";
-      break;
-    case "integer":
-      base.type = "integer";
-      break;
-    case "boolean":
-      base.type = "boolean";
-      break;
-    case "string[]":
-      base.type = "array";
-      base.items = { type: "string" };
-      break;
-    case "json":
-      break;
-  }
-  if (p.enum) base.enum = [...p.enum];
-  if (p.default !== void 0) base.default = p.default;
-  return base;
-}
-function inputSchema(v) {
-  const properties = {};
-  const required = [];
-  for (const p of [...v.params, ...GLOBAL_PARAMS.filter((g) => !v.params.some((p2) => p2.name === g.name))]) {
-    properties[p.name] = jsonSchemaFor(p);
-    if (p.required) required.push(p.name);
-  }
-  return { type: "object", properties, required, additionalProperties: false };
-}
-function assertExactNumber(name, val) {
-  if (typeof val === "number" && Number.isInteger(val) && !Number.isSafeInteger(val)) {
-    throw new UpError("BAD_ARGS", `--${name}: a JSON number above 2^53 - 1 is not exact (it was rounded when the JSON was parsed); pass large integers as a decimal or 0x string`);
-  }
-}
-function coerceArgs(v, raw) {
-  const out = {};
-  const defs = [...v.params, ...GLOBAL_PARAMS.filter((g) => !v.params.some((p) => p.name === g.name))];
-  const known = new Set(defs.map((d) => d.name));
-  for (const k of Object.keys(raw)) {
-    if (!known.has(k)) throw new UpError("BAD_ARGS", `unknown option --${k} for "${v.name}"`, { hint: `run: up ${v.name} --help` });
-  }
-  for (const d of defs) {
-    let val = raw[d.name];
-    if (val === void 0) {
-      if (d.default !== void 0) out[d.name] = d.default;
-      else if (d.required) throw new UpError("BAD_ARGS", `missing required option --${d.name} for "${v.name}"`, { hint: `run: up ${v.name} --help` });
-      continue;
-    }
-    switch (d.type) {
-      case "boolean":
-        if (typeof val === "string") val = !["false", "0", "no", "off"].includes(val.toLowerCase());
-        break;
-      case "number":
-      case "integer": {
-        const n = typeof val === "number" ? val : Number(val);
-        if (!Number.isFinite(n) || d.type === "integer" && !Number.isInteger(n)) throw new UpError("BAD_ARGS", `--${d.name} must be a ${d.type}`);
-        if (d.type === "integer" && !Number.isSafeInteger(n)) throw new UpError("BAD_ARGS", `--${d.name} is too large to be exact (above 2^53 - 1)`);
-        val = n;
-        break;
-      }
-      case "string[]":
-        if (typeof val === "string") val = val.split(",").map((s) => s.trim()).filter(Boolean);
-        else if (!Array.isArray(val)) {
-          assertExactNumber(d.name, val);
-          val = [String(val)];
-        } else {
-          for (const x of val) assertExactNumber(d.name, x);
-          val = val.map(String);
-        }
-        break;
-      case "json":
-        if (typeof val === "string") {
-          try {
-            val = JSON.parse(val);
-          } catch {
-          }
-        }
-        break;
-      case "string":
-        assertExactNumber(d.name, val);
-        val = String(val);
-        break;
-    }
-    if (d.enum && !d.enum.includes(String(val))) throw new UpError("BAD_ARGS", `--${d.name} must be one of ${d.enum.join(", ")}`);
-    out[d.name] = val;
-  }
-  return out;
-}
-var verbs, DID_YOU_MEAN, GLOBAL_PARAMS;
-var init_verbs = __esm({
-  "src/core/verbs.ts"() {
-    init_errors();
-    verbs = /* @__PURE__ */ new Map();
-    DID_YOU_MEAN = {
-      "profile configure": ["up profile join <profile address> --chains <id>  (checks what this agent's key may do on that profile)", "up relayer add <url> --chains <id>  (a relayer is the human's decision: needs their --approval)"],
-      "profile setup": ["up start", "up profile join <profile address> --chains <id>"],
-      "profile connect": ["up profile join <profile address> --chains <id>"],
-      "relayer set": ["up relayer add <url> --chains <id>  (needs the human's --approval)"],
-      "rpc set": ["up chains rpc set <chain> <https url>  (needs the human's --approval)"]
-    };
-    GLOBAL_PARAMS = [
-      { name: "chain", type: "string", description: "Chain id or slug/name from the registry (e.g. 42, lukso, base). Defaults to config.defaultChain." },
-      { name: "profile", type: "string", description: "Universal Profile address or alias. Defaults to config.defaultProfile." },
-      { name: "dry-run", type: "boolean", description: "Build, simulate and show everything but never sign or send." },
-      { name: "yes", type: "boolean", description: "Agent confirms the action is within the delegated policy (policy.json). Not sufficient for admin actions without policy.allowAdmin." },
-      { name: "approval", type: "string", description: "Verbatim human approval text for this exact action (recorded in the local audit log). Required for admin actions and anything outside the delegated policy." },
-      { name: "json", type: "boolean", description: "Force JSON output (default when stdout is not a TTY)." }
-    ];
-  }
-});
 
 // src/core/json.ts
 var json_exports = {};
@@ -369,6 +107,282 @@ var init_json = __esm({
   }
 });
 
+// src/core/assets.ts
+var assets_exports = {};
+__export(assets_exports, {
+  assetExists: () => assetExists,
+  assetJson: () => assetJson,
+  assetText: () => assetText,
+  assetsDir: () => assetsDir,
+  skillDir: () => skillDir
+});
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+function assetsDir() {
+  if (cached) return cached;
+  if (process.env.UP_ASSETS_DIR) return cached = resolve(process.env.UP_ASSETS_DIR);
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, "..", "..", "assets"),
+    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
+    join(here, "..", "..", "skills", "universal-profile", "assets")
+    // src/core -> repo root
+  ];
+  for (const c of candidates) if (existsSync(join(c, "registry"))) return cached = c;
+  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
+}
+function skillDir() {
+  return dirname(assetsDir());
+}
+function assetJson(...rel) {
+  const file2 = join(assetsDir(), ...rel);
+  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync(file2, "utf8")));
+  return jsonCache.get(file2);
+}
+function assetText(...rel) {
+  return readFileSync(join(assetsDir(), ...rel), "utf8");
+}
+function assetExists(...rel) {
+  return existsSync(join(assetsDir(), ...rel));
+}
+var cached, jsonCache;
+var init_assets = __esm({
+  "src/core/assets.ts"() {
+    jsonCache = /* @__PURE__ */ new Map();
+  }
+});
+
+// src/core/errors.ts
+var errors_exports = {};
+__export(errors_exports, {
+  UpError: () => UpError,
+  asUpError: () => asUpError
+});
+function asUpError(e) {
+  if (e instanceof UpError) return e;
+  const msg = e instanceof Error ? e.message : String(e);
+  return new UpError("INTERNAL", msg, { cause: e });
+}
+var UpError;
+var init_errors = __esm({
+  "src/core/errors.ts"() {
+    UpError = class extends Error {
+      code;
+      hint;
+      details;
+      constructor(code, message, opts = {}) {
+        super(message, opts.cause !== void 0 ? { cause: opts.cause } : void 0);
+        this.name = "UpError";
+        this.code = code;
+        this.hint = opts.hint;
+        this.details = opts.details;
+      }
+      toJSON() {
+        return { code: this.code, message: this.message, hint: this.hint, details: this.details };
+      }
+    };
+  }
+});
+
+// src/core/verbs.ts
+var verbs_exports = {};
+__export(verbs_exports, {
+  DID_YOU_MEAN: () => DID_YOU_MEAN,
+  GLOBAL_PARAMS: () => GLOBAL_PARAMS,
+  REMOVED_PARAMS: () => REMOVED_PARAMS,
+  REMOVED_VALUES: () => REMOVED_VALUES,
+  allVerbs: () => allVerbs,
+  coerceArgs: () => coerceArgs,
+  defineVerb: () => defineVerb,
+  didYouMean: () => didYouMean,
+  getVerb: () => getVerb,
+  inputSchema: () => inputSchema,
+  matchVerb: () => matchVerb,
+  mcpAnnotations: () => mcpAnnotations,
+  mcpToolName: () => mcpToolName,
+  verbEffects: () => verbEffects,
+  verbFromToolName: () => verbFromToolName
+});
+function defineVerb(def) {
+  if (verbs.has(def.name)) throw new Error(`verb "${def.name}" registered twice`);
+  for (const p of def.params) {
+    if (!/^[a-z][a-z0-9-]*$/.test(p.name)) throw new Error(`verb "${def.name}": bad param name "${p.name}"`);
+  }
+  verbs.set(def.name, def);
+  return def;
+}
+function allVerbs() {
+  return [...verbs.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function getVerb(name) {
+  return verbs.get(name);
+}
+function matchVerb(words) {
+  for (let n = Math.min(4, words.length); n >= 1; n--) {
+    const name = words.slice(0, n).join(" ");
+    const v = verbs.get(name);
+    if (v) return { verb: v, rest: words.slice(n) };
+  }
+  return void 0;
+}
+function verbEffects(v) {
+  const movesAssets = v.movesAssets ?? v.risk === "write";
+  const changesState = v.changesState ?? (movesAssets || !(v.risk === "local" || v.risk === "read"));
+  return { changesState: changesState || movesAssets, movesAssets };
+}
+function mcpAnnotations(v) {
+  const e = verbEffects(v);
+  return {
+    readOnlyHint: !e.changesState,
+    destructiveHint: e.movesAssets || v.risk === "admin" || v.risk === "secret" || v.risk === "config",
+    openWorldHint: v.risk !== "local"
+  };
+}
+function didYouMean(words) {
+  const w = words.map((x) => x.toLowerCase());
+  for (let n = Math.min(3, w.length); n >= 1; n--) {
+    const hit = DID_YOU_MEAN[w.slice(0, n).join(" ")];
+    if (hit) return [...hit];
+  }
+  return [];
+}
+function mcpToolName(verbName) {
+  return "up_" + verbName.replace(/[ -]/g, "_");
+}
+function verbFromToolName(tool) {
+  for (const v of verbs.values()) if (mcpToolName(v.name) === tool) return v;
+  return void 0;
+}
+function assertNotRemoved(v, raw) {
+  for (const k of Object.keys(raw)) {
+    const hint = REMOVED_PARAMS[v.name]?.[k] ?? REMOVED_PARAMS["*"]?.[k];
+    if (hint) throw new UpError("BAD_ARGS", `--${k} was removed in 2.0.0 ("${v.name}")`, { hint, details: { removed: k } });
+    const value = raw[k];
+    const vhint = typeof value === "string" ? REMOVED_VALUES[v.name]?.[k]?.[value] : void 0;
+    if (vhint) throw new UpError("BAD_ARGS", `--${k} ${value} was removed in 2.0.0 ("${v.name}")`, { hint: vhint, details: { removed: `${k}=${value}` } });
+  }
+}
+function jsonSchemaFor(p) {
+  const base = { description: p.description };
+  switch (p.type) {
+    case "string":
+      base.type = "string";
+      break;
+    case "number":
+      base.type = "number";
+      break;
+    case "integer":
+      base.type = "integer";
+      break;
+    case "boolean":
+      base.type = "boolean";
+      break;
+    case "string[]":
+      base.type = "array";
+      base.items = { type: "string" };
+      break;
+    case "json":
+      break;
+  }
+  if (p.enum) base.enum = [...p.enum];
+  if (p.default !== void 0) base.default = p.default;
+  return base;
+}
+function inputSchema(v) {
+  const properties = {};
+  const required = [];
+  for (const p of [...v.params, ...GLOBAL_PARAMS.filter((g) => !v.params.some((p2) => p2.name === g.name))]) {
+    properties[p.name] = jsonSchemaFor(p);
+    if (p.required) required.push(p.name);
+  }
+  return { type: "object", properties, required, additionalProperties: false };
+}
+function assertExactNumber(name, val) {
+  if (typeof val === "number" && Number.isInteger(val) && !Number.isSafeInteger(val)) {
+    throw new UpError("BAD_ARGS", `--${name}: a JSON number above 2^53 - 1 is not exact (it was rounded when the JSON was parsed); pass large integers as a decimal or 0x string`);
+  }
+}
+function coerceArgs(v, raw) {
+  const out = {};
+  const defs = [...v.params, ...GLOBAL_PARAMS.filter((g) => !v.params.some((p) => p.name === g.name))];
+  const known = new Set(defs.map((d) => d.name));
+  assertNotRemoved(v, raw);
+  for (const k of Object.keys(raw)) {
+    if (!known.has(k)) throw new UpError("BAD_ARGS", `unknown option --${k} for "${v.name}"`, { hint: `run: up ${v.name} --help` });
+  }
+  for (const d of defs) {
+    let val = raw[d.name];
+    if (val === void 0) {
+      if (d.default !== void 0) out[d.name] = d.default;
+      else if (d.required) throw new UpError("BAD_ARGS", `missing required option --${d.name} for "${v.name}"`, { hint: `run: up ${v.name} --help` });
+      continue;
+    }
+    switch (d.type) {
+      case "boolean":
+        if (typeof val === "string") val = !["false", "0", "no", "off"].includes(val.toLowerCase());
+        break;
+      case "number":
+      case "integer": {
+        const n = typeof val === "number" ? val : Number(val);
+        if (!Number.isFinite(n) || d.type === "integer" && !Number.isInteger(n)) throw new UpError("BAD_ARGS", `--${d.name} must be a ${d.type}`);
+        if (d.type === "integer" && !Number.isSafeInteger(n)) throw new UpError("BAD_ARGS", `--${d.name} is too large to be exact (above 2^53 - 1)`);
+        val = n;
+        break;
+      }
+      case "string[]":
+        if (typeof val === "string") val = val.split(",").map((s) => s.trim()).filter(Boolean);
+        else if (!Array.isArray(val)) {
+          assertExactNumber(d.name, val);
+          val = [String(val)];
+        } else {
+          for (const x of val) assertExactNumber(d.name, x);
+          val = val.map(String);
+        }
+        break;
+      case "json":
+        if (typeof val === "string") {
+          try {
+            val = JSON.parse(val);
+          } catch {
+          }
+        }
+        break;
+      case "string":
+        assertExactNumber(d.name, val);
+        val = String(val);
+        break;
+    }
+    if (d.enum && !d.enum.includes(String(val))) throw new UpError("BAD_ARGS", `--${d.name} must be one of ${d.enum.join(", ")}`);
+    out[d.name] = val;
+  }
+  return out;
+}
+var verbs, DID_YOU_MEAN, REMOVED_PARAMS, REMOVED_VALUES, GLOBAL_PARAMS;
+var init_verbs = __esm({
+  "src/core/verbs.ts"() {
+    init_errors();
+    verbs = /* @__PURE__ */ new Map();
+    DID_YOU_MEAN = {
+      "profile configure": ["up profile join <profile address> --chains <id>  (checks what this agent's key may do on that profile)", "up relayer add <url> --chains <id>  (a relayer is the human's decision: needs their --approval)"],
+      "profile setup": ["up start", "up profile join <profile address> --chains <id>"],
+      "profile connect": ["up profile join <profile address> --chains <id>"],
+      "relayer set": ["up relayer add <url> --chains <id>  (needs the human's --approval)"],
+      "rpc set": ["up chains rpc set <chain> <https url>  (needs the human's --approval)"]
+    };
+    REMOVED_PARAMS = {};
+    REMOVED_VALUES = {};
+    GLOBAL_PARAMS = [
+      { name: "chain", type: "string", description: "Chain id or slug/name from the registry (e.g. 42, lukso, base). Defaults to config.defaultChain." },
+      { name: "profile", type: "string", description: "Universal Profile address or alias. Defaults to config.defaultProfile." },
+      { name: "dry-run", type: "boolean", description: "Build, simulate and show everything but never sign or send." },
+      { name: "yes", type: "boolean", description: "Agent confirms the action is within the delegated policy (policy.json). Not sufficient for admin actions without policy.allowAdmin." },
+      { name: "approval", type: "string", description: "The human's one-time code for this exact action, as they replied (e.g. K7M-4QX, or LIMIT K7M-4QX). The refusal or a --dry-run preview shows the code in details/data.approval.say. Free text never approves anything; pass a code only when it appears in the human's own message." },
+      { name: "json", type: "boolean", description: "Force JSON output (default when stdout is not a TTY)." }
+    ];
+  }
+});
+
 // src/core/secret-guard.ts
 var secret_guard_exports = {};
 __export(secret_guard_exports, {
@@ -377,8 +391,10 @@ __export(secret_guard_exports, {
   assertNothingSecretToWrite: () => assertNothingSecretToWrite,
   clearSecretsForTests: () => clearSecretsForTests,
   containsSecret: () => containsSecret,
+  flushAfterOutput: () => flushAfterOutput,
   guardOutput: () => guardOutput,
   registerSecret: () => registerSecret,
+  registerSecretAfterOutput: () => registerSecretAfterOutput,
   safeWords: () => safeWords
 });
 import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, realpathSync } from "node:fs";
@@ -391,6 +407,12 @@ function forms(secret) {
 function registerSecret(secret) {
   if (!secret || secret.trim().length < 8) return;
   for (const f of forms(secret)) if (!secrets.includes(f)) secrets.push(f);
+}
+function registerSecretAfterOutput(secret) {
+  afterOutput.push(secret);
+}
+function flushAfterOutput() {
+  for (const s of afterOutput.splice(0)) registerSecret(s);
 }
 function containsSecret(text) {
   if (!secrets.length || !text) return false;
@@ -480,12 +502,13 @@ function safeWords(words) {
 function clearSecretsForTests() {
   secrets.length = 0;
 }
-var secrets, WITHHELD_MESSAGE;
+var secrets, afterOutput, WITHHELD_MESSAGE;
 var init_secret_guard = __esm({
   "src/core/secret-guard.ts"() {
     init_errors();
     init_home();
     secrets = [];
+    afterOutput = [];
     WITHHELD_MESSAGE = "output withheld: it contained the agent's private key or a passphrase, which must never be sent to the AI provider. This is a bug in the skill; nothing was revealed.";
   }
 });
@@ -674,138 +697,6 @@ var init_home = __esm({
       keys: (home) => join2(home, "keys"),
       backups: (home) => join2(home, "backups"),
       audit: (home) => join2(home, "audit.log")
-    };
-  }
-});
-
-// src/core/policy.ts
-var policy_exports = {};
-__export(policy_exports, {
-  ALWAYS_HUMAN_VERBS: () => ALWAYS_HUMAN_VERBS,
-  DEFAULT_POLICY: () => DEFAULT_POLICY,
-  VALUE_MOVING_SELECTORS: () => VALUE_MOVING_SELECTORS,
-  VALUE_MOVING_SIGNATURES: () => VALUE_MOVING_SIGNATURES,
-  auditEvent: () => auditEvent,
-  loadPolicy: () => loadPolicy,
-  policyAllows: () => policyAllows,
-  requireConsent: () => requireConsent,
-  savePolicy: () => savePolicy
-});
-import { appendFile as appendFile2 } from "node:fs/promises";
-import { toFunctionSelector } from "./vendor-viem.mjs";
-async function loadPolicy(home) {
-  return { ...DEFAULT_POLICY, ...await readJson(paths.policy(home), {}) };
-}
-async function savePolicy(home, p) {
-  await writeJson(paths.policy(home), p);
-}
-function today() {
-  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-}
-function policyAllows(p, req) {
-  if (req.outside) return { ok: false, reason: req.outside };
-  if (req.chainId !== void 0 && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
-  if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
-  if (req.selector !== void 0 && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
-  if (req.selector && VALUE_MOVING_SELECTORS.has(req.selector.toLowerCase())) {
-    if (!p.allowTokenMoves) return { ok: false, reason: `function ${req.selector} moves assets or grants spending rights; policy.allowTokenMoves is false` };
-    if (req.target && !p.tokenTargets.includes("*") && !p.tokenTargets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `token ${req.target} is not in policy.tokenTargets` };
-  }
-  if (req.value !== void 0 && req.value > 0n) {
-    const cap = BigInt(p.maxValuePerTx[String(req.chainId)] ?? p.maxValuePerTx["*"] ?? "0");
-    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
-  }
-  return { ok: true };
-}
-async function requireConsent(home, flags, req) {
-  if (req.risk === "local" || req.risk === "read") return;
-  if (flags.dryRun) return;
-  const policy = await loadPolicy(home);
-  const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
-  const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || req.risk === "admin" && !policy.allowAdmin;
-  let decision;
-  if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
-  else if (!needsHuman && flags.yes) {
-    const verdict = policyAllows(policy, req);
-    if (!verdict.ok) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${verdict.reason}`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or ask them to widen policy.json",
-        details: { confirmation: block }
-      });
-    }
-    const counterFile = paths.cache(home, "daily-counter.json");
-    const c = await readJson(counterFile, { day: today(), count: 0 });
-    const cur = c.day === today() ? c : { day: today(), count: 0 };
-    if (cur.count >= policy.maxTxPerDay) throw new UpError("POLICY_DENIED", `daily limit of ${policy.maxTxPerDay} autonomous actions reached`, { details: { confirmation: block } });
-    await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
-    decision = "policy";
-  }
-  if (!decision) {
-    const why = req.risk === "config" ? "changes which relayer, endpoint or profile the skill trusts" : "changes control of the profile";
-    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" ${why} and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
-      hint: needsHuman ? 'show the confirmation block to the human, then re-run with --approval "<their exact words>"' : "re-run with --yes if this is inside the delegated policy, otherwise ask the human and pass --approval",
-      details: { confirmation: block }
-    });
-  }
-  await ensureDir(home);
-  const line = toJson(req.auditSummary ? { at: (/* @__PURE__ */ new Date()).toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : { at: (/* @__PURE__ */ new Date()).toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
-  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
-  await appendFile2(paths.audit(home), line, { mode: 384 });
-}
-async function auditEvent(home, event) {
-  await ensureDir(home);
-  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...event }, false) + "\n";
-  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
-  await appendFile2(paths.audit(home), line, { mode: 384 });
-}
-var VALUE_MOVING_SIGNATURES, VALUE_MOVING_SELECTORS, ALWAYS_HUMAN_VERBS, DEFAULT_POLICY;
-var init_policy = __esm({
-  "src/core/policy.ts"() {
-    init_errors();
-    init_home();
-    init_json();
-    VALUE_MOVING_SIGNATURES = [
-      // LSP7 / LSP8
-      "function transfer(address,address,uint256,bool,bytes)",
-      "function transfer(address,address,bytes32,bool,bytes)",
-      "function transferBatch(address[],address[],uint256[],bool[],bytes[])",
-      "function transferBatch(address[],address[],bytes32[],bool[],bytes[])",
-      "function authorizeOperator(address,uint256,bytes)",
-      "function authorizeOperator(address,bytes32,bytes)",
-      "function increaseAllowance(address,uint256,bytes)",
-      // ERC-20 / 721 / 1155 / 2612
-      "function transfer(address,uint256)",
-      "function transferFrom(address,address,uint256)",
-      "function approve(address,uint256)",
-      "function increaseAllowance(address,uint256)",
-      "function safeTransferFrom(address,address,uint256)",
-      "function safeTransferFrom(address,address,uint256,bytes)",
-      "function safeTransferFrom(address,address,uint256,uint256,bytes)",
-      "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)",
-      "function setApprovalForAll(address,bool)",
-      "function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
-      // Permit2, WETH, EntryPoint deposit, Hyperlane, CoW
-      "function approve(address,address,uint160,uint48)",
-      "function transferFrom(address,address,uint160,address)",
-      "function withdraw(uint256)",
-      "function withdrawTo(address,uint256)",
-      "function transferRemote(uint32,bytes32,uint256)",
-      "function setPreSignature(bytes,bool)"
-    ];
-    VALUE_MOVING_SELECTORS = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector(s).toLowerCase()));
-    ALWAYS_HUMAN_VERBS = /* @__PURE__ */ new Set(["policy set", "profile link"]);
-    DEFAULT_POLICY = {
-      version: 1,
-      chains: ["*"],
-      targets: ["*"],
-      selectors: ["*"],
-      maxValuePerTx: { "*": "0" },
-      // no native value moves without explicit policy or approval
-      maxTxPerDay: 50,
-      allowAdmin: false,
-      allowTokenMoves: false,
-      // token transfers/approvals/permits need a human approval unless the human enables this
-      tokenTargets: ["*"]
     };
   }
 });
@@ -4865,6 +4756,10 @@ var init_signer = __esm({
 });
 
 // src/core/lock.ts
+var lock_exports = {};
+__export(lock_exports, {
+  withLock: () => withLock
+});
 import { link as link2, mkdir as mkdir2, open as open2, readFile as readFile6, rename as rename2, stat as stat3, unlink, utimes, writeFile as writeFile3 } from "node:fs/promises";
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { hostname } from "node:os";
@@ -5042,136 +4937,6 @@ var init_lock = __esm({
   }
 });
 
-// src/core/token-guard.ts
-var token_guard_exports = {};
-__export(token_guard_exports, {
-  TOKEN_SAFE_SELECTORS: () => TOKEN_SAFE_SELECTORS,
-  TokenCheckUnavailable: () => TokenCheckUnavailable,
-  guardTokenMoves: () => guardTokenMoves,
-  isTokenContract: () => isTokenContract
-});
-import { encodeFunctionData as encodeFunctionData3, parseAbi as parseAbi3, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
-function isRevert(e) {
-  const code = e?.code;
-  if (code === 3) return true;
-  return /revert|invalid opcode|vm execution error|execution error/i.test(String(e?.message ?? ""));
-}
-async function call(ctx, chainId, to, data) {
-  try {
-    const r = await ctx.rpc.request(chainId, "eth_call", [{ to, data }, "latest"]);
-    return typeof r === "string" ? r : void 0;
-  } catch (e) {
-    if (isRevert(e)) return void 0;
-    throw new TokenCheckUnavailable(String(e?.message ?? e));
-  }
-}
-async function isTokenContract(ctx, chainId, target) {
-  const key = `${chainId}:${target.toLowerCase()}`;
-  if (cache.has(key)) return cache.get(key);
-  let code;
-  try {
-    code = await ctx.rpc.request(chainId, "eth_getCode", [target, "latest"]);
-  } catch (e) {
-    throw new TokenCheckUnavailable(String(e?.message ?? e));
-  }
-  let token = false;
-  if (code && code !== "0x") {
-    for (const id of [...LSP7_IDS, ...LSP8_IDS, ...NFT_IDS]) {
-      const r = await call(ctx, chainId, target, encodeFunctionData3({ abi: probeAbi, functionName: "supportsInterface", args: [id] }));
-      if (r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n) {
-        token = true;
-        break;
-      }
-    }
-    if (!token) {
-      const ts = await call(ctx, chainId, target, encodeFunctionData3({ abi: probeAbi, functionName: "totalSupply" }));
-      const bal = await call(ctx, chainId, target, encodeFunctionData3({ abi: probeAbi, functionName: "balanceOf", args: [target] }));
-      token = Boolean(ts && ts.length === 66 && bal && bal.length === 66);
-    }
-  }
-  cache.set(key, token);
-  return token;
-}
-function delegated(policy, target) {
-  return policy.allowTokenMoves && (policy.tokenTargets.includes("*") || policy.tokenTargets.map((t) => t.toLowerCase()).includes(target.toLowerCase()));
-}
-async function guardTokenMoves(ctx, policy, req) {
-  if (req.chainId === void 0) return;
-  const calls = req.calls?.length ? req.calls : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
-  for (const c of calls) {
-    const sel = (c.selector ?? "0x").toLowerCase();
-    if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
-    if (delegated(policy, c.target)) continue;
-    let token;
-    try {
-      token = await isTokenContract(ctx, req.chainId, c.target);
-    } catch (e) {
-      if (!(e instanceof TokenCheckUnavailable)) throw e;
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
-        hint: "retry when the RPC works again, or ask the human to approve this exact action and pass their words with --approval",
-        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" }
-      });
-    }
-    if (token) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or to delegate this token via up policy set",
-        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel }
-      });
-    }
-  }
-}
-var TOKEN_SAFE_SELECTORS, LSP7_IDS, LSP8_IDS, NFT_IDS, probeAbi, cache, TokenCheckUnavailable;
-var init_token_guard = __esm({
-  "src/core/token-guard.ts"() {
-    init_errors();
-    TOKEN_SAFE_SELECTORS = new Set(
-      [
-        "function revokeOperator(address,address,bool,bytes)",
-        // LSP7
-        "function revokeOperator(address,bytes32,bool,bytes)",
-        // LSP8
-        "function decreaseAllowance(address,address,uint256,bytes)",
-        // LSP7
-        "function decreaseAllowance(address,uint256)",
-        // ERC-20 (OZ)
-        "function setData(bytes32,bytes)",
-        // LSP4 metadata (issuer)
-        "function setDataBatch(bytes32[],bytes[])",
-        "function setDataForTokenId(bytes32,bytes32,bytes)",
-        "function setDataBatchForTokenIds(bytes32[],bytes32[],bytes[])",
-        // read-only functions (harmless even when executed as a transaction)
-        "function balanceOf(address)",
-        "function totalSupply()",
-        "function decimals()",
-        "function name()",
-        "function symbol()",
-        "function owner()",
-        "function allowance(address,address)",
-        "function authorizedAmountFor(address,address)",
-        "function getOperatorsOf(address)",
-        "function getOperatorsOf(bytes32)",
-        "function isOperatorFor(address,bytes32)",
-        "function tokenOwnerOf(bytes32)",
-        "function tokenIdsOf(address)",
-        "function getData(bytes32)",
-        "function getDataBatch(bytes32[])",
-        "function getDataForTokenId(bytes32,bytes32)",
-        "function supportsInterface(bytes4)",
-        "function ownerOf(uint256)",
-        "function isApprovedForAll(address,address)",
-        "function getApproved(uint256)"
-      ].map((s) => toFunctionSelector2(s).toLowerCase())
-    );
-    LSP7_IDS = ["0xc52d6008", "0xb3c4928f", "0xdaa746b7"];
-    LSP8_IDS = ["0x3a271706", "0xecad9f75", "0x30dc5278"];
-    NFT_IDS = ["0x80ac58cd", "0xd9b67a26"];
-    probeAbi = parseAbi3(["function supportsInterface(bytes4) view returns (bool)", "function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)"]);
-    cache = /* @__PURE__ */ new Map();
-    TokenCheckUnavailable = class extends Error {
-    };
-  }
-});
-
 // src/core/profile-record.ts
 var profile_record_exports = {};
 __export(profile_record_exports, {
@@ -5254,7 +5019,7 @@ __export(read_exports2, {
   read: () => read2,
   tryRead: () => tryRead2
 });
-import { decodeFunctionResult as decodeFunctionResult3, encodeFunctionData as encodeFunctionData4 } from "./vendor-viem.mjs";
+import { decodeFunctionResult as decodeFunctionResult3, encodeFunctionData as encodeFunctionData3 } from "./vendor-viem.mjs";
 async function ethCall2(ctx, chainId, req) {
   try {
     return await ctx.rpc.request(chainId, "eth_call", [
@@ -5268,7 +5033,7 @@ async function ethCall2(ctx, chainId, req) {
   }
 }
 async function read2(ctx, chainId, address, abi2, functionName, args = [], from) {
-  const data = encodeFunctionData4({ abi: abi2, functionName, args });
+  const data = encodeFunctionData3({ abi: abi2, functionName, args });
   const ret = await ethCall2(ctx, chainId, { to: address, data, from });
   return decodeFunctionResult3({ abi: abi2, functionName, data: ret });
 }
@@ -5317,11 +5082,11 @@ __export(abis_exports, {
   UP_ABI: () => UP_ABI,
   UP_INIT_ABI: () => UP_INIT_ABI
 });
-import { parseAbi as parseAbi4 } from "./vendor-viem.mjs";
+import { parseAbi as parseAbi3 } from "./vendor-viem.mjs";
 var UP_ABI, KM_ABI, LSP23_ABI, UP_INIT_ABI, KM_INIT_ABI, POST_DEPLOYMENT_MODULE_ABI, ERC165_ABI2, ERC1271_ABI;
 var init_abis = __esm({
   "src/lsp/abis.ts"() {
-    UP_ABI = parseAbi4([
+    UP_ABI = parseAbi3([
       "function owner() view returns (address)",
       "function pendingOwner() view returns (address)",
       "function VERSION() view returns (string)",
@@ -5348,7 +5113,7 @@ var init_abis = __esm({
       "event RenounceOwnershipStarted()",
       "event OwnershipRenounced()"
     ]);
-    KM_ABI = parseAbi4([
+    KM_ABI = parseAbi3([
       "function target() view returns (address)",
       "function VERSION() view returns (string)",
       "function supportsInterface(bytes4 interfaceId) view returns (bool)",
@@ -5361,21 +5126,21 @@ var init_abis = __esm({
       "function lsp20VerifyCall(address requestor, address targetContract, address caller, uint256 value, bytes callData) returns (bytes4)",
       "event PermissionsVerified(address indexed signer, uint256 indexed value, bytes4 indexed selector)"
     ]);
-    LSP23_ABI = parseAbi4([
+    LSP23_ABI = parseAbi3([
       "struct PrimaryContractDeploymentInit { bytes32 salt; uint256 fundingAmount; address implementationContract; bytes initializationCalldata; }",
       "struct SecondaryContractDeploymentInit { uint256 fundingAmount; address implementationContract; bytes initializationCalldata; bool addPrimaryContractAddress; bytes extraInitializationParams; }",
       "function deployERC1167Proxies(PrimaryContractDeploymentInit primaryContractDeploymentInit, SecondaryContractDeploymentInit secondaryContractDeploymentInit, address postDeploymentModule, bytes postDeploymentModuleCalldata) payable returns (address primaryContractAddress, address secondaryContractAddress)",
       "function computeERC1167Addresses(PrimaryContractDeploymentInit primaryContractDeploymentInit, SecondaryContractDeploymentInit secondaryContractDeploymentInit, address postDeploymentModule, bytes postDeploymentModuleCalldata) view returns (address primaryContractAddress, address secondaryContractAddress)",
       "event DeployedERC1167Proxies(address indexed primaryContract, address indexed secondaryContract, PrimaryContractDeploymentInit primaryContractDeploymentInit, SecondaryContractDeploymentInit secondaryContractDeploymentInit, address postDeploymentModule, bytes postDeploymentModuleCalldata)"
     ]);
-    UP_INIT_ABI = parseAbi4(["function initialize(address newOwner) payable"]);
-    KM_INIT_ABI = parseAbi4(["function initialize(address target_)"]);
-    POST_DEPLOYMENT_MODULE_ABI = parseAbi4([
+    UP_INIT_ABI = parseAbi3(["function initialize(address newOwner) payable"]);
+    KM_INIT_ABI = parseAbi3(["function initialize(address target_)"]);
+    POST_DEPLOYMENT_MODULE_ABI = parseAbi3([
       "function setDataAndTransferOwnership(bytes32[] dataKeys, bytes[] dataValues, address newOwner) payable",
       "function executePostDeployment(address universalProfile, address keyManager, bytes setDataBatchBytes)"
     ]);
-    ERC165_ABI2 = parseAbi4(["function supportsInterface(bytes4 interfaceId) view returns (bool)"]);
-    ERC1271_ABI = parseAbi4(["function isValidSignature(bytes32 dataHash, bytes signature) view returns (bytes4)"]);
+    ERC165_ABI2 = parseAbi3(["function supportsInterface(bytes4 interfaceId) view returns (bool)"]);
+    ERC1271_ABI = parseAbi3(["function isValidSignature(bytes32 dataHash, bytes signature) view returns (bytes4)"]);
   }
 });
 
@@ -6421,10 +6186,10 @@ var init_registry2 = __esm({
 });
 
 // src/lsp/controllers.ts
-import { encodeFunctionData as encodeFunctionData5, getAddress as getAddress16 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData4, getAddress as getAddress16 } from "./vendor-viem.mjs";
 function setDataPayload(keys, values) {
   if (keys.length !== values.length || keys.length === 0) throw new UpError("BAD_ARGS", "setData needs matching, non-empty keys and values");
-  return keys.length === 1 ? encodeFunctionData5({ abi: UP_ABI, functionName: "setData", args: [keys[0], values[0]] }) : encodeFunctionData5({ abi: UP_ABI, functionName: "setDataBatch", args: [keys, values] });
+  return keys.length === 1 ? encodeFunctionData4({ abi: UP_ABI, functionName: "setData", args: [keys[0], values[0]] }) : encodeFunctionData4({ abi: UP_ABI, functionName: "setDataBatch", args: [keys, values] });
 }
 function find(state, address) {
   const a = getAddress16(address);
@@ -6546,13 +6311,6 @@ function wouldLockProfile(state, change) {
   if (before.length === 0) return false;
   return adminControllers(state, change).length === 0;
 }
-function requireLockApproval(approval) {
-  if (!approval || !/last admin|lock/i.test(approval)) {
-    throw new UpError("CONSENT_REQUIRED", "this change removes the LAST controller that can change permissions or ownership: nobody could ever add, edit or recover controllers again", {
-      hint: 'only proceed if the human explicitly accepts this; pass their words with --approval and they must say so explicitly, e.g. --approval "I understand this removes the last admin controller and locks the profile"'
-    });
-  }
-}
 function recommend(controller, profile, opts = {}) {
   const preset = getPreset(opts.preset ?? "agent-operator");
   let perms = preset.permissions | (opts.extraPermissions ?? 0n);
@@ -6591,6 +6349,7 @@ function recommend(controller, profile, opts = {}) {
     text: lines.join("\n")
   };
 }
+var LOCK_REASON;
 var init_controllers = __esm({
   "src/lsp/controllers.ts"() {
     init_errors();
@@ -6598,6 +6357,7 @@ var init_controllers = __esm({
     init_constants();
     init_permissions();
     init_allowed();
+    LOCK_REASON = "this removes the LAST controller that can change permissions or ownership: nobody could change controllers again, nobody could ever add, edit or recover controllers";
   }
 });
 
@@ -7090,15 +6850,15 @@ async function priceUsd(ctx, symbol, opts = {}) {
   if (id === "usd") return 1;
   const now = opts.now ?? Date.now();
   const cacheFile = paths.cache(ctx.home, "prices.json");
-  const cache2 = await readJson(cacheFile, {});
-  const hit = cache2[id];
+  const cache = await readJson(cacheFile, {});
+  const hit = cache[id];
   if (hit && now - hit.at < PRICE_TTL_MS && hit.usd > 0) return hit.usd;
   try {
     const r = await httpJson(`${PRICE_API}?ids=${id}&vs_currencies=usd`, { fetch: opts.fetch, timeoutMs: 8e3, retries: 1, label: "price API" });
     const usd = r.status === 200 ? r.body?.[id]?.usd : void 0;
     if (typeof usd === "number" && usd > 0) {
-      cache2[id] = { usd, at: now };
-      await writeJson(cacheFile, cache2).catch(() => {
+      cache[id] = { usd, at: now };
+      await writeJson(cacheFile, cache).catch(() => {
       });
       return usd;
     }
@@ -7297,7 +7057,7 @@ __export(lsp23_exports, {
   verifyManifest: () => verifyManifest,
   writeProfileRecord: () => writeProfileRecord
 });
-import { concat as concat3, decodeEventLog as decodeEventLog3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData12, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25613, pad as pad2, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
+import { concat as concat3, decodeEventLog as decodeEventLog3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData11, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25613, pad as pad2, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
 function factoryVersion(factory) {
   return factory.toLowerCase() === LSP.LSP23_FACTORY_V2.toLowerCase() ? "v2" : "v1";
 }
@@ -7362,17 +7122,17 @@ function planDeployment(inputs) {
     salt: inputs.salt.toLowerCase(),
     fundingAmount: 0n,
     implementationContract: impl.upInit,
-    initializationCalldata: encodeFunctionData12({ abi: UP_INIT_ABI, functionName: "initialize", args: [impl.postDeploymentModule] })
+    initializationCalldata: encodeFunctionData11({ abi: UP_INIT_ABI, functionName: "initialize", args: [impl.postDeploymentModule] })
   };
   const secondary = {
     fundingAmount: 0n,
     implementationContract: impl.kmInit,
-    initializationCalldata: encodeFunctionData12({ abi: KM_INIT_ABI, functionName: "initialize", args: ["0x0000000000000000000000000000000000000000"] }).slice(0, 10),
+    initializationCalldata: encodeFunctionData11({ abi: KM_INIT_ABI, functionName: "initialize", args: ["0x0000000000000000000000000000000000000000"] }).slice(0, 10),
     addPrimaryContractAddress: true,
     extraInitializationParams: "0x"
   };
   const { profile, keyManager, generatedSalt } = computeERC1167Addresses(impl.factory, primary, secondary, impl.postDeploymentModule, postDeploymentModuleCalldata);
-  const deployCalldata = encodeFunctionData12({ abi: LSP23_ABI, functionName: "deployERC1167Proxies", args: [primary, secondary, impl.postDeploymentModule, postDeploymentModuleCalldata] });
+  const deployCalldata = encodeFunctionData11({ abi: LSP23_ABI, functionName: "deployERC1167Proxies", args: [primary, secondary, impl.postDeploymentModule, postDeploymentModuleCalldata] });
   return {
     factory: impl.factory,
     postDeploymentModule: impl.postDeploymentModule,
@@ -7458,7 +7218,7 @@ async function saveManifest(home, m) {
 function verifyManifest(m) {
   const p = m.plan;
   const c = computeERC1167Addresses(planFactory(p), p.primaryContractDeploymentInit, p.secondaryContractDeploymentInit, p.postDeploymentModule, p.postDeploymentModuleCalldata);
-  const deploy = encodeFunctionData12({
+  const deploy = encodeFunctionData11({
     abi: LSP23_ABI,
     functionName: "deployERC1167Proxies",
     args: [{ ...p.primaryContractDeploymentInit, fundingAmount: 0n }, { ...p.secondaryContractDeploymentInit, fundingAmount: 0n }, p.postDeploymentModule, p.postDeploymentModuleCalldata]
@@ -7499,7 +7259,7 @@ async function checkExistingDeployment(ctx, chainId, m, opts = {}) {
   const version = factoryVersion(factory);
   const p = m.plan;
   const mismatches = [];
-  const canonicalInit = encodeFunctionData12({ abi: UP_INIT_ABI, functionName: "initialize", args: [LSP.UP_INIT_POST_DEPLOYMENT_MODULE] }).toLowerCase();
+  const canonicalInit = encodeFunctionData11({ abi: UP_INIT_ABI, functionName: "initialize", args: [LSP.UP_INIT_POST_DEPLOYMENT_MODULE] }).toLowerCase();
   const out = (event2, extra = {}) => ({ ok: false, factory, factoryVersion: version, event: event2, mismatches, ...extra });
   if (p.primaryContractDeploymentInit.initializationCalldata.toLowerCase() !== canonicalInit || getAddress24(p.postDeploymentModule) !== getAddress24(LSP.UP_INIT_POST_DEPLOYMENT_MODULE)) {
     mismatches.push("the saved deployment does not initialize the profile with the canonical post-deployment module");
@@ -7656,7 +7416,7 @@ async function deployFromManifest(ctx, signer, m, chainId, verb = "account deplo
       details: { reason: "needs-gas", gas: gasInfo }
     });
   }
-  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) });
+  await ctx.consent({ verb, risk: "write", chainId, profile: m.profile, signer: signer.address, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10), calls: [{ to: factory, value: 0n, data: m.deployCalldata }] });
   if (ctx.flags.dryRun) return { chainId, profile: m.profile, keyManager: m.keyManager, status: "dry-run", onChainCompute, prerequisites, confirmation, gas: gasInfo };
   const tx = await sendTx(ctx, signer, { chainId, to: factory, data: m.deployCalldata });
   const verified = await verifyDeployment(ctx, chainId, m);
@@ -8029,15 +7789,111 @@ var init_media = __esm({
 });
 
 // src/verbs/setup.ts
+init_json();
 init_assets();
 init_verbs();
 init_errors();
 init_home();
-init_policy();
 import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
 import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
 import { createHash } from "node:crypto";
 import { join as join8 } from "node:path";
+
+// src/core/policy.ts
+var policy_exports = {};
+__export(policy_exports, {
+  ALWAYS_HUMAN_VERBS: () => ALWAYS_HUMAN_VERBS,
+  DEFAULT_POLICY: () => DEFAULT_POLICY,
+  VALUE_MOVING_SELECTORS: () => VALUE_MOVING_SELECTORS,
+  VALUE_MOVING_SIGNATURES: () => VALUE_MOVING_SIGNATURES,
+  auditEvent: () => auditEvent,
+  loadPolicy: () => loadPolicy,
+  policyAllows: () => policyAllows,
+  requireConsent: () => requireConsent,
+  savePolicy: () => savePolicy,
+  utcDay: () => today
+});
+init_home();
+init_json();
+import { appendFile as appendFile2 } from "node:fs/promises";
+import { toFunctionSelector } from "./vendor-viem.mjs";
+var VALUE_MOVING_SIGNATURES = [
+  // LSP7 / LSP8
+  "function transfer(address,address,uint256,bool,bytes)",
+  "function transfer(address,address,bytes32,bool,bytes)",
+  "function transferBatch(address[],address[],uint256[],bool[],bytes[])",
+  "function transferBatch(address[],address[],bytes32[],bool[],bytes[])",
+  "function authorizeOperator(address,uint256,bytes)",
+  "function authorizeOperator(address,bytes32,bytes)",
+  "function increaseAllowance(address,uint256,bytes)",
+  // ERC-20 / 721 / 1155 / 2612
+  "function transfer(address,uint256)",
+  "function transferFrom(address,address,uint256)",
+  "function approve(address,uint256)",
+  "function increaseAllowance(address,uint256)",
+  "function safeTransferFrom(address,address,uint256)",
+  "function safeTransferFrom(address,address,uint256,bytes)",
+  "function safeTransferFrom(address,address,uint256,uint256,bytes)",
+  "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)",
+  "function setApprovalForAll(address,bool)",
+  "function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
+  // Permit2, WETH, EntryPoint deposit, Hyperlane, CoW
+  "function approve(address,address,uint160,uint48)",
+  "function transferFrom(address,address,uint160,address)",
+  "function withdraw(uint256)",
+  "function withdrawTo(address,uint256)",
+  "function transferRemote(uint32,bytes32,uint256)",
+  "function setPreSignature(bytes,bool)"
+];
+var VALUE_MOVING_SELECTORS = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector(s).toLowerCase()));
+var ALWAYS_HUMAN_VERBS = /* @__PURE__ */ new Set(["policy set", "profile link"]);
+var DEFAULT_POLICY = {
+  version: 1,
+  chains: ["*"],
+  targets: ["*"],
+  selectors: ["*"],
+  maxValuePerTx: { "*": "0" },
+  // no native value moves without explicit policy or approval
+  maxTxPerDay: 50,
+  allowAdmin: false,
+  allowTokenMoves: false,
+  // token transfers/approvals/permits need a human approval unless the human enables this
+  tokenTargets: ["*"]
+};
+async function loadPolicy(home) {
+  return { ...DEFAULT_POLICY, ...await readJson(paths.policy(home), {}) };
+}
+async function savePolicy(home, p) {
+  await writeJson(paths.policy(home), p);
+}
+function today() {
+  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+function policyAllows(p, req) {
+  if (req.outside) return { ok: false, reason: req.outside };
+  if (req.chainId !== void 0 && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
+  if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
+  if (req.selector !== void 0 && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
+  if (req.selector && VALUE_MOVING_SELECTORS.has(req.selector.toLowerCase())) {
+    if (!p.allowTokenMoves) return { ok: false, reason: `function ${req.selector} moves assets or grants spending rights; policy.allowTokenMoves is false` };
+    if (req.target && !p.tokenTargets.includes("*") && !p.tokenTargets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `token ${req.target} is not in policy.tokenTargets` };
+  }
+  if (req.value !== void 0 && req.value > 0n) {
+    const cap = BigInt(p.maxValuePerTx[String(req.chainId)] ?? p.maxValuePerTx["*"] ?? "0");
+    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
+  }
+  return { ok: true };
+}
+async function requireConsent(ctx, approvalInput, req) {
+  if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
+  return (await import("./approval.mjs")).decide(ctx, approvalInput, req);
+}
+async function auditEvent(home, event) {
+  await ensureDir(home);
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...event }, false) + "\n";
+  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
+  await appendFile2(paths.audit(home), line, { mode: 384 });
+}
 
 // src/x402/suspension.ts
 var suspension_exports = {};
@@ -8097,7 +7953,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "e20e7a0be9ac" : "source";
+var SOURCE = true ? "adcb6055e088" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8414,7 +8270,7 @@ defineVerb({
   name: "config set",
   group: "setup",
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
-  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.`,
+  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -8510,6 +8366,9 @@ defineVerb({
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
+    if (a.policy && typeof a.policy === "object" && "level" in a.policy) {
+      throw new UpError("BAD_ARGS", "policy set does not change the autonomy level", { hint: "use: up policy preset <level> (it needs the human's LEVEL code)" });
+    }
     const p = { ...DEFAULT_POLICY, ...typeof a.policy === "object" ? a.policy : {} };
     for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]) {
       const v = p[field];
@@ -8522,7 +8381,15 @@ defineVerb({
       ...suspended.controller && { leakedController: suspended.controller },
       note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile."
     };
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p, ...lifts && { liftsX402Suspension: lifts } } });
+    const resulting = toJson(p) + "\n";
+    await ctx.consent({
+      verb: "policy set",
+      risk: "admin",
+      kind: "LIMIT",
+      summary: { newPolicy: p, ...lifts && { liftsX402Suspension: lifts } },
+      body: { resultingPolicySha256: createHash("sha256").update(resulting).digest("hex"), liftsX402Suspension: !!suspended },
+      describe: `replace my limits (policy.json) with the policy shown${lifts ? ", and lift the x402 suspension" : ""}`
+    });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...lifts && { liftsX402Suspension: lifts } } };
     await savePolicy(ctx.home, p);
     if (!suspended) return { data: p, text: "policy saved" };
@@ -8657,7 +8524,7 @@ defineVerb({
   name: "chains rpc set",
   group: "chains",
   summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.",
-  description: 'Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<their exact words>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.',
+  description: 'Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<the code from their reply>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.',
   risk: "config",
   params: [
     { name: "chain", type: "string", description: "Chain id or slug.", positional: 0, required: true },
@@ -8714,11 +8581,10 @@ import { existsSync as existsSync14 } from "node:fs";
 init_home();
 init_lock();
 init_errors();
-init_policy();
-init_registry();
-init_rpc();
 import { getAddress as getAddress10, isAddress as isAddress7 } from "./vendor-viem.mjs";
 import { readFileSync as readFileSync9, existsSync as existsSync13 } from "node:fs";
+init_registry();
+init_rpc();
 var DEFAULT_CONFIG = { version: 1 };
 function upgradeConfig(raw) {
   if (!raw || typeof raw !== "object") return raw;
@@ -8765,6 +8631,12 @@ function applyChangedFields(latest, base, next) {
   }
   return out;
 }
+var NOT_DIGESTED = /* @__PURE__ */ new Set(["approval", "yes", "dry-run", "json", "quote", "password", "password-env", "password-stdin"]);
+function digestArgs(args) {
+  const out = {};
+  for (const [k, v] of Object.entries(args)) if (v !== void 0 && !NOT_DIGESTED.has(k) && !/pass(word|phrase)|secret|private|mnemonic/i.test(k)) out[k] = v;
+  return out;
+}
 function createContext(opts) {
   const home = opts.home ?? upHome();
   let cfgCache;
@@ -8779,6 +8651,8 @@ function createContext(opts) {
   };
   const registry2 = createRegistry(home);
   const rpc = createRpcManager(home, registry2, config);
+  const verbArgs = opts.args ? digestArgs(opts.args) : void 0;
+  const issued = [];
   const ctx = {
     home,
     flags: opts.flags,
@@ -8812,13 +8686,11 @@ function createContext(opts) {
       return loadSignerFromConfig2(cfg, chainId ?? verbChain());
     },
     async consent(req) {
-      if (req.risk === "write" && !opts.flags.dryRun && !(opts.flags.approval && opts.flags.approval.trim().length >= 3)) {
-        const { loadPolicy: loadPolicy2 } = await Promise.resolve().then(() => (init_policy(), policy_exports));
-        const { guardTokenMoves: guardTokenMoves2 } = await Promise.resolve().then(() => (init_token_guard(), token_guard_exports));
-        await guardTokenMoves2(ctx, await loadPolicy2(home), req);
-      }
-      return requireConsent(home, opts.flags, req);
+      const d = await requireConsent(ctx, opts.approval, verbArgs && req.verbArgs === void 0 ? { ...req, verbArgs } : req);
+      if (d.approval) issued.push(d.approval);
+      return d;
     },
+    issuedApprovals: () => [...issued],
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
       if (v !== void 0 && v !== "") return registry2.chain(v).chainId;
@@ -8869,6 +8741,17 @@ function createContext(opts) {
   void config().catch(() => {
   });
   return ctx;
+}
+function humanRequired(ctx, reason) {
+  return Object.create(ctx, {
+    consent: { value: (req) => ctx.consent({ ...req, needsHuman: req.needsHuman ? `${req.needsHuman}; ${reason}` : reason }) }
+  });
+}
+function withinApproved(ctx, d, covers2 = () => true) {
+  if (d.via === "policy") return ctx;
+  return Object.create(ctx, {
+    consent: { value: async (req) => covers2(req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req) }
+  });
 }
 async function preloadConfig(ctx) {
   return ctx.config();
@@ -9322,7 +9205,7 @@ var keyBackendVerb = defineVerb({
   }
 });
 var MIN_PASSPHRASE_LENGTH = 12;
-var PASSPHRASE_HINT = 'a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval "<your words>"; unset UP_BACKUP_PASSPHRASE';
+var PASSPHRASE_HINT = 'a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval "EXPORT <code from their reply>"; unset UP_BACKUP_PASSPHRASE';
 var keyBackupVerb = defineVerb({
   name: "key backup",
   group: "key",
@@ -9696,7 +9579,7 @@ defineVerb({
     { name: "legacy", type: "boolean", default: false, description: "LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version, with their approval." },
     { name: "refresh", type: "boolean", default: false, description: "Also read each profile's current controllers from the networks (best effort, 8 seconds per network)." }
   ],
-  examples: [`up backup export --bot-name "<your display name>" --approval "<the human's words>"`, 'up backup export --mode public --bot-name "<your display name>"', 'up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "<their words>"', 'up backup export --legacy --bot-name "<your display name>" --approval "<their words, after hearing the lock is weaker>"'],
+  examples: ['up backup export --bot-name "<your display name>" --approval "<the code from their reply>"', 'up backup export --mode public --bot-name "<your display name>"', 'up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "<the code from their reply>"', 'up backup export --legacy --bot-name "<your display name>" --approval "EXPORT <code from their reply>"'],
   run: (ctx, a) => import("./backup.mjs").then((m) => m.runExport(ctx, a))
 });
 defineVerb({
@@ -9744,14 +9627,14 @@ defineVerb({
     { name: "profiles", type: "string[]", description: "Only these profiles of the file (addresses). Default: every profile that can be restored." },
     { name: "backend", type: "string", description: "Key store for the restored keys (default: what `up init` would choose)." },
     { name: "all-keys", type: "boolean", default: false, description: "Restore every key in the file, not only those of the selected profiles." },
-    { name: "offline", type: "boolean", default: false, description: "Skip the check on the networks. Only when the human's approval says 'offline' in their words." }
+    { name: "offline", type: "boolean", default: false, description: "Skip the check on the networks. Named in the human's KEYSTORE confirmation, so their code covers it." }
   ],
-  examples: [`up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "<the human's words>"`],
+  examples: ['up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "<the code from their reply>"'],
   run: (ctx, a) => import("./backup.mjs").then((m) => m.runImport(ctx, a))
 });
 
 // src/exec/verbs.ts
-import { decodeFunctionResult as decodeFunctionResult4, encodeFunctionData as encodeFunctionData11, getAddress as getAddress23, isAddress as isAddress14 } from "./vendor-viem.mjs";
+import { decodeFunctionResult as decodeFunctionResult4, encodeFunctionData as encodeFunctionData10, getAddress as getAddress23, isAddress as isAddress14 } from "./vendor-viem.mjs";
 
 // src/exec/index.ts
 init_transport();
@@ -9760,22 +9643,21 @@ init_transport();
 init_tx();
 init_abis();
 init_profile();
-import { encodeFunctionData as encodeFunctionData7 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData6 } from "./vendor-viem.mjs";
 
 // src/exec/common.ts
 init_assets();
-init_errors();
-init_policy();
-init_abis();
 import {
   decodeEventLog as decodeEventLog2,
   decodeFunctionData as decodeFunctionData2,
-  encodeFunctionData as encodeFunctionData6,
+  encodeFunctionData as encodeFunctionData5,
   formatEther as formatEther2,
   getAddress as getAddress18,
   parseAbiItem,
   zeroAddress as zeroAddress2
 } from "./vendor-viem.mjs";
+init_errors();
+init_abis();
 
 // src/lsp/schemas.ts
 var schemas_exports = {};
@@ -9917,10 +9799,10 @@ function decodeCalldata2(data, abi2) {
   return { function: `unknown selector ${sel}`, source: "unknown" };
 }
 function encodeUpExecute(c) {
-  return encodeFunctionData6({ abi: UP_ABI, functionName: "execute", args: [BigInt(c.operation), c.to, c.value, c.data] });
+  return encodeFunctionData5({ abi: UP_ABI, functionName: "execute", args: [BigInt(c.operation), c.to, c.value, c.data] });
 }
 function encodeUpExecuteBatch(calls) {
-  return encodeFunctionData6({ abi: UP_ABI, functionName: "executeBatch", args: [calls.map((c) => BigInt(c.operation)), calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data)] });
+  return encodeFunctionData5({ abi: UP_ABI, functionName: "executeBatch", args: [calls.map((c) => BigInt(c.operation)), calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data)] });
 }
 function upPayload(req) {
   if (req.payload && req.calls?.length) throw new UpError("BAD_ARGS", "pass either calls or a raw payload, not both");
@@ -9941,8 +9823,8 @@ function decodeProfilePayload(payload) {
   const a = d.args ?? [];
   switch (d.functionName) {
     case "execute": {
-      const call2 = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
-      return { kind: "execute", totalValue: call2.value, targets: [call2.to], innerSelectors: [innerSel(call2.data)], calls: [call2], risk: "write", selector };
+      const call = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
+      return { kind: "execute", totalValue: call.value, targets: [call.to], innerSelectors: [innerSel(call.data)], calls: [call], risk: "write", selector };
     }
     case "executeBatch": {
       const [ops, tos, values, datas] = a;
@@ -10058,12 +9940,9 @@ function confirmationBlock(ctx, req, x) {
     warnings: x.warnings?.length ? x.warnings : void 0
   };
 }
-function assertControllerValueApproved(ctx, entryValue, confirmation) {
-  if (entryValue === 0n || ctx.flags.dryRun || (ctx.flags.approval?.trim().length ?? 0) >= 3) return;
-  throw new UpError("CONSENT_REQUIRED", "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance; only the human's own approval covers that", {
-    hint: 'drop --fund-from-controller so the profile pays from its own balance (if it lacks the amount, ask the human to send it to the profile address); use it only when the human asked for exactly this, with --approval "<their exact words>"',
-    details: { confirmation }
-  });
+function controllerValueContext(ctx, entryValue) {
+  if (entryValue === 0n) return ctx;
+  return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
 async function consentForRequest(ctx, req, confirmation) {
   const payload = upPayload(req);
@@ -10072,25 +9951,24 @@ async function consentForRequest(ctx, req, confirmation) {
   const risk = req.risk === "admin" || derived === "admin" ? "admin" : "write";
   const verb = req.verb ?? "exec send";
   const calls = effectiveCalls(req);
-  if (calls.length > 1 && !ctx.flags.dryRun && !ctx.flags.approval) {
-    const policy = await loadPolicy(ctx.home);
-    for (const c of calls) {
-      const v = policyAllows(policy, { verb, risk, chainId: req.chainId, summary: {}, value: c.value, target: c.to, selector: innerSel(c.data) });
-      if (!v.ok) throw new UpError("POLICY_DENIED", `batch call outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation } });
-    }
-  }
   const first = calls[0];
   const target = first ? first.to : decoded?.kind === "ownership" && decoded.targets[0] ? decoded.targets[0] : req.profile;
   const selector = first ? innerSel(first.data) : payload.slice(0, 10).toLowerCase();
-  await ctx.consent({
+  const lsp25 = confirmation.lsp25;
+  const relayValidity = lsp25?.validUntil === void 0 ? void 0 : lsp25.validUntil === "unlimited" ? "unlimited" : Number(BigInt(lsp25.validUntil) - BigInt(lsp25.validFrom ?? "0"));
+  return ctx.consent({
     verb,
     risk,
     chainId: req.chainId,
+    profile: req.profile,
+    ...typeof confirmation.signer === "string" ? { signer: confirmation.signer } : {},
+    ...relayValidity !== void 0 ? { relayValidity } : {},
+    ...payload && !calls.length ? { body: { payload: payload.toLowerCase() } } : {},
     summary: decoded ? { ...confirmation, payloadDecoded: { kind: decoded.kind, totalValue: decoded.totalValue.toString(), targets: decoded.targets, innerSelectors: decoded.innerSelectors, dataKeys: decoded.dataKeys } } : confirmation,
     value: calls.reduce((s, c) => s + c.value, 0n),
     target,
     selector,
-    calls: calls.map((c) => ({ target: c.to, selector: innerSel(c.data), value: c.value }))
+    calls: calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation }))
   });
 }
 var EVENT_ABIS = [UP_ABI, KM_ABI];
@@ -10122,14 +10000,14 @@ function buildKmEntry(req, fundFromController) {
   if (calls.length > 1) {
     const values = calls.map((c) => fundFromController ? c.value : 0n);
     return {
-      data: encodeFunctionData7({ abi: KM_ABI, functionName: "executeBatch", args: [values, calls.map((c) => encodeUpExecute(c))] }),
+      data: encodeFunctionData6({ abi: KM_ABI, functionName: "executeBatch", args: [values, calls.map((c) => encodeUpExecute(c))] }),
       value: values.reduce((a, b) => a + b, 0n),
       function: "executeBatch(uint256[],bytes[])"
     };
   }
   const payload = upPayload(req);
   const value = fundFromController ? totalValue(req) : 0n;
-  return { data: encodeFunctionData7({ abi: KM_ABI, functionName: "execute", args: [payload] }), value, function: "execute(bytes)" };
+  return { data: encodeFunctionData6({ abi: KM_ABI, functionName: "execute", args: [payload] }), value, function: "execute(bytes)" };
 }
 var kmTransport = {
   path: "km",
@@ -10150,8 +10028,7 @@ var kmTransport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: keyManager, data: entry.data, value: entry.value });
-    assertControllerValueApproved(ctx, entry.value, confirmation);
-    await consentForRequest(ctx, req, confirmation);
+    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value });
     if (tx.status === "dry-run") return { path: "km", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
@@ -10199,8 +10076,7 @@ var lsp0Transport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: req.profile, data: entry.data, value: entry.value });
-    assertControllerValueApproved(ctx, entry.value, confirmation);
-    await consentForRequest(ctx, req, confirmation);
+    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value });
     if (tx.status === "dry-run") return { path: "lsp0", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
@@ -10230,14 +10106,14 @@ init_profile();
 init_permissions();
 init_read2();
 import { decodeFunctionData as decodeFunctionData3, getAddress as getAddress21, keccak256 as keccak25611, toBytes as toBytes3, zeroAddress as zeroAddress3 } from "./vendor-viem.mjs";
-import { encodeFunctionData as encodeFunctionData9 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData8 } from "./vendor-viem.mjs";
 
 // src/lsp/lsp25.ts
 init_errors();
 init_constants();
 init_abis();
 init_read2();
-import { concat as concat2, encodeFunctionData as encodeFunctionData8, encodePacked as encodePacked2, getAddress as getAddress19, keccak256 as keccak25610, recoverAddress, toBytes as toBytes2 } from "./vendor-viem.mjs";
+import { concat as concat2, encodeFunctionData as encodeFunctionData7, encodePacked as encodePacked2, getAddress as getAddress19, keccak256 as keccak25610, recoverAddress, toBytes as toBytes2 } from "./vendor-viem.mjs";
 var U128 = (1n << 128n) - 1n;
 function encodeLsp25Message(m) {
   return encodePacked2(["uint256", "uint256", "uint256", "uint256", "uint256", "bytes"], [LSP25_VERSION, BigInt(m.chainId), m.nonce, m.validityTimestamps, m.value, m.payload]);
@@ -10285,7 +10161,7 @@ function checkValidity(v, nowSec) {
   return "ok";
 }
 function encodeExecuteRelayCall(signature, nonce, validityTimestamps, payload) {
-  return encodeFunctionData8({ abi: KM_ABI, functionName: "executeRelayCall", args: [signature, nonce, validityTimestamps, payload] });
+  return encodeFunctionData7({ abi: KM_ABI, functionName: "executeRelayCall", args: [signature, nonce, validityTimestamps, payload] });
 }
 
 // src/lsp/relay-channel.ts
@@ -10372,7 +10248,7 @@ async function profileIdentityFor(ctx, chainId, profile) {
   }
   if (linking.length > 1) {
     throw new UpError("BAD_ARGS", `${p} is linked on chain ${chainId} by several profiles (${linking.join(", ")}); nothing was signed`, {
-      hint: `an address on a chain belongs to one profile: ask the human which link is wrong and remove it (up profile link --unlink --chain ${chainId} --profile <that profile> --approval "<human's words>")`
+      hint: `an address on a chain belongs to one profile: ask the human which link is wrong and remove it (up profile link --unlink --chain ${chainId} --profile <that profile> --approval "CONFIG <code from their reply>")`
     });
   }
   return linking[0] ?? p;
@@ -10428,7 +10304,7 @@ var relayTransport = {
     if (!hasPermission(perms.permissions.value, "EXECUTE_RELAY_CALL")) {
       throw new UpError("NOT_AUTHORISED", `controller ${signer.address} lacks EXECUTE_RELAY_CALL on chain ${chainId}`, { hint: "ask the human to add EXECUTE_RELAY_CALL (up controller edit <controller> --add EXECUTE_RELAY_CALL) or use --via km" });
     }
-    await simulate(ctx, { chainId, from: signer.address, to: keyManager, data: encodeFunctionData9({ abi: KM_ABI, functionName: "execute", args: [payload] }) });
+    await simulate(ctx, { chainId, from: signer.address, to: keyManager, data: encodeFunctionData8({ abi: KM_ABI, functionName: "execute", args: [payload] }) });
     const identity = await profileIdentityFor(ctx, chainId, req.profile);
     let channel = opts.channel;
     let channelSource;
@@ -10694,7 +10570,7 @@ init_transport();
 init_secret_guard();
 import { readFileSync as readFileSync10, existsSync as existsSync15 } from "node:fs";
 import { join as join12 } from "node:path";
-import { encodeFunctionData as encodeFunctionData10, formatEther as formatEther3, getAddress as getAddress22, isAddress as isAddress13, parseAbiItem as parseAbiItem2, parseUnits, toFunctionSignature, zeroAddress as zeroAddress4 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData9, formatEther as formatEther3, getAddress as getAddress22, isAddress as isAddress13, parseAbiItem as parseAbiItem2, parseUnits, toFunctionSignature, zeroAddress as zeroAddress4 } from "./vendor-viem.mjs";
 function parseValue(v) {
   if (v === void 0 || v === null || v === "") return 0n;
   if (typeof v === "bigint") return v;
@@ -10799,7 +10675,7 @@ function coerceArg(param, v) {
 function encodeCall2(fn, args) {
   const list = args === void 0 || args === null || args === "" ? [] : Array.isArray(args) ? args : [args];
   if (list.length !== fn.inputs.length) throw new UpError("BAD_ARGS", `${fn.name} expects ${fn.inputs.length} argument(s), got ${list.length}`, { details: fn.inputs.map((i) => `${i.type} ${i.name ?? ""}`) });
-  return encodeFunctionData10({ abi: [fn], functionName: fn.name, args: fn.inputs.map((p, i) => coerceArg(p, list[i])) });
+  return encodeFunctionData9({ abi: [fn], functionName: fn.name, args: fn.inputs.map((p, i) => coerceArg(p, list[i])) });
 }
 function buildCall(input) {
   const operation = parseOperation(input.operation);
@@ -10942,8 +10818,7 @@ defineVerb({
   params: [...CALL_PARAMS, { name: "calls", type: "json", description: "Optional JSON array of calls (batch) instead of --to/--data." }, ...PATH_PARAMS],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    const sim = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => {
-    } };
+    const sim = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => ({ via: "preview", kind: "action", digest: "" }) };
     let req;
     let unit;
     if (a.calls !== void 0) {
@@ -10986,7 +10861,7 @@ defineVerb({
     } else {
       const km = await resolveKeyManager(ctx, chainId, profile);
       from = km.owner;
-      const outer = await ethCall2(ctx, chainId, { from, to: profile, data: encodeFunctionData11({ abi: UP_ABI, functionName: "execute", args: [3n, b.call.to, 0n, b.call.data] }), block });
+      const outer = await ethCall2(ctx, chainId, { from, to: profile, data: encodeFunctionData10({ abi: UP_ABI, functionName: "execute", args: [3n, b.call.to, 0n, b.call.data] }), block });
       raw = decodeFunctionResult4({ abi: UP_ABI, functionName: "execute", data: outer });
     }
     let decoded;
@@ -12034,7 +11909,7 @@ async function manifestFor(ctx, a, chainId) {
   const profile = await ctx.identity(a.profile);
   const here = await ctx.profile(a.profile, chainId);
   if (here !== profile) {
-    throw new UpError("BAD_ARGS", `your profile ${profile} is linked to ${here} on chain ${chainId}: it already exists there at that address, so there is nothing to replay`, { hint: `check it with: up account info --chain ${chainId}; remove the link only if it is wrong: up profile link --unlink --chain ${chainId} --approval "<human's words>"` });
+    throw new UpError("BAD_ARGS", `your profile ${profile} is linked to ${here} on chain ${chainId}: it already exists there at that address, so there is nothing to replay`, { hint: `check it with: up account info --chain ${chainId}; remove the link only if it is wrong: up profile link --unlink --chain ${chainId} --approval "<the code from their reply>"` });
   }
   const m = await loadManifest(ctx.home, profile);
   if (!m) throw new UpError("BAD_ARGS", `no deployment manifest for ${profile}`, { hint: "deploy a new profile with --salt or --seed/--candidate (see up account precompute), or copy the manifest file of that profile into profiles/; a profile this agent did not create must be deployed on a new chain by the human (same inputs, same address)" });
@@ -12058,11 +11933,9 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     if (a["creation-tx"] !== void 0 && !/^0x[0-9a-fA-F]{64}$/.test(a["creation-tx"])) throw new UpError("BAD_ARGS", "--creation-tx must be a 32-byte transaction hash");
     const m = await manifestFor(ctx, a, chainId);
-    if ((BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n) && !ctx.flags.dryRun) {
-      requireLockApproval(ctx.flags.approval);
-    }
+    const locks = (BigInt(m.permissions) & ADMIN_PERMISSIONS) === 0n && !(m.extraControllers ?? []).some((c) => (BigInt(c.permissions) & ADMIN_PERMISSIONS) !== 0n);
     const signer = await ctx.signer(chainId);
-    const out = await deployFromManifest(ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
+    const out = await deployFromManifest(locks ? humanRequired(ctx, LOCK_REASON) : ctx, signer, m, chainId, "account deploy", { creationTx: a["creation-tx"] });
     const warnings = [];
     if (getAddress27(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress27(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress27(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress27(m.controller)} --chain ${chainId}`);
@@ -12089,7 +11962,7 @@ defineVerb({
     let next;
     if (out.status === "dry-run" && g && g.enough) {
       say = `Everything is ready to create my profile on ${chainName6}. I send and pay this myself from my gas address (it uses at most ${g.maxCost} ${g.symbol} of the ${g.balance} ${g.symbol} there), so you don't need to sign anything. Shall I create it now?`;
-      next = ['When they agree: run the same command without --dry-run, with --approval "<their words>".', noWallet];
+      next = ['When they agree: run the same command without --dry-run, with --approval "<the code from their reply>".', noWallet];
     } else if (out.status === "dry-run" && g) {
       say = `To create my profile on ${chainName6} I need a little gas on my gas address first. You only send a small amount once; you don't sign or approve anything else.`;
       next = [`Run up funding suggest --chain ${chainId} and send its text together with the one QR of your gas address ${g.payer} (references/onboarding-ux.md, step 4). At least ${g.suggestedFunding ?? g.missing} ${g.symbol} is needed for the deployment itself.`, "When the gas has arrived, run this dry run again, then ask whether to create the profile.", noWallet];
@@ -12390,7 +12263,7 @@ defineVerb({
   name: "profile join",
   group: "account",
   summary: "Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.",
-  description: `Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<their exact words>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.`,
+  description: `Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<the code from their reply>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.`,
   risk: "read",
   changesState: true,
   // records the join; with the human's approval sets the default profile / alias
@@ -12425,12 +12298,13 @@ defineVerb({
         profile
       };
       try {
-        await ctx.consent({ verb: "profile join", risk: "config", summary });
-        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved" };
+        const d = await ctx.consent({ verb: "profile join", risk: "config", summary });
+        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved", ...d.approval ? { approval: d.approval } : {} };
       } catch (e) {
         if (!(e instanceof UpError && e.code === "CONSENT_REQUIRED")) throw e;
-        configChange = { status: "needs-approval", confirmation: e.details?.confirmation, hint: e.hint };
-        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's approval. Show them the confirmation and re-run with --approval "<their exact words>"`);
+        const det = e.details;
+        configChange = { status: "needs-approval", confirmation: det?.confirmation, ...det?.approval ? { approval: det.approval } : {}, hint: e.hint };
+        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's CONFIG code. Show them configChange.approval.say and re-run with --approval "<the code from their reply>"`);
       }
       if (configChange.status === "saved") {
         if (setDefault) cfg.defaultProfile = profile;
@@ -12781,12 +12655,12 @@ function simulationContext(ctx) {
   return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async () => {
   } } });
 }
-function consentedContext(ctx, chainId, payload, path) {
+function consentedContext(ctx, decision, chainId, payload, path) {
   return Object.create(ctx, {
     consent: {
       value: async (req) => {
         const s = req.summary;
-        if (req.verb === VERB_SET && req.risk === "write" && req.chainId === chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value) return;
+        if (req.verb === VERB_SET && req.risk === "write" && req.chainId === chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value) return decision;
         return ctx.consent(req);
       }
     }
@@ -12991,7 +12865,7 @@ defineVerb({
       hint: `ask the human to fund the agent's key ${signer.address} on ${where}: up display address ${signer.address} --chain ${l.arg}; or use a relayer if one covers ${l.name} (up relayer list)`
     });
     if ((via === "km" || via === "lsp0") && await getBalance(ctx, chainId, signer.address) === 0n) throw noGas();
-    await ctx.consent({ verb: VERB_SET, risk: "write", chainId, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n });
+    const decision = await ctx.consent({ verb: VERB_SET, risk: "write", chainId, profile, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() } });
     if (via === "relay" && plan.quotaCheck === "after-consent") {
       const relayer = await selectRelayer(ctx, chainId, runOpts.relayer);
       if (relayer) {
@@ -13049,7 +12923,7 @@ defineVerb({
     }
     let out;
     try {
-      out = await executeAsProfile(consentedContext(ctx, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
+      out = await executeAsProfile(consentedContext(ctx, decision, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
     } catch (e) {
       throw withUploads(e, uploaded, "the files were uploaded but the profile was not changed: fix the cause and run the same command again");
     }
@@ -13082,7 +12956,7 @@ defineVerb({
 });
 
 // src/lsp/verbs-permissions.ts
-import { encodeFunctionData as encodeFunctionData13, getAddress as getAddress30, keccak256 as keccak25616, toBytes as toBytes6, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData12, getAddress as getAddress30, keccak256 as keccak25616, toBytes as toBytes6, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
 init_tx();
@@ -13275,9 +13149,9 @@ defineVerb({
     } catch (e) {
       throw new UpError("BAD_ARGS", e.message);
     }
-    if (next !== void 0 && wouldLockProfile(state, { address, permissions: next })) requireLockApproval(ctx.flags.approval);
+    const locks = next !== void 0 && wouldLockProfile(state, { address, permissions: next });
     const ws = buildEditController(state, address, { permissions: next, allowedCalls: allowedCallsArg(a["allowed-calls"]), allowedDataKeys: allowedKeysArg(a["allowed-keys"]) });
-    const out = await applyWriteSet(ctx, a, "controller edit", chainId, profile, ws);
+    const out = await applyWriteSet(locks ? humanRequired(ctx, LOCK_REASON) : ctx, a, "controller edit", chainId, profile, ws);
     const verified = out.status === "success" ? await readBack(ctx, chainId, profile, address, { permissions: next }) : void 0;
     return { data: { ...out, change: ws.summary, verified }, text: outcomeText(out), warnings: [...ws.warnings, ...out.warnings ?? []] };
   }
@@ -13292,9 +13166,9 @@ defineVerb({
     const { chainId, profile } = await chainAndProfile(ctx, a);
     const address = addressArg2(a.address, "address");
     const state = await readControllers(ctx, chainId, profile);
-    if (wouldLockProfile(state, { address, permissions: null })) requireLockApproval(ctx.flags.approval);
+    const locks = wouldLockProfile(state, { address, permissions: null });
     const ws = buildRemoveController(state, address);
-    const out = await applyWriteSet(ctx, a, "controller remove", chainId, profile, ws);
+    const out = await applyWriteSet(locks ? humanRequired(ctx, LOCK_REASON) : ctx, a, "controller remove", chainId, profile, ws);
     const verified = out.status === "success" ? await readBack(ctx, chainId, profile, address, { removed: true }) : void 0;
     return { data: { ...out, change: ws.summary, verified }, text: outcomeText(out), warnings: [...ws.warnings, ...out.warnings ?? []] };
   }
@@ -13385,7 +13259,7 @@ defineVerb({
         warnings.push(`${newOwner} is a contract but not a Key Manager linked to this profile (target() ${t ?? "missing"}): after acceptance the controllers' permissions would no longer apply`);
       }
     } else warnings.push(`${newOwner} is an EOA: after acceptance it alone controls the profile directly and all LSP6 controllers (including this agent) stop working`);
-    const payload = encodeFunctionData13({ abi: UP_ABI, functionName: "transferOwnership", args: [newOwner] });
+    const payload = encodeFunctionData12({ abi: UP_ABI, functionName: "transferOwnership", args: [newOwner] });
     const out = await executeAuto(ctx, { chainId, profile, payload, verb: "ownership transfer", risk: "admin", summaryExtra: { ownership: { newOwner, newOwnerKind: kind, step: "1/2 transferOwnership (pending until the new owner accepts)" } } }, execOptions(a));
     return { data: { ...out, newOwner, newOwnerKind: kind, next: `the new owner accepts with: up ownership accept --profile ${profile}${kind === "key-manager" ? " (sent through the new Key Manager)" : ""}` }, text: outcomeText(out), warnings: [...warnings, ...out.warnings ?? []] };
   }
@@ -13401,7 +13275,7 @@ defineVerb({
     const pending = getAddress30(await tryRead2(ctx, chainId, profile, UP_ABI, "pendingOwner") ?? zeroAddress6);
     if (pending === zeroAddress6) throw new UpError("BAD_ARGS", `no pending ownership transfer on ${profile} (chain ${chainId})`);
     const signer = await ctx.signer(chainId);
-    const accept = encodeFunctionData13({ abi: UP_ABI, functionName: "acceptOwnership" });
+    const accept = encodeFunctionData12({ abi: UP_ABI, functionName: "acceptOwnership" });
     let to;
     let data;
     let route;
@@ -13413,7 +13287,7 @@ defineVerb({
       const t = await hasCode(ctx, chainId, pending) ? await tryRead2(ctx, chainId, pending, KM_ABI, "target") : void 0;
       if (!t || getAddress30(t) !== profile) throw new UpError("NOT_SUPPORTED", `the pending owner ${pending} must accept itself (it is neither this agent's controller nor a Key Manager of this profile)`);
       to = pending;
-      data = encodeFunctionData13({ abi: KM_ABI, functionName: "execute", args: [accept] });
+      data = encodeFunctionData12({ abi: KM_ABI, functionName: "execute", args: [accept] });
       route = `new Key Manager ${pending}.execute(acceptOwnership()) — needs CHANGEOWNER for ${signer.address}`;
     }
     const confirmation = { actor: profile, chainId, action: "accept ownership (LSP14 step 2/2)", pendingOwner: pending, route, gasPayer: `controller EOA ${signer.address}`, entry: { to, calldata: data } };
@@ -13433,9 +13307,6 @@ defineVerb({
   params: [...PATH_PARAMS],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    if (!ctx.flags.dryRun && !/renounce/i.test(ctx.flags.approval ?? "")) {
-      throw new UpError("CONSENT_REQUIRED", "renouncing ownership makes the profile permanently uncontrollable (no owner, no controllers, no recovery)", { hint: `only with the human's explicit words for THIS step, e.g. --approval "I want to renounce ownership of <profile>"; it is asked again for the confirmation call` });
-    }
     const delay = await tryRead2(ctx, chainId, profile, UP_ABI, "RENOUNCE_OWNERSHIP_CONFIRMATION_DELAY") ?? LSP14_RENOUNCE_DELAY;
     const period = await tryRead2(ctx, chainId, profile, UP_ABI, "RENOUNCE_OWNERSHIP_CONFIRMATION_PERIOD") ?? LSP14_RENOUNCE_PERIOD;
     const head = (await latestBlock(ctx, chainId)).number;
@@ -13448,8 +13319,9 @@ defineVerb({
     else if (next < started + delay) {
       throw new UpError("BAD_ARGS", `renounce was started at block ${started}; it can be confirmed between blocks ${started + delay} and ${started + delay + period} (now ${head})`, { hint: "wait, then run up ownership renounce again with a fresh approval" });
     } else step = "confirm";
-    const payload = encodeFunctionData13({ abi: UP_ABI, functionName: "renounceOwnership" });
-    const out = await executeAuto(ctx, { chainId, profile, payload, verb: `ownership renounce (${step})`, risk: "admin", summaryExtra: { ownership: { action: "renounceOwnership", step: step === "start" ? "1/2 start (no effect yet; confirm within the window)" : "2/2 CONFIRM — the profile will have NO owner", startedAtBlock: started?.toString(), window: started !== void 0 ? [String(started + delay), String(started + delay + period)] : void 0 } } }, execOptions(a));
+    const payload = encodeFunctionData12({ abi: UP_ABI, functionName: "renounceOwnership" });
+    const rctx = humanRequired(ctx, "renouncing ownership makes the profile permanently uncontrollable: no owner, no controllers, no recovery");
+    const out = await executeAuto(rctx, { chainId, profile, payload, verb: `ownership renounce (${step})`, risk: "admin", summaryExtra: { ownership: { action: "renounceOwnership", step: step === "start" ? "1/2 start (no effect yet; confirm within the window)" : "2/2 CONFIRM — the profile will have NO owner", startedAtBlock: started?.toString(), window: started !== void 0 ? [String(started + delay), String(started + delay + period)] : void 0 } } }, execOptions(a));
     const window = step === "start" && out.blockNumber ? { confirmFrom: (BigInt(out.blockNumber) + delay).toString(), confirmUntil: (BigInt(out.blockNumber) + delay + period).toString() } : void 0;
     return {
       data: { ...out, step, window },
@@ -13580,9 +13452,6 @@ async function signFlow(ctx, a, kind) {
       details: { hash }
     });
   }
-  if (valueMoving && !ctx.flags.dryRun && !(ctx.flags.approval && ctx.flags.approval.trim().length >= 3)) {
-    throw new UpError("CONSENT_REQUIRED", `"${String(td.primaryType)}" typed data (${String(td.domain?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs a human approval`, { hint: 'show the decoded message to the human and pass their words with --approval "..."' });
-  }
   const preview = kind === "message" ? typeof message === "string" ? message.slice(0, 300) : message.raw.slice(0, 300) : { domain: td.domain, primaryType: td.primaryType, message: td.message };
   const summary = {
     as,
@@ -13597,7 +13466,20 @@ async function signFlow(ctx, a, kind) {
     warnings: warnings.length ? warnings : void 0
   };
   const verifyingContract = td && td.domain?.verifyingContract ? getAddress31(td.domain.verifyingContract) : void 0;
-  await ctx.consent({ verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, summary: { ...summary, blindHash: blind || void 0, valueMoving: valueMoving || void 0 }, value: 0n, target: verifyingContract ?? profile ?? signer.address });
+  await ctx.consent({
+    verb: `sign ${kind}`,
+    risk: blind || valueMoving ? "admin" : "write",
+    chainId,
+    profile,
+    signer: signer.address,
+    summary: { ...summary, blindHash: blind || void 0, valueMoving: valueMoving || void 0 },
+    value: 0n,
+    target: verifyingContract ?? profile ?? signer.address,
+    // the digest binds what is signed (its hash) and how, never the free-form preview
+    body: { as, scheme: summary.scheme, hash },
+    describe: `sign ${kind === "message" ? "a message" : `"${String(td.primaryType)}" typed data`} (hash ${hash}) as ${as}`,
+    ...valueMoving ? { needsHuman: `"${String(td.primaryType)}" typed data (${String(td.domain?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : {}
+  });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message) : await signer.signTypedData(td);
   let verification;
@@ -13728,7 +13610,7 @@ defineVerb({
   name: "relayer add",
   group: "relayer",
   summary: "Register an LSP15 relayer (base URL) for one or more chains; negotiates capabilities (/.well-known/lsp15.json). No credentials are ever needed.",
-  description: `lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
+  description: `lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<the code from their reply>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "url", type: "string", description: "Relayer base URL (the part before /execute), e.g. https://relayer.example/api", positional: 0, required: true },
@@ -13799,7 +13681,7 @@ defineVerb({
   name: "relayer remove",
   group: "relayer",
   summary: "Remove a configured relayer (needs the human's approval).",
-  description: `Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the human's exact words>" (--yes is not enough). Recorded in the audit log.`,
+  description: `Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the code from their reply>" (--yes is not enough). Recorded in the audit log.`,
   risk: "config",
   params: [{ name: "name", type: "string", description: "Relayer name.", positional: 0, required: true }],
   async run(ctx, a) {
@@ -13907,12 +13789,12 @@ defineVerb({
 init_verbs();
 init_errors();
 init_transport();
-import { encodeFunctionData as encodeFunctionData19, getAddress as getAddress39, isAddress as isAddress17, isHex as isHex6, parseAbiItem as parseAbiItem3, parseUnits as parseUnits2 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData18, getAddress as getAddress39, isAddress as isAddress17, isHex as isHex6, parseAbiItem as parseAbiItem3, parseUnits as parseUnits2 } from "./vendor-viem.mjs";
 
 // src/erc4337/constants.ts
 init_assets();
 init_registry();
-import { concat as concat4, pad as pad3, parseAbi as parseAbi5 } from "./vendor-viem.mjs";
+import { concat as concat4, pad as pad3, parseAbi as parseAbi4 } from "./vendor-viem.mjs";
 import { entryPoint06Abi } from "./vendor-viem.mjs";
 var ENTRYPOINT_V06 = LSP.ENTRYPOINT_V06;
 var NICK_FACTORY = LSP.NICK_FACTORY;
@@ -13920,7 +13802,7 @@ var NICK_FACTORY_RUNTIME = "0x7fffffffffffffffffffffffffffffffffffffffffffffffff
 var VALIDATE_USER_OP_SELECTOR = "0x3a871cdd";
 var LSP17_EXTENSION_PREFIX = "0xcee78b4094da860110960000";
 var EXTENSION_4337_KEY2 = concat4([LSP17_EXTENSION_PREFIX, VALIDATE_USER_OP_SELECTOR, pad3("0x", { size: 16 })]);
-var UP_ABI2 = parseAbi5([
+var UP_ABI2 = parseAbi4([
   "function execute(uint256 operationType, address target, uint256 value, bytes data) payable returns (bytes)",
   "function executeBatch(uint256[] operationsType, address[] targets, uint256[] values, bytes[] datas) payable returns (bytes[])",
   "function setData(bytes32 dataKey, bytes dataValue) payable",
@@ -13933,7 +13815,7 @@ var UP_ABI2 = parseAbi5([
   "function renounceOwnership()"
 ]);
 var DUMMY_SIGNATURE = "0xffbdabe82992dac6f334511d6985daa3fb0861a85ac154a486ad946c0c0861187ce1b2273376b56f68e0258839f3ca6eeac0439a6c87dcac64e6c0c0195c4cd61b";
-var KM_ABI2 = parseAbi5([
+var KM_ABI2 = parseAbi4([
   "function execute(bytes payload) payable returns (bytes)",
   "function target() view returns (address)",
   "function lsp20VerifyCall(address requestor, address targetContract, address caller, uint256 msgValue, bytes callData) returns (bytes4)"
@@ -13982,7 +13864,7 @@ var CALL_TYPES = { VALUE: 1, CALL: 2, STATICCALL: 4, DELEGATECALL: 8 };
 // src/erc4337/entrypoint.ts
 init_errors();
 init_tx();
-import { concat as concat6, encodeFunctionData as encodeFunctionData15, getAddress as getAddress34, keccak256 as keccak25618, size, slice as slice2 } from "./vendor-viem.mjs";
+import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddress as getAddress34, keccak256 as keccak25618, size, slice as slice2 } from "./vendor-viem.mjs";
 
 // src/erc4337/bytecode.ts
 init_assets();
@@ -14035,7 +13917,7 @@ function extensionRuntimeHashFor(entryPoint) {
 
 // src/erc4337/rpc.ts
 init_tx();
-import { decodeFunctionResult as decodeFunctionResult5, encodeFunctionData as encodeFunctionData14 } from "./vendor-viem.mjs";
+import { decodeFunctionResult as decodeFunctionResult5, encodeFunctionData as encodeFunctionData13 } from "./vendor-viem.mjs";
 var q2 = (v) => v === void 0 ? void 0 : `0x${v.toString(16)}`;
 async function ethCall3(ctx, chainId, c) {
   return ctx.rpc.request(chainId, "eth_call", [{ from: c.from, to: c.to, data: c.data, value: q2(c.value), gas: q2(c.gas) }, "latest"]);
@@ -14059,7 +13941,7 @@ function isRevertError(e) {
   return false;
 }
 async function read3(ctx, chainId, to, abi2, functionName, args = [], from) {
-  const data = encodeFunctionData14({ abi: abi2, functionName, args });
+  const data = encodeFunctionData13({ abi: abi2, functionName, args });
   const out = await ethCall3(ctx, chainId, { to, data, from });
   return decodeFunctionResult5({ abi: abi2, functionName, data: out });
 }
@@ -14133,8 +14015,8 @@ async function deployEntryPoint(ctx, signer, chainId) {
   if (r.address !== getAddress34(a.deployment.address)) throw new UpError("INTERNAL", `EntryPoint deployed at ${r.address}, expected ${a.deployment.address}`);
   return r;
 }
-var depositToCalldata = (account) => encodeFunctionData15({ abi: entryPoint06Abi, functionName: "depositTo", args: [account] });
-var withdrawToCalldata = (to, amount) => encodeFunctionData15({ abi: entryPoint06Abi, functionName: "withdrawTo", args: [to, amount] });
+var depositToCalldata = (account) => encodeFunctionData14({ abi: entryPoint06Abi, functionName: "depositTo", args: [account] });
+var withdrawToCalldata = (to, amount) => encodeFunctionData14({ abi: entryPoint06Abi, functionName: "withdrawTo", args: [to, amount] });
 async function depositOf(ctx, chainId, account, entryPoint = ENTRYPOINT_V06) {
   return read3(ctx, chainId, entryPoint, entryPoint06Abi, "balanceOf", [account]);
 }
@@ -14147,10 +14029,9 @@ async function getNonce(ctx, chainId, sender, key, entryPoint = ENTRYPOINT_V06) 
 
 // src/erc4337/extension.ts
 init_errors();
-init_policy();
+import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress37, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
 init_transport();
 init_tx();
-import { encodeFunctionData as encodeFunctionData17, getAddress as getAddress37, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
 
 // src/erc4337/lsp6.ts
 init_errors();
@@ -14297,7 +14178,7 @@ import {
   decodeErrorResult as decodeErrorResult3,
   decodeEventLog as decodeEventLog4,
   encodeAbiParameters as encodeAbiParameters4,
-  encodeFunctionData as encodeFunctionData16,
+  encodeFunctionData as encodeFunctionData15,
   getAddress as getAddress36,
   hexToBytes as hexToBytes3,
   keccak256 as keccak25619
@@ -14440,9 +14321,9 @@ function buildCallData(req) {
   }
   if (calls.length === 1) {
     const c = calls[0];
-    return encodeFunctionData16({ abi: UP_ABI2, functionName: "execute", args: [BigInt(c.operation), c.to, c.value, c.data] });
+    return encodeFunctionData15({ abi: UP_ABI2, functionName: "execute", args: [BigInt(c.operation), c.to, c.value, c.data] });
   }
-  return encodeFunctionData16({
+  return encodeFunctionData15({
     abi: UP_ABI2,
     functionName: "executeBatch",
     args: [calls.map((c) => BigInt(c.operation)), calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data)]
@@ -14511,7 +14392,7 @@ function decodeSimulation(data) {
   return { kind: "revert", revert: decodeRevert(data) };
 }
 async function simulateValidation(ctx, chainId, entryPoint, op) {
-  const data = encodeFunctionData16({ abi: entryPoint06Abi, functionName: "simulateValidation", args: [op] });
+  const data = encodeFunctionData15({ abi: entryPoint06Abi, functionName: "simulateValidation", args: [op] });
   const r = await tryCall(ctx, chainId, { to: entryPoint, data });
   if (r.ok) return { kind: "revert", revert: { message: "simulateValidation returned without reverting (not an EntryPoint v0.6?)" } };
   return decodeSimulation(r.raw);
@@ -14520,7 +14401,7 @@ async function preflight(ctx, chainId, p) {
   const v = await tryCall(ctx, chainId, {
     from: p.signer,
     to: p.keyManager,
-    data: encodeFunctionData16({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] })
+    data: encodeFunctionData15({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] })
   });
   const x = await tryCall(ctx, chainId, { from: p.entryPoint, to: p.profile, data: p.callData });
   return { signer: v.ok ? { ok: true } : { ok: false, revert: v.revert }, entryPoint: x.ok ? { ok: true } : { ok: false, revert: x.revert } };
@@ -14552,7 +14433,7 @@ async function diagnoseValidation(ctx, chainId, p) {
     const v = await tryCall(ctx, chainId, {
       from: p.signer,
       to: km,
-      data: encodeFunctionData16({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] })
+      data: encodeFunctionData15({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] })
     });
     return v.ok ? void 0 : v.revert;
   } catch {
@@ -14579,7 +14460,7 @@ async function estimateCallGas(ctx, chainId, entryPoint, profile, callData, warn
 }
 async function estimateKeyManagerGas(ctx, chainId, p, warnings) {
   const km = await read3(ctx, chainId, p.profile, UP_ABI2, "owner");
-  const data = encodeFunctionData16({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] });
+  const data = encodeFunctionData15({ abi: KM_ABI2, functionName: "lsp20VerifyCall", args: [p.entryPoint, p.profile, p.signer, 0n, p.callData] });
   try {
     return BigInt(await ctx.rpc.request(chainId, "eth_estimateGas", [{ from: p.signer, to: km, data }]));
   } catch (e) {
@@ -14716,7 +14597,7 @@ function decodeUserOpLogs(logs, userOpHash, entryPoint) {
 async function selfBundle(ctx, signer, prep) {
   const { chainId, entryPoint, op, userOpHash } = prep;
   requireSigned(op);
-  const data = encodeFunctionData16({ abi: entryPoint06Abi, functionName: "handleOps", args: [[op], signer.address] });
+  const data = encodeFunctionData15({ abi: entryPoint06Abi, functionName: "handleOps", args: [[op], signer.address] });
   let est;
   try {
     est = BigInt(await ctx.rpc.request(chainId, "eth_estimateGas", [{ from: signer.address, to: entryPoint, data }]));
@@ -14812,7 +14693,7 @@ async function resolveProfile(ctx, chainId, profile) {
   } catch (e) {
     throw new UpError("NOT_SUPPORTED", `${profile} on chain ${chainId} does not look like a Universal Profile (owner() failed)`, { cause: e });
   }
-  const target = await tryCall(ctx, chainId, { to: owner, data: encodeFunctionData17({ abi: KM_ABI2, functionName: "target" }) });
+  const target = await tryCall(ctx, chainId, { to: owner, data: encodeFunctionData16({ abi: KM_ABI2, functionName: "target" }) });
   if (!target.ok || size3(target.data) < 32 || getAddress37(`0x${target.data.slice(-40)}`) !== getAddress37(profile)) {
     throw new UpError("NOT_SUPPORTED", `the owner of ${profile} (${owner}) is not an LSP6 Key Manager for this profile; Extension4337 validates through the owner's lsp20VerifyCall`, {
       hint: "ERC-4337 via Extension4337 needs a profile owned by its LSP6 Key Manager"
@@ -14839,7 +14720,7 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
     const code = await getCode3(ctx, chainId, linked);
     linkedHasCode = code !== "0x";
     if (linkedHasCode) {
-      const r = await tryCall(ctx, chainId, { to: linked, data: encodeFunctionData17({ abi: extension4337Abi(), functionName: "entryPoint" }) });
+      const r = await tryCall(ctx, chainId, { to: linked, data: encodeFunctionData16({ abi: extension4337Abi(), functionName: "entryPoint" }) });
       if (r.ok && size3(r.data) >= 32) linkedEntryPoint = getAddress37(`0x${r.data.slice(-40)}`);
       const want = extensionRuntimeHashFor(entryPoint);
       linkedIsBundled = want !== void 0 && keccak25620(code) === want;
@@ -14977,7 +14858,7 @@ function finalize(changes) {
   const real = changes.filter((c) => c.from.toLowerCase() !== c.to.toLowerCase());
   const keys = real.map((c) => c.key);
   const values = real.map((c) => c.to);
-  return { changes: real, keys, values, payload: real.length ? encodeFunctionData17({ abi: UP_ABI2, functionName: "setDataBatch", args: [keys, values] }) : void 0 };
+  return { changes: real, keys, values, payload: real.length ? encodeFunctionData16({ abi: UP_ABI2, functionName: "setDataBatch", args: [keys, values] }) : void 0 };
 }
 function buildEnablePlan(s, scope, extension) {
   const ep = s.entryPointController.address;
@@ -15028,7 +14909,7 @@ function buildDisablePlan(s, opts = {}) {
   return { ...finalize(changes), warnings };
 }
 async function simulateProfilePayload(ctx, chainId, keyManager, from, payload, value = 0n) {
-  return tryCall(ctx, chainId, { from, to: keyManager, data: encodeFunctionData17({ abi: KM_ABI2, functionName: "execute", args: [payload] }), value });
+  return tryCall(ctx, chainId, { from, to: keyManager, data: encodeFunctionData16({ abi: KM_ABI2, functionName: "execute", args: [payload] }), value });
 }
 async function deployExtension(ctx, signer, chainId, entryPoint = ENTRYPOINT_V06) {
   const a = extensionAsset();
@@ -15071,7 +14952,7 @@ async function enable4337(ctx, signer, o) {
     allowedCalls: safe(() => decodeAllowedCalls2(scope.allowedCalls), scope.allowedCalls),
     allowedDataKeys: safe(() => decodeCompactBytesArray(scope.allowedDataKeys), [])
   };
-  await ctx.consent({
+  const decision = await ctx.consent({
     verb: o.verb ?? "account 4337 enable",
     risk: "admin",
     chainId,
@@ -15090,7 +14971,8 @@ async function enable4337(ctx, signer, o) {
     }
   });
   const dry = ctx.flags.dryRun;
-  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && ctx.flags.yes && !ctx.flags.approval && !dry) {
+  const sctx = withinApproved(ctx, decision);
+  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && decision.via === "policy" && !dry) {
     const verdict = policyAllows(await loadPolicy(ctx.home), { verb: "account 4337 deposit", risk: "write", chainId, summary: {}, target: entryPoint, selector: depositToCalldata(s.profile).slice(0, 10), value: o.deposit });
     if (!verdict.ok) throw new UpError("POLICY_DENIED", `the requested deposit is outside the delegated policy: ${verdict.reason}`, { hint: "pass the human's approval with --approval, or enable without --deposit and deposit separately" });
   }
@@ -15106,17 +14988,17 @@ async function enable4337(ctx, signer, o) {
       throw e;
     }
   };
-  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(ctx, signer, chainId));
-  if (steps[1].status === "todo") await run(1, () => deployExtension(ctx, signer, chainId, entryPoint));
+  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(sctx, signer, chainId));
+  if (steps[1].status === "todo") await run(1, () => deployExtension(sctx, signer, chainId, entryPoint));
   if (steps[2].status === "todo") {
     await run(2, async () => {
-      const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
+      const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
       return { ...planView(plan), outcome: execView(out), status: out.status };
     });
   }
   if (steps[3].status === "todo") {
     if (dry && !s.entryPoint.deployed) steps[3] = { ...steps[3], status: "dry-run", detail: { note: "not simulated: the EntryPoint is deployed by an earlier step" } };
-    else await run(3, () => deposit4337(ctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
+    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
   }
   let verification;
   let after;
@@ -15129,10 +15011,10 @@ async function enable4337(ctx, signer, o) {
   return { chainId, profile: s.profile, entryPoint, extension, steps, plan, scope: scopeView, verification, status: after, warnings };
 }
 async function verify4337(ctx, _signer, chainId, profile, entryPoint = ENTRYPOINT_V06) {
-  const callData = encodeFunctionData17({
+  const callData = encodeFunctionData16({
     abi: UP_ABI2,
     functionName: "execute",
-    args: [BigInt(OPERATION.STATICCALL), entryPoint, 0n, encodeFunctionData17({ abi: entryPoint06Abi, functionName: "balanceOf", args: [profile] })]
+    args: [BigInt(OPERATION.STATICCALL), entryPoint, 0n, encodeFunctionData16({ abi: entryPoint06Abi, functionName: "balanceOf", args: [profile] })]
   });
   const op = {
     sender: profile,
@@ -15172,7 +15054,7 @@ async function disable4337(ctx, signer, o) {
     { step: "set-data (unlink extension, remove EntryPoint controller, remove signer bit 23)", status: plan.payload ? "todo" : "skipped", detail: planView(plan) }
   ];
   if (steps.every((x) => x.status === "skipped")) return { chainId, profile: s.profile, steps, plan, warnings: [...plan.warnings, "ERC-4337 is not enabled on this profile; nothing to do"] };
-  await ctx.consent({
+  const decision = await ctx.consent({
     verb: o.verb ?? "account 4337 disable",
     risk: "admin",
     chainId,
@@ -15186,11 +15068,11 @@ async function disable4337(ctx, signer, o) {
     }
   });
   if (steps[0].status === "todo") {
-    const r = await withdraw4337(ctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
+    const r = await withdraw4337(withinApproved(ctx, decision), signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
   }
   if (steps[1].status === "todo") {
-    const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
+    const out = await executeAsProfile(withinApproved(ctx, decision), profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
     steps[1] = { ...steps[1], status: out.status === "dry-run" ? "dry-run" : "done", detail: { ...planView(plan), outcome: execView(out) } };
   }
   const after = ctx.flags.dryRun ? void 0 : await status4337(ctx, chainId, s.profile, signer.address, entryPoint);
@@ -15221,8 +15103,9 @@ async function withdraw4337(ctx, _signer, o) {
   if (amount <= 0n) throw new UpError("BAD_ARGS", `nothing to withdraw: the profile's EntryPoint deposit is ${current} wei`);
   if (amount > current) throw new UpError("BAD_ARGS", `withdraw amount ${amount} exceeds the deposit (${current} wei)`);
   const to = o.to ?? o.profile;
+  let wctx = ctx;
   if (to.toLowerCase() !== o.profile.toLowerCase()) {
-    await ctx.consent({
+    wctx = withinApproved(ctx, await ctx.consent({
       verb: "account 4337 withdraw",
       risk: "write",
       chainId: o.chainId,
@@ -15230,9 +15113,9 @@ async function withdraw4337(ctx, _signer, o) {
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10),
       summary: { action: "withdraw the profile's EntryPoint deposit to another address", profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
-    });
+    }));
   }
-  const out = await executeAsProfile(ctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
+  const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? void 0 : await depositOf(ctx, o.chainId, o.profile, entryPoint);
   return { amount, to, entryPoint, outcome: execView(out), depositAfter };
 }
@@ -15350,10 +15233,9 @@ function bundlerError(e, method, label) {
 
 // src/erc4337/transport.ts
 init_errors();
-init_policy();
 init_tx();
 init_transport();
-import { encodeFunctionData as encodeFunctionData18 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData17 } from "./vendor-viem.mjs";
 
 // src/erc4337/payload.ts
 init_errors();
@@ -15454,24 +15336,20 @@ function describeCalls(calls) {
 
 // src/erc4337/transport.ts
 async function resolveBundler(ctx, chainId, override, forceSelf = false) {
-  if (forceSelf || override === null || override === "none") return void 0;
+  if (forceSelf || override === null || override === "none") return {};
   const configured = (await ctx.config()).bundlers?.[String(chainId)];
-  if (override === void 0) return configured ? new BundlerClient(validateBundlerUrl(configured)) : void 0;
+  if (override === void 0) return configured ? { client: new BundlerClient(validateBundlerUrl(configured)) } : {};
   const url = validateBundlerUrl(override);
-  if (!configured || validateBundlerUrl(configured) !== url) {
-    await ctx.consent({
-      verb: "exec userop --bundler",
-      risk: "config",
-      chainId,
-      summary: {
-        effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`,
-        bundler: redactUrl(url),
-        ...configured ? { configured: redactUrl(configured) } : {},
-        note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts"
-      }
-    });
-  }
-  return new BundlerClient(url);
+  const differs = !configured || validateBundlerUrl(configured) !== url;
+  return {
+    client: new BundlerClient(url),
+    ...differs ? { override: { url, summary: {
+      effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`,
+      bundler: redactUrl(url),
+      ...configured ? { configured: redactUrl(configured) } : {},
+      note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts"
+    } } } : {}
+  };
 }
 function describeRequest(req) {
   return req.payload ? decodeProfilePayload2(req.payload, req.profile) : describeCalls(req.calls ?? []);
@@ -15488,16 +15366,21 @@ function decodedView(d) {
     reasons: d.reasons
   };
 }
-async function consentForUserOp(ctx, req, d, summary, verb = "exec (via userop)") {
-  if (d.risk === "write" && d.calls.length > 1 && ctx.flags.yes && !ctx.flags.approval && !ctx.flags.dryRun) {
-    const policy = await loadPolicy(ctx.home);
-    d.calls.forEach((c, i) => {
-      const v = policyAllows(policy, { verb, risk: "write", chainId: req.chainId, summary: {}, target: c.to, selector: d.innerSelectors[i], value: c.value });
-      if (!v.ok) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation: summary } });
-    });
-  }
+async function consentForUserOp(ctx, req, d, summary, verb = "exec (via userop)", bundlerOverride) {
   const single2 = d.calls.length === 1 ? { target: d.calls[0].to, selector: d.innerSelectors[0] } : d.calls.length === 0 ? { target: req.profile, selector: d.selector } : {};
-  await ctx.consent({ verb, risk: d.risk, chainId: req.chainId, value: d.totalValue, ...single2, calls: d.calls.map((c, i) => ({ target: c.to, selector: d.innerSelectors[i], value: c.value })), summary: { ...summary, decoded: decodedView(d) } });
+  return ctx.consent({
+    verb,
+    risk: d.risk,
+    chainId: req.chainId,
+    value: d.totalValue,
+    ...single2,
+    profile: req.profile,
+    ...typeof summary.signer === "string" ? { signer: summary.signer } : {},
+    calls: d.calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })),
+    ...d.calls.length ? {} : { body: { payload: buildCallData(req).toLowerCase() } },
+    ...bundlerOverride ? { kind: "CONFIG", body: { bundler: bundlerOverride.url, ...d.calls.length ? {} : { payload: buildCallData(req).toLowerCase() } } } : {},
+    summary: { ...summary, decoded: decodedView(d), ...bundlerOverride ? { bundlerOverride: bundlerOverride.summary } : {} }
+  });
 }
 var userOpTransport = {
   path: "userop",
@@ -15519,7 +15402,7 @@ var userOpTransport = {
       const err = preflightError(pf, { entryPoint, signer: signer.address, chainId });
       if (err) throw err;
     }
-    const bundler = await resolveBundler(ctx, chainId, opts.bundlerUrl, opts.selfBundle);
+    const { client: bundler, override: bundlerOverride } = await resolveBundler(ctx, chainId, opts.bundlerUrl, opts.selfBundle);
     if (bundler) await bundler.verify(chainId, entryPoint);
     const mode = bundler ? "bundler" : "self-bundle";
     const gasPayer = bundler ? `bundler ${bundler.label} fronts gas; charged to the profile's EntryPoint deposit${opts.paymasterAndData ? " / paymaster" : ""}` : `controller EOA ${signer.address} fronts gas (self-bundled, NOT gasless); refunded from the profile's EntryPoint deposit`;
@@ -15555,12 +15438,12 @@ var userOpTransport = {
     if (underfunded && !ctx.flags.dryRun) {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
-    await consentForUserOp(ctx, req, decoded, summary);
+    await consentForUserOp(ctx, req, decoded, summary, void 0, bundlerOverride);
     const base = { path: "userop", chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     if (ctx.flags.dryRun) return { ...base, status: "dry-run" };
     const signed = await signPreparedUserOp(ctx, signer, prep);
     await validatePrepared(ctx, signed);
-    const entryCalldata = bundler ? void 0 : encodeFunctionData18({ abi: entryPoint06Abi, functionName: "handleOps", args: [[signed.op], signer.address] });
+    const entryCalldata = bundler ? void 0 : encodeFunctionData17({ abi: entryPoint06Abi, functionName: "handleOps", args: [[signed.op], signer.address] });
     const result = bundler ? await submitToBundler(ctx, bundler, signed) : await selfBundle(ctx, signer, signed);
     const outcome = {
       ...base,
@@ -15633,7 +15516,7 @@ function encodeFn(fn, args) {
   }
   const list = args === void 0 ? [] : Array.isArray(args) ? args : [args];
   try {
-    return encodeFunctionData19({ abi: [item], args: list });
+    return encodeFunctionData18({ abi: [item], args: list });
   } catch (e) {
     throw new UpError("BAD_ARGS", `cannot encode --args for ${fn}: ${e.message}`);
   }
@@ -15781,7 +15664,7 @@ defineVerb({
     { name: "deposit-from", type: "string", enum: ["profile", "controller"], default: "profile", description: "Deposit source: the profile balance (UP.execute → depositTo) or the controller EOA." },
     VIA
   ],
-  examples: [`up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval "<human words>"`],
+  examples: [`up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval "<the code from their reply>"`],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile2(ctx, a);
     const signer = await ctx.signer(chainId);
@@ -15923,7 +15806,7 @@ defineVerb({
   name: "bundler set",
   group: "erc4337",
   summary: 'Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).',
-  description: `The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
+  description: `The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<the code from their reply>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "chain", type: "string", required: true, positional: 0, description: "Chain id or name." },
@@ -16826,20 +16709,15 @@ async function resolveCall(ctx, chainId, target, o) {
     hint: 'pass the full signature, e.g. --fn "transfer(address,uint256)", or an ABI with --abi; list known functions with: up abi functions <address>'
   });
 }
-function enforceTrustPolicy(ctx, call2, value, raw) {
-  const moving = valueMovingReason(call2.fn, value, raw.data);
-  const trusted = call2.trust !== "unknown" && isSignableTrust(call2.trust);
+function enforceTrustPolicy(ctx, call, value, raw) {
+  const moving = valueMovingReason(call.fn, value, raw.data);
+  const trusted = call.trust !== "unknown" && isSignableTrust(call.trust);
   let reason;
-  if (call2.trust === "guessed") reason = "the function was identified from a selector database guess";
-  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call2.trust}" (needs bundled/onchain/exact/partial/proxy)`;
+  if (call.trust === "guessed") reason = "the function was identified from a selector database guess";
+  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call.trust}" (needs bundled/onchain/exact/partial/proxy)`;
   if (!reason) return { requiresApproval: false };
-  if (ctx.flags.dryRun) return { requiresApproval: true, reason };
-  if (!ctx.flags.approval || ctx.flags.approval.trim().length < 3) {
-    throw new UpError("ABI_UNTRUSTED", `human approval required: ${reason}`, {
-      hint: 'show the human the decoded call, raw calldata and trust label below; if they approve, re-run with --approval "<their exact words>"',
-      details: { confirmation: { target: raw.to, value: value.toString(), call: call2.encoded.description, signature: call2.encoded.signature, calldata: raw.data, trust: call2.trust, abiSource: call2.source, warnings: call2.warnings } }
-    });
-  }
+  void ctx;
+  void raw;
   return { requiresApproval: true, reason };
 }
 
@@ -17355,22 +17233,22 @@ defineVerb({
   async run(ctx, a) {
     const chainId = await chainOf(ctx, a);
     const target = checksum(a.address);
-    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    const call = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
     const from = a.from === "profile" ? await ctx.profile(a.profile, chainId) : a.from ? checksum(a.from) : void 0;
     const block = /^\d+$/.test(String(a.block)) ? `0x${BigInt(a.block).toString(16)}` : String(a.block);
     let raw;
     try {
-      raw = await ethCall(ctx, chainId, target, call2.encoded.data, { from, block });
+      raw = await ethCall(ctx, chainId, target, call.encoded.data, { from, block });
     } catch (e) {
-      throw new UpError("SIMULATION_REVERTED", `${call2.encoded.signature} reverted: ${e.message}`, { details: { calldata: call2.encoded.data } });
+      throw new UpError("SIMULATION_REVERTED", `${call.encoded.signature} reverted: ${e.message}`, { details: { calldata: call.encoded.data } });
     }
-    const warnings = [...call2.warnings];
-    if (!call2.readOnly) warnings.push(`${call2.encoded.signature} is ${call2.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
-    const outputs = call2.fn.outputs?.length ? decodeReturn(call2.fn, raw) : void 0;
+    const warnings = [...call.warnings];
+    if (!call.readOnly) warnings.push(`${call.encoded.signature} is ${call.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
+    const outputs = call.fn.outputs?.length ? decodeReturn(call.fn, raw) : void 0;
     return {
-      data: { chainId, target, function: call2.encoded.fragment, args: call2.encoded.args, trust: call2.trust, abiSource: call2.source, block, outputs, raw },
-      text: `${call2.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
-${trustNote(call2.trust)} (${call2.source})`,
+      data: { chainId, target, function: call.encoded.fragment, args: call.encoded.args, trust: call.trust, abiSource: call.source, block, outputs, raw },
+      text: `${call.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
+${trustNote(call.trust)} (${call.source})`,
       warnings: warnings.length ? warnings : void 0
     };
   }
@@ -17387,32 +17265,32 @@ defineVerb({
     const profile = await ctx.profile(a.profile, chainId);
     const target = checksum(a.address);
     const value = parseNativeValue(a.value);
-    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
-    if (call2.readOnly) throw new UpError("BAD_ARGS", `${call2.encoded.signature} is ${call2.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
-    if (value > 0n && call2.trust !== "guessed" && call2.fn.stateMutability !== "payable") {
-      throw new UpError("BAD_ARGS", `${call2.encoded.signature} is not payable but --value is ${value} wei`);
+    const call = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    if (call.readOnly) throw new UpError("BAD_ARGS", `${call.encoded.signature} is ${call.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
+    if (value > 0n && call.trust !== "guessed" && call.fn.stateMutability !== "payable") {
+      throw new UpError("BAD_ARGS", `${call.encoded.signature} is not payable but --value is ${value} wei`);
     }
-    const policy = enforceTrustPolicy(ctx, call2, value, { to: target, data: call2.encoded.data });
+    const policy = enforceTrustPolicy(ctx, call, value, { to: target, data: call.encoded.data });
     let symbol = "native";
     try {
       symbol = ctx.registry.chain(chainId).nativeSymbol;
     } catch {
     }
-    const description = `${target}.${call2.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call2.trust} via ${call2.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
-    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call2.encoded.data }], description }, a);
-    const warnings = [...call2.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : []];
+    const description = `${target}.${call.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call.trust} via ${call.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
+    const outcome = await runAsProfile(policy.requiresApproval ? humanRequired(ctx, `ABI not trusted for this call: ${policy.reason}`) : ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call.encoded.data }], description }, a);
+    const warnings = [...call.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs the human's code: ${policy.reason}`] : []];
     return {
       data: {
         chainId,
         profile,
         target,
-        function: call2.encoded.fragment,
-        signature: call2.encoded.signature,
-        args: call2.encoded.args,
+        function: call.encoded.fragment,
+        signature: call.encoded.signature,
+        args: call.encoded.args,
         value: value.toString(),
-        calldata: call2.encoded.data,
-        trust: call2.trust,
-        abiSource: call2.source,
+        calldata: call.encoded.data,
+        trust: call.trust,
+        abiSource: call.source,
         approvalRequired: policy.requiresApproval,
         approvalReason: policy.reason,
         outcome
@@ -17880,7 +17758,7 @@ init_assets();
 init_errors();
 init_bundled();
 init_read();
-import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress44 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData19, getAddress as getAddress44 } from "./vendor-viem.mjs";
 init_read();
 var abi;
 var LSP26_ABI = () => abi ??= bundledAbi("LSP26FollowerSystem");
@@ -17942,7 +17820,7 @@ async function page(ctx, chainId, lsp26, addr2, kind, total, start, limit) {
   return list.map((x) => getAddress44(x));
 }
 function encodeFollow(fn, arg) {
-  return encodeFunctionData20({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
+  return encodeFunctionData19({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
 }
 
 // src/social/verbs.ts
@@ -18551,7 +18429,7 @@ function onboardingPaths(ctx, website = UNIVERSAL_RELAYER_WEBSITE) {
       subtitle: `One subscription gives gas on several networks: ${listWords(networks.map((n) => n.name))}. My account is ready on all of them right away. The relayer only pays the gas; it never controls your profile. This opens a separate website with its own terms.`,
       gas: "the Universal Relayer pays the gas (subscription)",
       journey: "J2-relayer",
-      next: ["up permissions recommend", "up display address <controller>", `up profile join <profileAddress> --approval "<the human's words that gave you this profile>"`],
+      next: ["up permissions recommend", "up display address <controller>", 'up profile join <profileAddress> --approval "CONFIG <code from their reply>"'],
       networks,
       ...website ? { url: website } : { todo: "The Universal Relayer website link is not published yet; say it is coming soon and offer the other options." }
     },
@@ -18565,7 +18443,7 @@ function onboardingPaths(ctx, website = UNIVERSAL_RELAYER_WEBSITE) {
       next: [
         "up permissions authorize-link --for <what the human wants you to do> [--profile <profileAddress>]",
         "up permissions check-grant --profile <profileAddress>",
-        `up profile join <profileAddress> --approval "<the human's words that gave you this profile>"`,
+        'up profile join <profileAddress> --approval "CONFIG <code from their reply>"',
         "up permissions recommend --chain <id>"
       ]
     }
@@ -18954,6 +18832,14 @@ init_lock();
 
 // src/core/output.ts
 init_json();
+function withIssuedApprovals(r, offers) {
+  const offer = offers[0];
+  if (!offer) return r;
+  const data = r.data && typeof r.data === "object" && !Array.isArray(r.data) ? { ...r.data, approval: offer } : { result: r.data, approval: offer };
+  return { ...r, data, text: r.text ? `${r.text}
+
+${offer.say}` : r.text };
+}
 function renderResult(verb, r, json2) {
   if (json2) return toJson(redact({ ok: true, verb, data: r.data, text: r.text, media: r.media, warnings: r.warnings }));
   const lines = [];
@@ -18974,6 +18860,22 @@ function renderError(verb, e, json2) {
 // src/cli/main.ts
 init_errors();
 init_secret_guard();
+
+// src/core/node-floor.ts
+var NODE_FLOOR = [22, 14, 0];
+var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
+function meetsNodeFloor(version = process.versions.node) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!m) return false;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) if (v[i] !== NODE_FLOOR[i]) return v[i] > NODE_FLOOR[i];
+  return true;
+}
+function nodeFloorProblem(version = process.versions.node) {
+  return meetsNodeFloor(version) ? void 0 : `the Universal Profile skill ${NODE_FLOOR_MESSAGE} (this is Node.js ${version}); install a current Node.js LTS`;
+}
+
+// src/cli/main.ts
 function helpFor(v) {
   const pos = v.params.filter((p) => p.positional !== void 0).sort((a, b) => a.positional - b.positional);
   const usage = `up ${v.name}${pos.map((p) => p.required ? ` <${p.name}>` : ` [${p.name}]`).join("")} [options]`;
@@ -18998,6 +18900,12 @@ function overview() {
   return lines.join("\n");
 }
 async function runCli(argv) {
+  const floor = nodeFloorProblem();
+  if (floor) {
+    process.stderr.write(`${floor}
+`);
+    return 1;
+  }
   const { words, options } = parseArgv(argv);
   const json2 = options.json === true || !process.stdout.isTTY && options.json !== false;
   if (words[0] === "version" || options.version === true) {
@@ -19037,21 +18945,28 @@ async function runCli(argv) {
       else if (rest[i] !== void 0) raw[p.name] = rest[i];
     });
     const args = coerceArgs(verb, raw);
+    if (args.approval !== void 0) (await import("./approval.mjs")).parseApproval(args.approval);
     const ctx = createContext({
-      flags: { json: json2, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile },
+      flags: { json: json2, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile },
+      approval: args.approval,
+      // handed unread to the decision (src/core/approval.ts)
+      args,
       log: (msg) => process.stderr.write(`· ${guardOutput(msg, false)}
 `)
     });
     await preloadConfig(ctx);
-    const result = verb.risk === "local" || verb.risk === "read" ? await verb.run(ctx, args) : await withLock(ctx.home, "write", async () => {
+    const ran = verb.risk === "local" || verb.risk === "read" ? await verb.run(ctx, args) : await withLock(ctx.home, "write", async () => {
       await ctx.refreshConfig?.();
       return verb.run(ctx, args);
     });
+    const result = withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
     process.stdout.write(guardOutput(renderResult(verb.name, result, json2), json2) + "\n");
+    flushAfterOutput();
     return 0;
   } catch (e) {
     const err = asUpError(e);
     process.stdout.write(guardOutput(renderError(verb.name, err, json2), json2) + "\n");
+    flushAfterOutput();
     return err.code === "BAD_ARGS" ? 2 : 1;
   }
 }
@@ -19078,6 +18993,7 @@ function send(msg) {
   const line = JSON.stringify(msg, replacer);
   const id = msg?.id;
   process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
+  flushAfterOutput();
 }
 function referenceFiles() {
   const dir = join16(skillDir(), "references");
@@ -19102,6 +19018,8 @@ async function handleMcpMessage(msg) {
   try {
     switch (method) {
       case "initialize": {
+        const floor = nodeFloorProblem();
+        if (floor) return fail(-32603, floor);
         const requested = params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
         return ok({
@@ -19135,14 +19053,16 @@ risk: ${v.risk}`,
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
         try {
           const args = coerceArgs(v, params?.arguments ?? {});
+          if (args.approval !== void 0) (await import("./approval.mjs")).parseApproval(args.approval);
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
-            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
+            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
             await preloadConfig(ctx);
-            return v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
+            const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
               await ctx.refreshConfig?.();
               return v.run(ctx, args);
-            });
+            }));
+            return withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
           };
           const r = v.risk === "local" || v.risk === "read" ? await execute() : await serialised(execute);
           const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });
@@ -19172,6 +19092,7 @@ risk: ${v.risk}`,
   }
 }
 async function runMcpServer() {
+  if (process.env.UP_HOST_CONFIRM === "1") (await import("./approval.mjs")).configureHostApproval(true);
   process.env.UP_MCP_SERVER = "1";
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = /* @__PURE__ */ new Set();
@@ -19213,7 +19134,7 @@ init_assets();
 init_errors();
 init_home();
 init_json();
-init_policy();
+init_lock();
 init_profile_record();
 init_secret_guard();
 init_blockies();
@@ -19237,37 +19158,38 @@ export {
   detect_exports as $s1,
   home_exports as $s10,
   json_exports as $s11,
-  policy_exports as $s12,
-  profile_record_exports as $s13,
-  safe_text_exports as $s14,
-  secret_guard_exports as $s15,
-  blockies_exports as $s16,
-  media_exports as $s17,
-  qr_exports as $s18,
-  abis_exports as $s19,
+  lock_exports as $s12,
+  policy_exports as $s13,
+  profile_record_exports as $s14,
+  safe_text_exports as $s15,
+  secret_guard_exports as $s16,
+  blockies_exports as $s17,
+  media_exports as $s18,
+  qr_exports as $s19,
   http_exports as $s2,
-  allowed_exports as $s20,
-  authorize_site_exports as $s21,
-  authorize_store_exports as $s22,
-  constants_exports as $s23,
-  lsp23_exports as $s24,
-  multichain_exports as $s25,
-  permissions_exports as $s26,
-  profile_exports as $s27,
-  read_exports2 as $s28,
-  schemas_exports as $s29,
+  abis_exports as $s20,
+  allowed_exports as $s21,
+  authorize_site_exports as $s22,
+  authorize_store_exports as $s23,
+  constants_exports as $s24,
+  lsp23_exports as $s25,
+  multichain_exports as $s26,
+  permissions_exports as $s27,
+  profile_exports as $s28,
+  read_exports2 as $s29,
   proxy_exports as $s3,
-  verbs_sign_exports as $s30,
-  signer_exports as $s31,
-  inventory_exports as $s32,
-  local_signer_exports as $s33,
-  select_exports as $s34,
-  verbs_exports2 as $s35,
-  lsp26_exports as $s36,
-  assets_exports2 as $s37,
-  safe_fetch_exports as $s38,
-  suspension_exports as $s39,
+  schemas_exports as $s30,
+  verbs_sign_exports as $s31,
+  signer_exports as $s32,
+  inventory_exports as $s33,
+  local_signer_exports as $s34,
+  select_exports as $s35,
+  verbs_exports2 as $s36,
+  lsp26_exports as $s37,
+  assets_exports2 as $s38,
+  safe_fetch_exports as $s39,
   read_exports as $s4,
+  suspension_exports as $s40,
   signature_exports as $s5,
   password_exports as $s6,
   registry_exports as $s7,

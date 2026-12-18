@@ -683,8 +683,9 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
       const sent = stub.seen.filter((m) => m === "eth_sendUserOperation").length;
       const e = await failure(run(auto, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url }));
       expect(e.code).toBe("CONSENT_REQUIRED");
-      expect(e.message).toMatch(/exec userop --bundler/);
-      expect((e.details as any).confirmation.bundler).toBe(`${stub.url}/`);
+      // 2.0.0: folded into the user operation's own consent as one CONFIG code (bundler in the digest)
+      expect((e.details as any).approval).toMatchObject({ kind: "CONFIG" });
+      expect((e.details as any).confirmation.bundlerOverride.bundler).toBe(`${stub.url}/`);
       expect(stub.seen.filter((m) => m === "eth_sendUserOperation")).toHaveLength(sent);
       // a dry run needs no consent; the human's approval lets this one call through without saving the bundler
       const dry = await run(testContext(home, agent, { yes: true, dryRun: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });

@@ -194,8 +194,9 @@ describe("concurrency", () => {
     const { writeFile: wf } = await import("node:fs/promises");
     const consent = ctx.consent;
     ctx.consent = async (req) => {
-      await consent(req);
+      const d = await consent(req);
       await wf(join(home.dir, "config.json"), JSON.stringify({ ...getConfig(), controller: { address: cand, backend: "memory", createdAt: "x" } }));
+      return d;
     };
     const e = await catchErr(run(keyActivateVerb, ctx, { address: cand }));
     expect(e.code).toBe("BAD_ARGS");

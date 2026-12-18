@@ -111,7 +111,9 @@ function delegated(policy: DelegationPolicy, target: Address): boolean {
 /** Throws POLICY_DENIED if an autonomous (--yes) write would touch a token outside the delegation. */
 export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<void> {
   if (req.chainId === undefined) return;
-  const calls = req.calls?.length ? req.calls : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
+  const calls = req.calls?.length
+    ? req.calls.map((c) => ({ target: c.to, selector: (c.data.length >= 10 ? c.data.slice(0, 10) : "0x") as Hex, value: c.value }))
+    : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
   for (const c of calls) {
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
@@ -123,13 +125,13 @@ export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy
       if (!(e instanceof TokenCheckUnavailable)) throw e;
       // fail closed: without an answer the call may move tokens, so it needs the human
       throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
-        hint: "retry when the RPC works again, or ask the human to approve this exact action and pass their words with --approval",
+        hint: "retry when the RPC works again, or show the human details.approval.say and pass the code from their reply with --approval",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" },
       });
     }
     if (token) {
       throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or to delegate this token via up policy set",
+        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel },
       });
     }

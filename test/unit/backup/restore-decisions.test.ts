@@ -9,6 +9,7 @@ import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { analyseAccounts, decideChain, decideProfile, openBackup, type AccountAnalysis } from "../../../src/backup/restore.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { clearSecretsForTests } from "../../../src/core/secret-guard.ts";
 import { coerceArgs, getVerb } from "../../../src/core/verbs.ts";
 import type { VerbContext } from "../../../src/core/types.ts";
@@ -68,7 +69,7 @@ beforeEach(async () => {
   manifest = fakeManifest({ controller: me, label: "decisions", chainIds: [KNOWN] });
   const home = await seedHome({ keys: [A0], manifests: [manifest] });
   process.env.UP_HOME = home;
-  const c = createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
+  const c = createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
   await preloadConfig(c);
   const v = getVerb("backup export")!;
   const r = (await v.run(c, coerceArgs(v, { mode: "public" }))) as any;

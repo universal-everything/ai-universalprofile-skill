@@ -172,13 +172,8 @@ export function wouldLockProfile(state: ControllerState, change: { address: Addr
   return adminControllers(state, change).length === 0;
 }
 
-export function requireLockApproval(approval: string | undefined): void {
-  if (!approval || !/last admin|lock/i.test(approval)) {
-    throw new UpError("CONSENT_REQUIRED", "this change removes the LAST controller that can change permissions or ownership: nobody could ever add, edit or recover controllers again", {
-      hint: 'only proceed if the human explicitly accepts this; pass their words with --approval and they must say so explicitly, e.g. --approval "I understand this removes the last admin controller and locks the profile"',
-    });
-  }
-}
+/** What the human approves when a change locks the profile (named in the code's confirmation; --yes never covers it). */
+export const LOCK_REASON = "this removes the LAST controller that can change permissions or ownership: nobody could change controllers again, nobody could ever add, edit or recover controllers";
 
 // ---------------------------------------------------------------------------
 // Recommendation (J2 / any existing profile)

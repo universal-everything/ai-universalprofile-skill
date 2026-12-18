@@ -303,7 +303,7 @@ export async function runList(ctx: VerbContext, a: Record<string, any>): Promise
   const text = rows.length
     ? [`${plural(rows.length, "backup", "backups")} made here. ${current ? "The newest backup with keys covers the current keys and profiles." : newestWithKeys ? "The keys or profiles changed since the newest backup with keys." : "No backup with keys yet."}`, ...rows.map((r) => `- ${r.at.slice(0, 10)} ${r.mode}${r.exists ? "" : " (file gone)"}: ${r.file}`)].join("\n")
     : "No backup has been made on this machine yet.";
-  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...(ask ? { next: ["Ask the human once, in your own words, using data.ask.say. If they agree: ask them for a password they will remember (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), or offer to make one up for them; then up backup export --password <theirs> --approval \"<their words>\" (without --password one is generated). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask."] } : {}) }, text, warnings };
+  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...(ask ? { next: ["Ask the human once, in your own words, using data.ask.say. If they agree: ask them for a password they will remember (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), or offer to make one up for them; then up backup export --password <theirs> --approval \"<the code from their reply>\" (without --password one is generated). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask."] } : {}) }, text, warnings };
 }
 
 export async function runInspect(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
@@ -403,7 +403,7 @@ export async function runVerify(ctx: VerbContext, a: Record<string, any>): Promi
 
 export async function runImport(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
   const offline = a.offline === true;
-  if (offline && !/offline/i.test(ctx.flags.approval ?? "")) throw new UpError("BAD_ARGS", "--offline skips the check that the profile really belongs to the backup's keys; it needs the human's approval to say so", { hint: "ask the human, and pass their words containing 'offline' as --approval" });
+  // --offline is part of the KEYSTORE confirmation (and so of the code's digest); no keyword gate
   const f = await readBackupFile(a.path);
   const pw = await choosePassword(a, false);
   const opened = await openBackup(f.text, pw?.password);

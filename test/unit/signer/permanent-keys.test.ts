@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import "../../../src/verbs/index.ts";
 import { configKeys, createContext, preserveKeyInventory, upgradeConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import type { VerbContext } from "../../../src/core/types.ts";
 import { allVerbs, coerceArgs, getVerb, mcpToolName } from "../../../src/core/verbs.ts";
@@ -102,7 +103,7 @@ describe("older configs with the legacy list of earlier keys", () => {
       JSON.stringify({ version: 1, controller: { address: current, backend: "memory", createdAt: "x" }, retiredControllers: [{ address: earlier, backend: "memory", retiredAt: "2026-01-01T00:00:00.000Z" }] }),
       { mode: 0o600 },
     );
-    const ctx = createContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, approval: "use the earlier key again" } });
+    const ctx = createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, approval: "use the earlier key again" } });
     expect((await ctx.config()).previousControllers).toEqual([{ address: earlier, backend: "memory", switchedAt: "2026-01-01T00:00:00.000Z" }]);
 
     const keys: any = await getVerb("key address")!.run(ctx, coerceArgs(getVerb("key address")!, {}));
@@ -136,7 +137,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     await home.cleanup();
   });
 
-  const mk = (approval?: string) => createContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, ...(approval ? { approval } : {}) } });
+  const mk = (approval?: string) => createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, ...(approval ? { approval } : {}) } });
   const run = async (ctx: VerbContext, name: string, raw: Record<string, unknown> = {}): Promise<any> => getVerb(name)!.run(ctx, coerceArgs(getVerb(name)!, raw));
   const disk = () => JSON.parse(readFileSync(paths.config(home.dir), "utf8"));
   const listed = (cfg: any) => configKeys(cfg).map((k) => k.address);

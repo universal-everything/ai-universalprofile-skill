@@ -4,15 +4,14 @@
 //    (policy.json: chains, targets, selectors, per-chain native value cap, daily
 //    tx count). These limits are enforced by the skill (client side) — the only
 //    on-chain limits are what LSP6 enforces (permission bits, AllowedCalls,
-//    AllowedERC725YDataKeys). Outside the policy → --approval "<human text>".
-//  - admin verbs need --approval unless policy.allowAdmin is true; secret and config verbs
-//    (relayers, RPC/bundler/IPFS endpoints, default profile, aliases) always need --approval.
-//  - --dry-run never needs consent and never sends.
+//    AllowedERC725YDataKeys). Outside the policy → the human's one-time code (approval.ts).
+//  - admin verbs need a code unless policy.allowAdmin is true; secret and config verbs
+//    (relayers, RPC/bundler/IPFS endpoints, default profile, aliases) always need a code.
+//  - --dry-run never sends; a preview of an action that needs approval issues its code.
 // Every consented action is appended to the local audit log (no secrets).
 import { appendFile } from "node:fs/promises";
 import { toFunctionSelector } from "viem";
-import type { ConsentRequest, Flags } from "./types.ts";
-import { UpError } from "./errors.ts";
+import type { ConsentRequest, Decision, VerbContext } from "./types.ts";
 import { paths, readJson, writeJson, ensureDir } from "./home.ts";
 import { toJson } from "./json.ts";
 
@@ -131,49 +130,18 @@ export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: bo
   return { ok: true };
 }
 
-export async function requireConsent(home: string, flags: Flags, req: ConsentRequest): Promise<void> {
-  if (req.risk === "local" || req.risk === "read") return;
-  if (flags.dryRun) return; // caller must not send in dry-run mode
-  const policy = await loadPolicy(home);
-  const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
-
-  // secret (key lifecycle), trust configuration and policy changes always need the human; admin needs the human unless delegated.
-  const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || (req.risk === "admin" && !policy.allowAdmin);
-  let decision: "approval" | "policy" | undefined;
-  if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
-  else if (!needsHuman && flags.yes) {
-    const verdict = policyAllows(policy, req);
-    if (!verdict.ok) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${verdict.reason}`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or ask them to widen policy.json",
-        details: { confirmation: block },
-      });
-    }
-    const counterFile = paths.cache(home, "daily-counter.json");
-    const c = await readJson<DailyCounter>(counterFile, { day: today(), count: 0 });
-    const cur = c.day === today() ? c : { day: today(), count: 0 };
-    if (cur.count >= policy.maxTxPerDay) throw new UpError("POLICY_DENIED", `daily limit of ${policy.maxTxPerDay} autonomous actions reached`, { details: { confirmation: block } });
-    await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
-    decision = "policy";
-  }
-  if (!decision) {
-    const why = req.risk === "config" ? "changes which relayer, endpoint or profile the skill trusts" : "changes control of the profile";
-    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" ${why} and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
-      hint: needsHuman
-        ? "show the confirmation block to the human, then re-run with --approval \"<their exact words>\""
-        : "re-run with --yes if this is inside the delegated policy, otherwise ask the human and pass --approval",
-      details: { confirmation: block },
-    });
-  }
-  await ensureDir(home);
-  // A verb with an audit summary (x402 pay) keeps the resource URL and the free-form approval text out of the
-  // persistent log: `decision: "approval"` records that the human's words were given.
-  const line = toJson(req.auditSummary
-    ? { at: new Date().toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary }
-    : { at: new Date().toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
-  (await import("./secret-guard.ts")).assertNothingSecretToWrite(line, "the audit log");
-  await appendFile(paths.audit(home), line, { mode: 0o600 });
+/**
+ * The one decision for an action (plan WP1): see decide() in approval.ts (a lazy chunk of the bundle, so the
+ * order, the per-call checks and the code handling live there). Returns how the action was allowed or throws.
+ */
+export async function requireConsent(ctx: VerbContext, approvalInput: string | undefined, req: ConsentRequest): Promise<Decision> {
+  if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
+  return (await import("./approval.ts")).decide(ctx, approvalInput, req);
 }
+
+/** Day of the UTC calendar (the daily counter's key). */
+export { today as utcDay };
+export type { DailyCounter };
 
 /**
  * Appends a security event to the local audit log after a consented action (e.g. x402 pay found the agent's own key

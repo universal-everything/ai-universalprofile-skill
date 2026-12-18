@@ -5,6 +5,7 @@
 //    permissions, signer bit 23, deposit;
 //  - enable/disable as one setDataBatch on the profile (routed through
 //    executeAsProfile, default via the Key Manager), with idempotent steps.
+import { withinApproved } from "../core/context.ts";
 import { encodeFunctionData, getAddress, keccak256, size, type Address, type Hex } from "viem";
 import type { Signer, VerbContext } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
@@ -486,7 +487,7 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
     allowedDataKeys: safe(() => decodeCompactBytesArray(scope.allowedDataKeys), []),
   };
 
-  await ctx.consent({
+  const decision = await ctx.consent({
     verb: o.verb ?? "account 4337 enable",
     risk: "admin",
     chainId,
@@ -507,8 +508,10 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
 
   const dry = ctx.flags.dryRun;
   // A profile-funded deposit is a separate "write" action of the transport; when acting under the delegated
-  // policy (no human approval text) check it now, so the flow cannot stop half-way on POLICY_DENIED.
-  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && ctx.flags.yes && !ctx.flags.approval && !dry) {
+  // policy check it now, so the flow cannot stop half-way. With the human's code (or host box) the steps of
+  // this confirmed plan, the deposit included, are covered by that one decision (withinApproved).
+  const sctx = withinApproved(ctx, decision);
+  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && decision.via === "policy" && !dry) {
     const verdict = policyAllows(await loadPolicy(ctx.home), { verb: "account 4337 deposit", risk: "write", chainId, summary: {}, target: entryPoint, selector: depositToCalldata(s.profile).slice(0, 10) as Hex, value: o.deposit });
     if (!verdict.ok) throw new UpError("POLICY_DENIED", `the requested deposit is outside the delegated policy: ${verdict.reason}`, { hint: "pass the human's approval with --approval, or enable without --deposit and deposit separately" });
   }
@@ -524,17 +527,17 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
       throw e;
     }
   };
-  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(ctx, signer, chainId));
-  if (steps[1].status === "todo") await run(1, () => deployExtension(ctx, signer, chainId, entryPoint));
+  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(sctx, signer, chainId));
+  if (steps[1].status === "todo") await run(1, () => deployExtension(sctx, signer, chainId, entryPoint));
   if (steps[2].status === "todo") {
     await run(2, async () => {
-      const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
+      const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
       return { ...planView(plan), outcome: execView(out), status: out.status };
     });
   }
   if (steps[3].status === "todo") {
     if (dry && !s.entryPoint.deployed) steps[3] = { ...steps[3], status: "dry-run", detail: { note: "not simulated: the EntryPoint is deployed by an earlier step" } };
-    else await run(3, () => deposit4337(ctx, signer, { chainId, profile: s.profile, amount: o.deposit!, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
+    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit!, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
   }
 
   let verification: EnableResult["verification"];
@@ -609,7 +612,7 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     { step: "set-data (unlink extension, remove EntryPoint controller, remove signer bit 23)", status: plan.payload ? "todo" : "skipped", detail: planView(plan) },
   ];
   if (steps.every((x) => x.status === "skipped")) return { chainId, profile: s.profile, steps, plan, warnings: [...plan.warnings, "ERC-4337 is not enabled on this profile; nothing to do"] };
-  await ctx.consent({
+  const decision = await ctx.consent({
     verb: o.verb ?? "account 4337 disable",
     risk: "admin",
     chainId,
@@ -623,11 +626,11 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     },
   });
   if (steps[0].status === "todo") {
-    const r = await withdraw4337(ctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
+    const r = await withdraw4337(withinApproved(ctx, decision), signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
   }
   if (steps[1].status === "todo") {
-    const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
+    const out = await executeAsProfile(withinApproved(ctx, decision), profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
     steps[1] = { ...steps[1], status: out.status === "dry-run" ? "dry-run" : "done", detail: { ...planView(plan), outcome: execView(out) } };
   }
   const after = ctx.flags.dryRun ? undefined : await status4337(ctx, chainId, s.profile, signer.address, entryPoint);
@@ -681,8 +684,10 @@ export async function withdraw4337(ctx: VerbContext, _signer: Signer, o: Withdra
   const to = o.to ?? o.profile;
   // Withdrawing to anyone but the profile moves the profile's money out: value-moving to the recipient, so the
   // delegated policy's native-value cap applies (default cap 0 ⇒ a human approval is needed).
+  let wctx = ctx;
   if (to.toLowerCase() !== o.profile.toLowerCase()) {
-    await ctx.consent({
+    // the withdrawal's own transaction is the step of this one confirmed action (one code)
+    wctx = withinApproved(ctx, await ctx.consent({
       verb: "account 4337 withdraw",
       risk: "write",
       chainId: o.chainId,
@@ -690,9 +695,9 @@ export async function withdraw4337(ctx: VerbContext, _signer: Signer, o: Withdra
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10) as Hex,
       summary: { action: "withdraw the profile's EntryPoint deposit to another address", profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
-    });
+    }));
   }
-  const out = await executeAsProfile(ctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
+  const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? undefined : await depositOf(ctx, o.chainId, o.profile, entryPoint);
   return { amount, to, entryPoint, outcome: execView(out), depositAfter };
 }

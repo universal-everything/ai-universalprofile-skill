@@ -9,6 +9,7 @@ import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { agentLabel, defaultBackupPath, sanitizeAgentLabel } from "../../../src/backup/store.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { clearSecretsForTests, assertNotKeyMaterialPath } from "../../../src/core/secret-guard.ts";
@@ -25,7 +26,7 @@ let home: string;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
   return (await v.run(ctx, coerceArgs(v, raw))) as { data: any };

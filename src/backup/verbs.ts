@@ -43,7 +43,7 @@ defineVerb({
     { name: "legacy", type: "boolean", default: false, description: "LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version, with their approval." },
     { name: "refresh", type: "boolean", default: false, description: "Also read each profile's current controllers from the networks (best effort, 8 seconds per network)." },
   ],
-  examples: ["up backup export --bot-name \"<your display name>\" --approval \"<the human's words>\"", "up backup export --mode public --bot-name \"<your display name>\"", "up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval \"<their words>\"", "up backup export --legacy --bot-name \"<your display name>\" --approval \"<their words, after hearing the lock is weaker>\""],
+  examples: ["up backup export --bot-name \"<your display name>\" --approval \"<the code from their reply>\"", "up backup export --mode public --bot-name \"<your display name>\"", "up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval \"<the code from their reply>\"", "up backup export --legacy --bot-name \"<your display name>\" --approval \"EXPORT <code from their reply>\""],
   run: (ctx, a) => import("./run.ts").then((m) => m.runExport(ctx, a)),
 });
 
@@ -99,8 +99,8 @@ defineVerb({
     { name: "profiles", type: "string[]", description: "Only these profiles of the file (addresses). Default: every profile that can be restored." },
     { name: "backend", type: "string", description: "Key store for the restored keys (default: what `up init` would choose)." },
     { name: "all-keys", type: "boolean", default: false, description: "Restore every key in the file, not only those of the selected profiles." },
-    { name: "offline", type: "boolean", default: false, description: "Skip the check on the networks. Only when the human's approval says 'offline' in their words." },
+    { name: "offline", type: "boolean", default: false, description: "Skip the check on the networks. Named in the human's KEYSTORE confirmation, so their code covers it." },
   ],
-  examples: ["up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval \"<the human's words>\""],
+  examples: ["up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval \"<the code from their reply>\""],
   run: (ctx, a) => import("./run.ts").then((m) => m.runImport(ctx, a)),
 });

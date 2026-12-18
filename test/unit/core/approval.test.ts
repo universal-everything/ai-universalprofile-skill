@@ -1,0 +1,155 @@
+// 2.0.0 WP1: one-time approval codes bound to the exact action (src/core/approval.ts).
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getAddress } from "viem";
+import { canonical, consumeCode, digestOf, issueCode, parseApproval, pendingFile, resolveKind, setApprovalClock, CODE_TTL_MS } from "../../../src/core/approval.ts";
+import { clearSecretsForTests, containsSecret, flushAfterOutput } from "../../../src/core/secret-guard.ts";
+import { meetsNodeFloor } from "../../../src/core/node-floor.ts";
+import { coerceArgs, REMOVED_PARAMS, REMOVED_VALUES } from "../../../src/core/verbs.ts";
+import { redact } from "../../../src/core/json.ts";
+import type { ConsentRequest, VerbDef } from "../../../src/core/types.ts";
+
+const TO = getAddress("0x00000000000000000000000000000000000000b2");
+const OTHER = getAddress("0x00000000000000000000000000000000000000c3");
+const PROFILE = getAddress("0x00000000000000000000000000000000000000a1");
+const send = (over: Partial<ConsentRequest> = {}): ConsentRequest => ({ verb: "exec send", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [{ to: TO, value: 12n, data: "0x", operation: 0 }], ...over });
+
+let home: string;
+let now = Date.UTC(2026, 11, 18, 12);
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "up-approval-"));
+  now = Date.UTC(2026, 11, 18, 12);
+  setApprovalClock(() => now);
+});
+afterEach(() => setApprovalClock());
+
+const parsed = (reply: string) => parseApproval(reply)!;
+
+describe("codes", () => {
+  it("free text is never a code; normalisation accepts case, spaces and hyphens", () => {
+    for (const t of ["yes, go ahead", "yes, the human confirmed this", "ok", "I approve"]) expect(() => parseApproval(t)).toThrow(expect.objectContaining({ code: "APPROVAL_CODE_REQUIRED" }));
+    expect(parseApproval("k7m 4qx")).toEqual({ code: "K7M4QX" });
+    expect(parseApproval("LIMIT K7M-4QX")).toEqual({ code: "K7M4QX", word: "LIMIT" });
+  });
+
+  it("a code for action A works once for A, never for B, a changed amount, recipient, chain, signer, call list, relay window or fee ceiling", async () => {
+    const a = send();
+    const variants: ConsentRequest[] = [
+      send({ calls: [{ to: OTHER, value: 12n, data: "0x", operation: 0 }] }),
+      send({ calls: [{ to: TO, value: 13n, data: "0x", operation: 0 }] }),
+      send({ chainId: 1 }),
+      send({ signer: OTHER }),
+      send({ calls: [{ to: TO, value: 12n, data: "0x", operation: 0 }, { to: OTHER, value: 0n, data: "0x", operation: 0 }] }),
+      send({ relayValidity: 7200 }),
+      send({ feeCeiling: 10n ** 18n }),
+      { ...send(), verb: "token transfer" },
+    ];
+    for (const b of variants) expect(digestOf(b)).not.toBe(digestOf(a));
+    const offer = await issueCode(home, a);
+    for (const b of variants) await expect(consumeCode(home, b, parsed(offer.reply))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const ok = await consumeCode(home, a, parsed(offer.reply));
+    expect(ok.digest).toBe(digestOf(a));
+    await expect(consumeCode(home, a, parsed(offer.reply))).rejects.toMatchObject({ details: { reason: "used" } });
+  });
+
+  it("expires after five minutes; a newer code replaces the older one", async () => {
+    const first = await issueCode(home, send());
+    const second = await issueCode(home, send());
+    await expect(consumeCode(home, send(), parsed(first.reply))).rejects.toMatchObject({ details: { reason: "replaced-by-newer" } });
+    now += CODE_TTL_MS + 1;
+    await expect(consumeCode(home, send(), parsed(second.reply))).rejects.toMatchObject({ details: { reason: "expired" } });
+  });
+
+  it("sensitive kinds need their word; a code of one kind never satisfies another", async () => {
+    const req: ConsentRequest = { verb: "policy set", risk: "admin", kind: "LIMIT", summary: {}, body: { resultingPolicySha256: "ab" } };
+    const offer = await issueCode(home, req);
+    expect(offer.kind).toBe("LIMIT");
+    expect(offer.reply).toMatch(/^LIMIT [2-9A-Z]{3}-[2-9A-Z]{3}$/);
+    expect(offer.say).toMatch(/This changes my limits/);
+    await expect(consumeCode(home, req, parsed(offer.code))).rejects.toMatchObject({ details: { reason: "wrong-kind" } });
+    await expect(consumeCode(home, req, parsed(`CONFIG ${offer.code}`))).rejects.toMatchObject({ details: { reason: "wrong-kind" } });
+    await expect(consumeCode(home, { ...req, kind: "CONFIG" }, parsed(`CONFIG ${offer.code}`))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await expect(consumeCode(home, req, parsed(offer.reply))).resolves.toMatchObject({ kind: "LIMIT" });
+  });
+
+  it("three wrong codes invalidate a code; ten wrong codes clear all pending codes", async () => {
+    const offer = await issueCode(home, send());
+    for (let i = 0; i < 3; i++) await expect(consumeCode(home, send(), parsed("222-222"))).rejects.toMatchObject({ details: { reason: "wrong" } });
+    await expect(consumeCode(home, send(), parsed(offer.reply))).rejects.toMatchObject({ details: { reason: "cleared-after-wrong-attempts" } });
+    const other = await issueCode(home, send({ chainId: 1 }));
+    for (let i = 0; i < 10; i++) await consumeCode(home, send({ chainId: 7 }), parsed("333-333")).catch(() => undefined);
+    await expect(consumeCode(home, send({ chainId: 1 }), parsed(other.reply))).rejects.toMatchObject({ details: { reason: "cleared-after-wrong-attempts" } });
+  });
+
+  it("a damaged pending file approves nothing and is reset", async () => {
+    const offer = await issueCode(home, send());
+    writeFileSync(pendingFile(home), "{not json");
+    await expect(consumeCode(home, send(), parsed(offer.reply))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect(JSON.parse(readFileSync(pendingFile(home), "utf8"))).toMatchObject({ version: 1, entries: [] });
+  });
+
+  it("the code itself is never stored", async () => {
+    const offer = await issueCode(home, send());
+    const raw = readFileSync(pendingFile(home), "utf8");
+    expect(raw).not.toContain(offer.code.replace("-", ""));
+    expect(raw).not.toContain(offer.code);
+  });
+
+  it("two consumers of one code: exactly one gets the decision", async () => {
+    const offer = await issueCode(home, send());
+    const r = await Promise.allSettled([consumeCode(home, send(), parsed(offer.reply)), consumeCode(home, send(), parsed(offer.reply))]);
+    expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+  });
+});
+
+describe("generated backup password (EXPORT)", () => {
+  afterEach(() => clearSecretsForTests());
+  it("is shown once in say, stored encrypted only in the pending entry, returned and registered at use, gone afterwards", async () => {
+    const req: ConsentRequest = { verb: "backup export", risk: "secret", summary: {}, body: { mode: "encrypted" }, passwordSource: "generated" };
+    expect(resolveKind(req)).toBe("EXPORT");
+    const offer = await issueCode(home, req);
+    const pw = /backup password will be (\S+) /.exec(offer.say)?.[1];
+    expect(pw).toMatch(/^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){3}$/);
+    // released byte-exact through redact, not yet blocked by the guard; blocked after the response is written
+    expect(JSON.stringify(redact({ details: { approval: offer } }))).toContain(pw!);
+    expect(containsSecret(pw!)).toBe(false);
+    flushAfterOutput();
+    expect(containsSecret(pw!)).toBe(true);
+    clearSecretsForTests();
+    expect(readFileSync(pendingFile(home), "utf8")).not.toContain(pw!);
+    const used = await consumeCode(home, req, parsed(offer.reply));
+    expect(used.generatedPassword).toBe(pw);
+    expect(containsSecret(pw!)).toBe(true); // N1: registered at decrypt, before any output of this process
+    expect(JSON.parse(readFileSync(pendingFile(home), "utf8")).entries).toHaveLength(0);
+  });
+
+  it("passwordSource is part of the digest", () => {
+    const base: ConsentRequest = { verb: "backup export", risk: "secret", summary: {}, body: { mode: "encrypted" } };
+    expect(digestOf({ ...base, passwordSource: "generated" })).not.toBe(digestOf({ ...base, passwordSource: "supplied" }));
+  });
+});
+
+describe("support", () => {
+  it("canonical JSON is key-order independent and bigint-safe", () => {
+    expect(canonical({ b: 1n, a: [1, { d: undefined, c: "x" }] })).toBe('{"a":[1,{"c":"x"}],"b":"1"}');
+  });
+  it("Node floor 22.14", () => {
+    for (const v of ["22.14.0", "22.20.1", "24.0.0", "v26.12.1"]) expect(meetsNodeFloor(v), v).toBe(true);
+    for (const v of ["22.13.9", "20.18.0", "18.0.0", "garbage"]) expect(meetsNodeFloor(v), v).toBe(false);
+  });
+  it("removed parameters answer BAD_ARGS with the hint naming the replacement", () => {
+    const v: VerbDef = { name: "zz removed test", group: "t", summary: "", risk: "local", params: [{ name: "mode", type: "string", description: "" }], run: async () => ({ data: null }) };
+    REMOVED_PARAMS["zz removed test"] = { "explicit-consent": "the EXPORT code replaces it" };
+    REMOVED_VALUES["zz removed test"] = { mode: { unencrypted: "use --mode encrypted" } };
+    expect(() => coerceArgs(v, { "explicit-consent": true })).toThrow(expect.objectContaining({ code: "BAD_ARGS", hint: "the EXPORT code replaces it" }));
+    expect(() => coerceArgs(v, { mode: "unencrypted" })).toThrow(expect.objectContaining({ code: "BAD_ARGS", hint: "use --mode encrypted" }));
+    expect(coerceArgs(v, { mode: "encrypted" })).toMatchObject({ mode: "encrypted" });
+  });
+  it("the pending store lives under the state folder", async () => {
+    await issueCode(home, send());
+    expect(existsSync(join(home, "approvals", "pending.json"))).toBe(true);
+    mkdirSync(join(home, "x"), { recursive: true });
+  });
+});

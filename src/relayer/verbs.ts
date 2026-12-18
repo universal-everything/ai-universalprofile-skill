@@ -38,7 +38,7 @@ defineVerb({
   summary: "Register an LSP15 relayer (base URL) for one or more chains; negotiates capabilities (/.well-known/lsp15.json). No credentials are ever needed.",
   description:
     "lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. " +
-    "A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval \"<their exact words>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
+    "A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval \"<the code from their reply>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
   risk: "config",
   params: [
     { name: "url", type: "string", description: "Relayer base URL (the part before /execute), e.g. https://relayer.example/api", positional: 0, required: true },
@@ -112,7 +112,7 @@ defineVerb({
   name: "relayer remove",
   group: "relayer",
   summary: "Remove a configured relayer (needs the human's approval).",
-  description: "Changes which relayer carries the profile's relay calls on its chains: re-run with --approval \"<the human's exact words>\" (--yes is not enough). Recorded in the audit log.",
+  description: "Changes which relayer carries the profile's relay calls on its chains: re-run with --approval \"<the code from their reply>\" (--yes is not enough). Recorded in the audit log.",
   risk: "config",
   params: [{ name: "name", type: "string", description: "Relayer name.", positional: 0, required: true }],
   async run(ctx, a) {

@@ -1,4 +1,5 @@
 // Setup verbs: doctor, config, chains, chains rpc.
+import { toJson } from "../core/json.ts";
 import { getAddress, isAddress } from "viem";
 import { existsSync, accessSync, constants, readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -197,7 +198,7 @@ defineVerb({
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
   description:
     "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. " +
-    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.`,
+    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -298,6 +299,10 @@ defineVerb({
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
+    if (a.policy && typeof a.policy === "object" && "level" in a.policy) {
+      // N4: the level is changed only by policy preset (a LEVEL code), never by policy set
+      throw new UpError("BAD_ARGS", "policy set does not change the autonomy level", { hint: "use: up policy preset <level> (it needs the human's LEVEL code)" });
+    }
     const p = { ...DEFAULT_POLICY, ...(typeof a.policy === "object" ? a.policy : {}) };
     for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
       const v = p[field];
@@ -308,7 +313,16 @@ defineVerb({
     const suspended = await x402Suspension(ctx.home);
     const lifts = suspended && { since: suspended.at ?? "unknown", ...(suspended.chainId && { chainId: suspended.chainId }), ...(suspended.controller && { leakedController: suspended.controller }),
       note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile." };
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p, ...(lifts && { liftsX402Suspension: lifts }) } });
+    // LIMIT: until the loosening rule (session B) tells a tightening change apart, every policy set is LIMIT (fail
+    // closed); while the x402 suspension exists every policy set lifts it, so it is LIMIT then anyway. The digest
+    // holds the SHA-256 of the resulting file, so the code never produces a different file than the one confirmed.
+    const resulting = toJson(p) + "\n";
+    await ctx.consent({
+      verb: "policy set", risk: "admin", kind: "LIMIT",
+      summary: { newPolicy: p, ...(lifts && { liftsX402Suspension: lifts }) },
+      body: { resultingPolicySha256: createHash("sha256").update(resulting).digest("hex"), liftsX402Suspension: !!suspended },
+      describe: `replace my limits (policy.json) with the policy shown${lifts ? ", and lift the x402 suspension" : ""}`,
+    });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...(lifts && { liftsX402Suspension: lifts }) } };
     await savePolicy(ctx.home, p);
     if (!suspended) return { data: p, text: "policy saved" };
@@ -455,7 +469,7 @@ defineVerb({
   group: "chains",
   summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.",
   description:
-    "Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.",
+    "Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval \"<the code from their reply>\" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.",
   risk: "config",
   params: [
     { name: "chain", type: "string", description: "Chain id or slug.", positional: 0, required: true },

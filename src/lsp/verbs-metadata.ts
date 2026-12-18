@@ -16,7 +16,7 @@
 import { getAddress, type Hex } from "viem";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
-import type { MediaFile, Signer, VerbContext } from "../core/types.ts";
+import type { MediaFile, Signer, VerbContext, Decision } from "../core/types.ts";
 import { hasPermission } from "./permissions.ts";
 import { QUOTA_LOGIN_FORMAT } from "../exec/auto.ts";
 import { clientFor, getCapabilities, selectRelayer } from "../relayer/registry.ts";
@@ -224,12 +224,12 @@ function simulationContext(ctx: VerbContext): VerbContext {
  * ask again for the one payload that was approved (same verb, chain, path and setData payload, no value);
  * anything else still goes through the normal consent.
  */
-function consentedContext(ctx: VerbContext, chainId: number, payload: Hex, path: ExecPath): VerbContext {
+function consentedContext(ctx: VerbContext, decision: Decision, chainId: number, payload: Hex, path: ExecPath): VerbContext {
   return Object.create(ctx, {
     consent: {
       value: async (req: Parameters<VerbContext["consent"]>[0]) => {
         const s = req.summary as { payload?: unknown; path?: unknown };
-        if (req.verb === VERB_SET && req.risk === "write" && req.chainId === chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value) return;
+        if (req.verb === VERB_SET && req.risk === "write" && req.chainId === chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value) return decision;
         return ctx.consent(req);
       },
     },
@@ -480,7 +480,7 @@ defineVerb({
     if ((via === "km" || via === "lsp0") && (await getBalance(ctx, chainId, signer.address)) === 0n) throw noGas();
 
     // 6) consent before anything is uploaded or signed (one approval covers uploads + write)
-    await ctx.consent({ verb: VERB_SET, risk: "write", chainId, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase() as Hex, value: 0n });
+    const decision = await ctx.consent({ verb: VERB_SET, risk: "write", chainId, profile, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase() as Hex, value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() } });
 
     // relay: the quota (signed login message) is checked now, after consent and before anything becomes public;
     // no quota → direct km when auto chose relay and the agent's key has gas (as --via auto does), else stop
@@ -546,7 +546,7 @@ defineVerb({
     }
     let out;
     try {
-      out = await executeAsProfile(consentedContext(ctx, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
+      out = await executeAsProfile(consentedContext(ctx, decision, chainId, payloadFor(value), via), requestFor(value, { ...confirmation, path: via, uploaded, value }), runOpts);
     } catch (e) {
       throw withUploads(e, uploaded, "the files were uploaded but the profile was not changed: fix the cause and run the same command again");
     }
