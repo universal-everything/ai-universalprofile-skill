@@ -135,7 +135,7 @@ describe("resource URL matrix (review M1)", () => {
     "/keyboards/mechanical", "/authors/42", "/sessions/2026-12-18/agenda", "/cookies/recipes", "/postal-code/10115",
     "/source-code/review", "/search?keyword=bitcoin", "/books?author=tolkien", "/geo?postal_code=10115&country_code=DE",
     "/rates?currencyCode=EUR&access_level=public", "/v1/weather?city=berlin", "/v1/chat/completions",
-    "/v1/models/claude-sonnet-5-5/completions",
+    "/v1/models/claude-sonnet-5-5/completions", "/map;lat=52;lon=13", `/v1/balance;token=${usdcBase}`,
   ];
   // credentials, signed URLs and opaque tokens: refused before any request (key-shaped samples are assembled at
   // run time so secret scanners do not mistake these fakes for real keys)
@@ -151,7 +151,10 @@ describe("resource URL matrix (review M1)", () => {
     // whole words still catch numbered, plural and compound names, and weak words without a kind
     "/r?JSESSIONID=x", "/r?PHPSESSID=x", "/r?userpassword=x", "/r?apisecret=x", "/r?tokens=x", "/r?keys=x", "/r?key2=x",
     "/r?token1=x", "/r?one_time_code=1", "/r?one_time_pin=1", "/r?one_time_pass=1", "/r?http_pass=x", "/r?zip_pass=x",
-    "/r?item_pin=1", "/r?access=x", "/r?access_id=x", "/r?authcode=x",
+    "/r?item_pin=1", "/r?access=x", "/r?access_id=x", "/r?authcode=x", "/r?appkey=x", "/r?privkey=x", "/r?userkey=x",
+    "/r?authentication=x", "/r?authz=x",
+    // parameters inside a path segment are checked by name too
+    "/r;jsessionid=abc123", "/r;token=abc", "/v1/api_key=abc/x", "/v1/r;a=1;sig=abc",
     // only an address value is exempt under a secret-sounding name
     "/r?token=USDC", "/r?tokenId=1",
   ];
@@ -169,6 +172,7 @@ describe("resource URL matrix (review M1)", () => {
     const opaqueName = fail("/r?AbCdEfGhIjKlMnOpQrStUvWxYz0123456789=1");
     expect(opaqueName.details).toMatchObject({ part: "query parameter 1 (name redacted)", rule: "name looks like an opaque token" });
     expect(opaqueName.message).not.toContain("AbCdEf");
+    expect(fail("/v1/r;jsessionid=abc123").details).toEqual({ rule: "holds a parameter whose name looks like a credential", part: "path segment 2" });
     const path = fail("/v1/keys/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/x");
     expect(path.details).toEqual({ rule: "looks like an opaque token", part: "path segment 3" });
     expect(path.message).not.toContain("AbCdEf");

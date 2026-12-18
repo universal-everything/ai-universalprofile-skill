@@ -27,8 +27,17 @@ export function resourceUrl(raw: string): string {
   let segments: string[];
   try { segments = decodeURIComponent(u.pathname).split("/"); } catch { throw refuse("is not valid percent-encoding", "the path"); }
   // Path words are not matched by name (/tokens/, /authors/, /sessions/ are ordinary resources): a credential
-  // value in the path is caught as an opaque token.
-  segments.forEach((s, n) => { if (opaque(s)) throw refuse("looks like an opaque token", `path segment ${n}`); });
+  // value in the path is caught as an opaque token. Parameters inside a segment (/r;jsessionid=…, /api_key=…/) are
+  // checked by name like query parameters.
+  segments.forEach((s, n) => {
+    if (opaque(s)) throw refuse("looks like an opaque token", `path segment ${n}`);
+    for (const p of s.split(/[;&]/)) {
+      const at = p.indexOf("=");
+      if (at > 0 && credentialName(p.slice(0, at)) && !ADDRESS.test(p.slice(at + 1))) {
+        throw refuse("holds a parameter whose name looks like a credential", `path segment ${n}`);
+      }
+    }
+  });
   return u.href;
 }
 
@@ -38,10 +47,11 @@ export function resourceUrl(raw: string): string {
 // status_code), `access` only as access_level, access_mode or access_type. A name that sounds secret is allowed only
 // for a plain 0x address value (?token=0x…, ?tokenAddress=0x…).
 const CREDENTIAL_WORD = new Set(["key", "token", "secret", "password", "passwd", "passphrase", "pwd", "pass", "pin",
-  "passcode", "auth", "authorization", "oauth", "credential", "session", "sid", "jwt", "bearer", "cookie", "signature",
+  "passcode", "auth", "authn", "authz", "authorization", "authentication", "authenticate", "oauth", "credential", "session", "sid", "jwt", "bearer", "cookie", "signature",
   "sig", "hmac", "csrf", "xsrf", "saml", "otp", "totp", "ticket", "assertion"]);
-// Compound words written without a separator (accesstoken, userpassword, apisecret, jsessionid, phpsessid).
-const CREDENTIAL_END = /(token|secret|password|passwd|passphrase|signature|credential|sessionid|sessid|apikey|privatekey|accesskey|secretkey|authkey|sessionkey|signingkey|masterkey|licensekey|clientkey|accesscode|authcode)$/;
+// Compound words written without a separator (accesstoken, userpassword, apisecret, appkey, privkey, jsessionid,
+// phpsessid). Any word ending in "key" counts: a rare ?monkey= is refused, which fails safe; ?keyword= passes.
+const CREDENTIAL_END = /(token|secret|password|passwd|passphrase|signature|credential|sessionid|sessid|key|accesscode|authcode)$/;
 const CODE_KIND = new Set(["postal", "zip", "post", "country", "currency", "lang", "language", "locale", "region",
   "area", "state", "province", "city", "airport", "iata", "icao", "station", "iso", "product", "item", "sku", "status",
   "error", "response", "color", "colour", "source", "promo", "coupon", "discount", "tax", "hs", "naics", "mcc", "swift",

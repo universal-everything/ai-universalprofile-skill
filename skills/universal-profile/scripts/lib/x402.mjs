@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fc40320cee1b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 55396451fd01 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s14, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -57,6 +57,12 @@ function resourceUrl(raw) {
   }
   segments.forEach((s, n) => {
     if (opaque(s)) throw refuse("looks like an opaque token", `path segment ${n}`);
+    for (const p of s.split(/[;&]/)) {
+      const at = p.indexOf("=");
+      if (at > 0 && credentialName(p.slice(0, at)) && !ADDRESS.test(p.slice(at + 1))) {
+        throw refuse("holds a parameter whose name looks like a credential", `path segment ${n}`);
+      }
+    }
   });
   return u.href;
 }
@@ -72,7 +78,11 @@ var CREDENTIAL_WORD = /* @__PURE__ */ new Set([
   "pin",
   "passcode",
   "auth",
+  "authn",
+  "authz",
   "authorization",
+  "authentication",
+  "authenticate",
   "oauth",
   "credential",
   "session",
@@ -91,7 +101,7 @@ var CREDENTIAL_WORD = /* @__PURE__ */ new Set([
   "ticket",
   "assertion"
 ]);
-var CREDENTIAL_END = /(token|secret|password|passwd|passphrase|signature|credential|sessionid|sessid|apikey|privatekey|accesskey|secretkey|authkey|sessionkey|signingkey|masterkey|licensekey|clientkey|accesscode|authcode)$/;
+var CREDENTIAL_END = /(token|secret|password|passwd|passphrase|signature|credential|sessionid|sessid|key|accesscode|authcode)$/;
 var CODE_KIND = /* @__PURE__ */ new Set([
   "postal",
   "zip",
