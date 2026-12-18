@@ -151,7 +151,7 @@ defineVerb({
       ? `This will be my profile's address: ${choices[0].address}. It stays the same on every network.`
       : [
           `My profile needs an address. It's permanent and the same on every network. I've prepared ${choices.length} options:`,
-          ...choices.map((c) => `${c.choice} · ${c.short.replace("..", "…")}`),
+          ...choices.map((c) => `${c.choice} · ${c.short.replaceAll("..", "…")}`),
           "",
           (media.length ? "The picture shows each address's pattern with its number. Apps show that pattern next to an address so it's easy to recognise at a glance. " : "") +
             "Which number do you like? It's only a matter of taste, everything else is identical. If you don't mind, I'll take number 1. You can still add a real profile picture later.",

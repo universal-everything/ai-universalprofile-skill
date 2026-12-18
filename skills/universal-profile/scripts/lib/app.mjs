@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint b57bd6f14361 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 52229f074b86 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8034,7 +8034,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "b57bd6f14361" : "source";
+var SOURCE = true ? "52229f074b86" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -11904,7 +11904,7 @@ defineVerb({
     }
     const say = choices.length === 1 ? `This will be my profile's address: ${choices[0].address}. It stays the same on every network.` : [
       `My profile needs an address. It's permanent and the same on every network. I've prepared ${choices.length} options:`,
-      ...choices.map((c) => `${c.choice} · ${c.short.replace("..", "…")}`),
+      ...choices.map((c) => `${c.choice} · ${c.short.replaceAll("..", "…")}`),
       "",
       (media.length ? "The picture shows each address's pattern with its number. Apps show that pattern next to an address so it's easy to recognise at a glance. " : "") + "Which number do you like? It's only a matter of taste, everything else is identical. If you don't mind, I'll take number 1. You can still add a real profile picture later."
     ].join("\n");
