@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hashTypedData, maxUint256, zeroAddress } from "viem";
-import { resourceUrl, publicIPv4 } from "../../../src/x402/http.ts";
+import { displayUrl, resourceUrl, publicIPv4 } from "../../../src/x402/http.ts";
 import { authorization, selectOffer, settlement, units, usdc } from "../../../src/x402/protocol.ts";
 
 const url = "https://api.example.org/report?day=1";
@@ -58,6 +58,15 @@ describe("x402 v2 exact", () => {
 });
 
 describe("public HTTPS transport", () => {
+  it("shows the full query to the human and redacts secret-looking values", () => {
+    expect(displayUrl("https://api.example.org/report?city=berlin&days=30")).toEqual({ text: "https://api.example.org/report?city=berlin&days=30", redacted: [] });
+    expect(displayUrl("https://api.example.org/r?city=berlin&sig=abc&session_id=s1&x-Pwd=1&design=a&q=%20b")).toEqual({
+      text: "https://api.example.org/r?city=berlin&sig=[redacted]&session_id=[redacted]&x-Pwd=[redacted]&design=a&q=%20b",
+      redacted: ["sig", "session_id", "x-Pwd"],
+    });
+    expect(displayUrl("https://api.example.org/r?api%5Fkey=1&flag").text).toBe("https://api.example.org/r?api%5Fkey=[redacted]&flag");
+  });
+
   it("uses a canonical public URL without credentials", () => {
     expect(resourceUrl(url)).toBe(url);
     for (const bad of ["http://example.org", "https://example.org:8443", "https://0x7f000001", "https://[::1]",

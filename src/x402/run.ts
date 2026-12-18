@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { encodeEventTopics, formatUnits, hashTypedData, parseAbi, toHex, type Address, type Hex } from "viem";
 import { UpError } from "../core/errors.ts";
 import { isJsonObject, paths, readJsonStrict, writeJson } from "../core/home.ts";
-import { safeUrlText, toJson } from "../core/json.ts";
+import { toJson } from "../core/json.ts";
 import type { VerbContext } from "../core/types.ts";
 import { preflightProfileOnChain } from "../lsp/multichain.ts";
 import { hasPermission } from "../lsp/permissions.ts";
 import { assertRpcChainId, read } from "../lsp/read.ts";
 import { isValidSignature1271 } from "../lsp/verbs-sign.ts";
-import { request, resourceUrl } from "./http.ts";
+import { displayUrl, request, resourceUrl } from "./http.ts";
 import { authorization, selectOffer, settlement, units, usdc, type Offer } from "./protocol.ts";
 
 const abi = parseAbi([
@@ -105,8 +105,10 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const balance = await read<bigint>(ctx, chainId, offer.asset, abi, "balanceOf", [profile]);
   if (balance < amount) throw new UpError("POLICY_DENIED", "the profile has insufficient native USDC on this chain");
 
+  // The query defines what is bought: the human sees all of it, secret-looking values redacted.
+  const shown = displayUrl(url);
   const summary = {
-    resource: safeUrlText(url), resourceHash: digest(url), method: "GET", chainId, profile, controller: signer.address,
+    resource: shown.text, ...(shown.redacted.length ? { redactedQueryParameters: shown.redacted } : {}), resourceHash: digest(url), method: "GET", chainId, profile, controller: signer.address,
     asset: offer.asset, payTo: offer.payTo, usdc: usd(amount), maxUSDC: usd(max),
     timeoutSeconds: offer.timeout, month, authorizedUSDC: usd(spent), monthlyUSDC: usd(monthly), maxPerPaymentUSDC: usd(perPayment),
     withinLimits: !outside,
@@ -118,9 +120,10 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const quote = `${issued}.${digest({ issued, summary })}`;
   if (ctx.flags.dryRun) return {
     data: { ...summary, dryRun: true, quote },
-    warnings: outside
-      ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`]
-      : [],
+    warnings: [
+      ...(outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : []),
+      ...(shown.redacted.length ? [`The values of ${shown.redacted.join(", ")} are redacted in this preview because they look like credentials; the request uses them unchanged.`] : []),
+    ],
   };
   if (outside && args.quote === undefined) {
     throw new UpError("POLICY_DENIED", `outside the human-set x402 limits: ${outside}`, {

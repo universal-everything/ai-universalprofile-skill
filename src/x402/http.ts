@@ -14,6 +14,25 @@ export function resourceUrl(raw: string): string {
   return u.href;
 }
 
+// Query parameters whose values look like credentials. resourceUrl() already refuses the obvious names;
+// the display redacts a wider set, because the human sees (and the audit log keeps) the full URL.
+const SECRET_NAME = /key|token|secret|signature|password|passwd|auth|credential|session|jwt|bearer|cookie/i;
+const SECRET_PART = new Set(["sig", "pwd", "pass", "otp", "pin"]);
+const secretName = (name: string) => SECRET_NAME.test(name) || name.toLowerCase().split(/[^a-z0-9]+/).some((p) => SECRET_PART.has(p));
+
+/** The URL as shown to the human: scheme, host, path and the full query, with secret-looking values redacted. */
+export function displayUrl(url: string): { text: string; redacted: string[] } {
+  const u = new URL(url);
+  const redacted: string[] = [];
+  const query = u.search.slice(1).split("&").filter(Boolean).map((pair) => {
+    const name = [...new URLSearchParams(pair).keys()][0] ?? "";
+    if (!secretName(name)) return pair;
+    redacted.push(name);
+    return `${pair.split("=")[0]}=[redacted]`;
+  });
+  return { text: `${u.protocol}//${u.host}${u.pathname}${query.length ? `?${query.join("&")}` : ""}`, redacted };
+}
+
 const excluded = new BlockList();
 for (const subnet of ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16/32", "169.254.0.0/16", "172.16.0.0/12",
   "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",

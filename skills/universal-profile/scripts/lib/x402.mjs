@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1f88d695205a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint a2d902af9a0b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s24, $s25, $s27, $s29 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { encodeEventTopics, formatUnits, hashTypedData, parseAbi, toHex } from "./vendor-viem.mjs";
 const { UpError: UpError3 } = $s9;
 const { isJsonObject: isJsonObject2, paths, readJsonStrict, writeJson } = $s10;
-const { safeUrlText, toJson } = $s11;
+const { toJson } = $s11;
 const { preflightProfileOnChain } = $s24;
 const { hasPermission } = $s25;
 const { assertRpcChainId, read } = $s27;
@@ -30,6 +30,20 @@ function resourceUrl(raw) {
   if (u.protocol !== "https:" || u.port || u.username || u.password || !u.hostname.includes(".") || isIP(u.hostname) || u.hostname.includes(":") || /(^|\.)(localhost|local|internal)\.?$/i.test(u.hostname)) throw invalid;
   for (const k of u.searchParams.keys()) if (/key|token|password|secret|auth|signature/i.test(k)) throw invalid;
   return u.href;
+}
+var SECRET_NAME = /key|token|secret|signature|password|passwd|auth|credential|session|jwt|bearer|cookie/i;
+var SECRET_PART = /* @__PURE__ */ new Set(["sig", "pwd", "pass", "otp", "pin"]);
+var secretName = (name) => SECRET_NAME.test(name) || name.toLowerCase().split(/[^a-z0-9]+/).some((p) => SECRET_PART.has(p));
+function displayUrl(url) {
+  const u = new URL(url);
+  const redacted = [];
+  const query = u.search.slice(1).split("&").filter(Boolean).map((pair) => {
+    const name = [...new URLSearchParams(pair).keys()][0] ?? "";
+    if (!secretName(name)) return pair;
+    redacted.push(name);
+    return `${pair.split("=")[0]}=[redacted]`;
+  });
+  return { text: `${u.protocol}//${u.host}${u.pathname}${query.length ? `?${query.join("&")}` : ""}`, redacted };
 }
 var excluded = new BlockList();
 for (const subnet of [
@@ -243,8 +257,10 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   if (!hasPermission(controller.permissions.value, "SIGN")) throw new UpError3("NOT_AUTHORISED", "the controller needs SIGN on this profile and chain");
   const balance = await read(ctx, chainId, offer.asset, abi, "balanceOf", [profile]);
   if (balance < amount) throw new UpError3("POLICY_DENIED", "the profile has insufficient native USDC on this chain");
+  const shown = displayUrl(url);
   const summary = {
-    resource: safeUrlText(url),
+    resource: shown.text,
+    ...shown.redacted.length ? { redactedQueryParameters: shown.redacted } : {},
     resourceHash: digest(url),
     method: "GET",
     chainId,
@@ -266,7 +282,10 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const quote = `${issued}.${digest({ issued, summary })}`;
   if (ctx.flags.dryRun) return {
     data: { ...summary, dryRun: true, quote },
-    warnings: outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : []
+    warnings: [
+      ...outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : [],
+      ...shown.redacted.length ? [`The values of ${shown.redacted.join(", ")} are redacted in this preview because they look like credentials; the request uses them unchanged.`] : []
+    ]
   };
   if (outside && args.quote === void 0) {
     throw new UpError3("POLICY_DENIED", `outside the human-set x402 limits: ${outside}`, {

@@ -286,3 +286,26 @@ it("treats a second 402 to the paid request as a failure that still counts", asy
   const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
   expect(counter).toEqual({ authorized: "50000" });
 });
+
+it("shows the human the full URL with its query, secret-looking values redacted, in the preview, the confirmation and the audit log", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.01" });
+  const url = "https://api.example.org/report?city=berlin&days=30&sig=s3cr3t";
+  const input = { ...f.input, url };
+  const probe = async () => ({ status: 402, body: "", required: encode({ x402Version: 2, resource: { url }, accepts: [terms] }) });
+  const shown = "https://api.example.org/report?city=berlin&days=30&sig=[redacted]";
+  const { data, warnings } = await pay(f.ctx(preview), input, probe);
+  expect(data).toMatchObject({ resource: shown, redactedQueryParameters: ["sig"] });
+  expect(JSON.stringify(data)).not.toContain("s3cr3t");
+  expect(warnings.join(" ")).toMatch(/values of sig are redacted/);
+  const denied = await pay(f.ctx({ yes: true }), { ...input, quote: (data as { quote: string }).quote }, probe).catch((e) => e);
+  expect(denied).toMatchObject({ code: "POLICY_DENIED", details: { confirmation: { resource: shown } } });
+  const get = async (_url: string, payment?: string) => {
+    if (!payment) return probe();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "ok", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  await pay(f.ctx(approved), { ...input, quote: (data as { quote: string }).quote }, get);
+  const audit = readFileSync(paths.audit(f.home), "utf8");
+  expect(audit).toContain(shown);
+  expect(audit).not.toContain("s3cr3t");
+});
