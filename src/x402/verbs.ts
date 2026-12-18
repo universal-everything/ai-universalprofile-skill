@@ -5,7 +5,7 @@ defineVerb({
   group: "x402",
   risk: "write",
   summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
-  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Check x402 status after a failure. Never retry automatically.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Check x402 status after a failure. Never retry automatically.",
   params: [
     { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
     { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },

@@ -474,3 +474,23 @@ it("writes the paid body to a private file only with --save", async () => {
   expect(readFileSync(file, "utf8")).toBe("saved content");
   if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
 });
+
+it("inside its limits is gated only by the x402 limits, policy.chains and maxTxPerDay, not by targets or token moves", async () => {
+  const f = await fixture();
+  const x402 = { x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" };
+  const elsewhere = "0x2222222222222222222222222222222222222222";
+  const get = async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "ok", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  // targets, allowTokenMoves and tokenTargets exclude USDC and the payee: an in-limit purchase still runs with --yes
+  await savePolicy(f.home, { ...DEFAULT_POLICY, ...x402, targets: [elsewhere], allowTokenMoves: false, tokenTargets: [elsewhere] });
+  expect((await pay(f.ctx({ yes: true }), f.input, get)).data).toMatchObject({ settled: true, withinLimits: true });
+  // policy.chains and maxTxPerDay do apply
+  await savePolicy(f.home, { ...DEFAULT_POLICY, ...x402, chains: [42] });
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /policy\.chains/ });
+  await savePolicy(f.home, { ...DEFAULT_POLICY, ...x402, maxTxPerDay: 0 });
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /daily limit/ });
+  expect(f.sign).toHaveBeenCalledOnce();
+});
