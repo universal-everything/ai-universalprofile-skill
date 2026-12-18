@@ -17,11 +17,12 @@ name: release
 # fails.
 #
 # Prerequisites and limits of GITHUB_TOKEN:
-#  - It may not push a commit that adds or changes .github/workflows/test.yml (no `workflows` permission). For such a
-#    release (1.0.1 included: it adds test.yml to main; later, any change of build/main-ci/test.yml), a maintainer runs
-#    `npm run publish:main -- --push --pr` with their own credentials BEFORE pushing the tag (AGENTS.md, step 7). This
-#    workflow then finds publish/v<version> already holding the tree, reuses it without pushing and updates the pull
-#    request; otherwise publish-main.mjs stops with an error before pushing (the GitHub release is still created).
+#  - It cannot sign, so a publish commit it made would be unsigned and blocked by the rule requiring signed commits on
+#    main. For EVERY release a maintainer runs `npm run publish:main -- --push --pr` with their own credentials and
+#    signing set up BEFORE pushing the tag (AGENTS.md, step 7). This workflow then finds publish/v<version> already
+#    holding the tree, reuses it without pushing and updates the pull request. It also may not push a commit that adds
+#    or changes .github/workflows/test.yml (no `workflows` permission): without the manual publish, publish-main.mjs
+#    stops with an error before pushing such a commit (the GitHub release is still created).
 #  - Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" (repository or
 #    organisation settings, Actions, General). Without it, publish-main.mjs prints a notice with the manual command
 #    instead of failing. The setting does not lower main: the bot is not in the required reviewer team.
