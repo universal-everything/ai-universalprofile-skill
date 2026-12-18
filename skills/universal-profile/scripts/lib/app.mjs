@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 621a882e078d (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 71eeed355652 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -378,7 +378,6 @@ __export(secret_guard_exports, {
   clearSecretsForTests: () => clearSecretsForTests,
   containsSecret: () => containsSecret,
   guardOutput: () => guardOutput,
-  maskSecrets: () => maskSecrets,
   registerSecret: () => registerSecret,
   safeWords: () => safeWords
 });
@@ -400,39 +399,6 @@ function containsSecret(text) {
 }
 function assertNothingSecretToWrite(text, what = "a state file") {
   if (containsSecret(text) || containsSecret(text.replace(/[^0-9a-z]/gi, ""))) throw new UpError("INTERNAL", `refusing to write ${what}: it would contain the agent's private key; nothing was written. This is a bug in the skill`);
-}
-function maskSecrets(text, mask = "[agent secret withheld]") {
-  const spans = [];
-  const find2 = (hay, at) => {
-    for (const s of secrets) for (let i = hay.indexOf(s); i !== -1; i = hay.indexOf(s, i + 1)) spans.push(at(i, i + s.length));
-  };
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) find2(lower, (a, b) => [a, b]);
-  else if (containsSecret(text)) return void 0;
-  const index = [];
-  let letters = "";
-  for (let i = 0; i < text.length; i++) if (/[0-9a-z]/i.test(text[i])) {
-    index.push(i);
-    letters += text[i].toLowerCase();
-  }
-  find2(letters, (a, b) => [index[a], index[b - 1] + 1]);
-  spans.sort((x, y) => x[0] - y[0]);
-  let out = "";
-  let pos = 0;
-  for (const [a, b] of spans) {
-    if (b <= pos) continue;
-    if (a >= pos) {
-      out += text.slice(pos, a) + mask;
-      pos = b;
-    } else pos = b;
-  }
-  out += text.slice(pos);
-  try {
-    assertNothingSecretToWrite(out);
-  } catch {
-    return void 0;
-  }
-  return out;
 }
 function guardOutput(text, json2) {
   if (!containsSecret(text)) return text;
@@ -2219,7 +2185,7 @@ var init_signature = __esm({
 
 // src/abi/bundled.ts
 import { existsSync as existsSync4, readdirSync } from "node:fs";
-import { join as join3 } from "node:path";
+import { join as join4 } from "node:path";
 function deployedName(file2) {
   const base = file2.replace(/^ABI-/, "").replace(/\.json$/, "");
   const m = /^(.*)-v(\d+)-(\d+)-(\d+)$/.exec(base);
@@ -2229,9 +2195,9 @@ function deployedName(file2) {
 function bundledCatalog() {
   if (catalogCache) return catalogCache;
   const map = /* @__PURE__ */ new Map();
-  const dir = join3(assetsDir(), "abis");
+  const dir = join4(assetsDir(), "abis");
   for (const group of ["lsp", "reference", "deployed"]) {
-    const d = join3(dir, group);
+    const d = join4(dir, group);
     if (!existsSync4(d)) continue;
     for (const f of readdirSync(d).filter((x) => x.endsWith(".json")).sort()) {
       if (group === "deployed") {
@@ -3967,9 +3933,9 @@ var init_linux_secret_service = __esm({
 });
 
 // src/signer/linux-systemd-creds.ts
-import { readFile as readFile2, rm as rm2 } from "node:fs/promises";
+import { readFile as readFile3, rm as rm3 } from "node:fs/promises";
 import { existsSync as existsSync8 } from "node:fs";
-import { join as join4 } from "node:path";
+import { join as join5 } from "node:path";
 import { randomBytes as randomBytes2 } from "node:crypto";
 function credentialName(id) {
   return `up-signer-${id}`;
@@ -4036,7 +4002,7 @@ var init_linux_systemd_creds = __esm({
         return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
       }
       file(id) {
-        return join4(this.dirFn(), `${id}.cred`);
+        return join5(this.dirFn(), `${id}.cred`);
       }
       async storeSecret(id, privateKey) {
         this.assertPlatform();
@@ -4052,7 +4018,7 @@ var init_linux_systemd_creds = __esm({
         const f = this.file(id);
         let blob;
         try {
-          blob = await readFile2(f);
+          blob = await readFile3(f);
         } catch (e) {
           if (e.code === "ENOENT") {
             throw new UpError("NO_SIGNER", `no systemd credential for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its systemd credential file") });
@@ -4064,7 +4030,7 @@ var init_linux_systemd_creds = __esm({
         return r.stdout.toString("utf8").trim();
       }
       async deleteSecret(id) {
-        await rm2(this.file(id), { force: true });
+        await rm3(this.file(id), { force: true });
       }
       async hasSecret(id) {
         return existsSync8(this.file(id));
@@ -4281,9 +4247,9 @@ var init_memory = __esm({
 });
 
 // src/signer/protected-file.ts
-import { lstat as lstat2, readFile as readFile3, rm as rm3, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import { lstat as lstat2, readFile as readFile4, rm as rm4, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
 import { existsSync as existsSync10 } from "node:fs";
-import { join as join5 } from "node:path";
+import { join as join6 } from "node:path";
 var PROTECTED_FILE_WARNING, ProtectedFileBackend;
 var init_protected_file = __esm({
   "src/signer/protected-file.ts"() {
@@ -4341,7 +4307,7 @@ var init_protected_file = __esm({
         return probeResult(this, level, true, `0600 key file — ${PROTECTED_FILE_WARNING}`);
       }
       file(id) {
-        return join5(this.dirFn(), `${id}.key`);
+        return join6(this.dirFn(), `${id}.key`);
       }
       async storeSecret(id, privateKey) {
         const dir = this.dirFn();
@@ -4375,7 +4341,7 @@ var init_protected_file = __esm({
             throw new UpError("SIGNER_LOCKED", "the key file is owned by another user; refusing to use it", { hint: `check the owner of ${f}` });
           }
         }
-        const raw = (await readFile3(f, "utf8")).trim();
+        const raw = (await readFile4(f, "utf8")).trim();
         if (!/^(0x)?[0-9a-fA-F]{64}$/.test(raw)) throw new UpError("SIGNER_LOCKED", `the key file for ${id} is malformed`, { hint: "the file was modified; do not sign with it — run: up key backend" });
         return raw;
       }
@@ -4387,7 +4353,7 @@ var init_protected_file = __esm({
         } catch (e) {
           if (e.code === "ENOENT") return;
         }
-        await rm3(f, { force: true });
+        await rm4(f, { force: true });
       }
       async hasSecret(id) {
         return existsSync10(this.file(id));
@@ -4441,9 +4407,9 @@ var init_remote_signer = __esm({
 });
 
 // src/signer/windows-dpapi.ts
-import { readFile as readFile4, rm as rm4 } from "node:fs/promises";
+import { readFile as readFile5, rm as rm5 } from "node:fs/promises";
 import { existsSync as existsSync11, readFileSync as readFileSync6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { join as join7 } from "node:path";
 import { randomBytes as randomBytes3 } from "node:crypto";
 function powershellArgs(script) {
   return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
@@ -4573,7 +4539,7 @@ var init_windows_dpapi = __esm({
         return probeResult(this, level, true, "DPAPI CurrentUser protect/unprotect works for this Windows logon");
       }
       file(id) {
-        return join6(this.dirFn(), `${id}.dpapi`);
+        return join7(this.dirFn(), `${id}.dpapi`);
       }
       async storeSecret(id, privateKey) {
         await this.assertPlatform();
@@ -4589,7 +4555,7 @@ var init_windows_dpapi = __esm({
         await this.assertPlatform();
         let blob;
         try {
-          blob = (await readFile4(this.file(id), "utf8")).trim();
+          blob = (await readFile5(this.file(id), "utf8")).trim();
         } catch (e) {
           if (e.code === "ENOENT") {
             throw new UpError("NO_SIGNER", `no DPAPI blob for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its DPAPI blob file") });
@@ -4602,7 +4568,7 @@ var init_windows_dpapi = __esm({
         return out;
       }
       async deleteSecret(id) {
-        await rm4(this.file(id), { force: true });
+        await rm5(this.file(id), { force: true });
       }
       async hasSecret(id) {
         return existsSync11(this.file(id));
@@ -4899,10 +4865,10 @@ var init_signer = __esm({
 });
 
 // src/core/lock.ts
-import { link as link2, mkdir as mkdir2, open as open2, readFile as readFile5, rename as rename2, stat as stat3, unlink, utimes, writeFile as writeFile3 } from "node:fs/promises";
+import { link as link2, mkdir as mkdir2, open as open2, readFile as readFile6, rename as rename2, stat as stat3, unlink, utimes, writeFile as writeFile3 } from "node:fs/promises";
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { hostname } from "node:os";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -4939,7 +4905,7 @@ async function createExclusive(file2, content) {
 }
 async function inspect(file2) {
   try {
-    const raw = await readFile5(file2, "utf8");
+    const raw = await readFile6(file2, "utf8");
     const st = await stat3(file2);
     let o = {};
     try {
@@ -4988,7 +4954,7 @@ async function clearAbandoned(breaker, seen) {
   } catch {
     return;
   }
-  const got = await readFile5(moved, "utf8").catch(() => void 0);
+  const got = await readFile6(moved, "utf8").catch(() => void 0);
   if (got !== seen.raw) await link2(moved, breaker).catch(() => {
   });
   await unlink(moved).catch(() => {
@@ -5013,9 +4979,9 @@ async function underBreaker(file2, fn) {
   }
 }
 async function withLock(home, name, fn) {
-  const dir = join8(home, "locks");
+  const dir = join9(home, "locks");
   await mkdir2(dir, { recursive: true, mode: 448 });
-  const file2 = join8(dir, `${name}.lock`);
+  const file2 = join9(dir, `${name}.lock`);
   const token = randomBytes4(16).toString("hex");
   const record = () => JSON.stringify({ pid: process.pid, host: HOST, token, at: Date.now() });
   const started = Date.now();
@@ -5216,13 +5182,13 @@ __export(profile_record_exports, {
   updateProfileRecord: () => updateProfileRecord,
   writeProfileRecord: () => writeProfileRecord
 });
-import { readFile as readFile6 } from "node:fs/promises";
+import { readFile as readFile7 } from "node:fs/promises";
 import { getAddress as getAddress9, isAddress as isAddress6 } from "./vendor-viem.mjs";
 async function readProfileRecord(home, profile) {
   const file2 = paths.profile(home, profile);
   let text;
   try {
-    text = await readFile6(file2, "utf8");
+    text = await readFile7(file2, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return {};
     throw new UpError("INTERNAL", `cannot read the profile record ${file2} (${e.code ?? "error"}); nothing was changed`, { hint: `fix its permissions; ${REPAIR_HINT}` });
@@ -8041,7 +8007,7 @@ __export(media_exports, {
   writeMediaFile: () => writeMediaFile
 });
 import { randomBytes as randomBytes7 } from "node:crypto";
-import { join as join13 } from "node:path";
+import { join as join14 } from "node:path";
 function slug(s) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "image";
 }
@@ -8052,7 +8018,7 @@ async function writeMediaFile(home, nameHint, bytes, ext, mimeType, description)
   const dir = paths.media(home);
   await ensureDir(dir, 448);
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
-  const file2 = join13(dir, `${slug(nameHint)}-${stamp}-${randomBytes7(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
+  const file2 = join14(dir, `${slug(nameHint)}-${stamp}-${randomBytes7(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
   await writeFileAtomic(file2, bytes, 384);
   return { path: file2, mimeType, description };
 }
@@ -8071,11 +8037,67 @@ init_policy();
 import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
 import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
 import { createHash } from "node:crypto";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
+
+// src/x402/suspension.ts
+var suspension_exports = {};
+__export(suspension_exports, {
+  liftX402Suspension: () => liftX402Suspension,
+  suspendX402: () => suspendX402,
+  suspensionFile: () => suspensionFile,
+  x402Suspension: () => x402Suspension
+});
+init_home();
+import { readFile as readFile2, rm as rm2 } from "node:fs/promises";
+import { join as join3 } from "node:path";
+var suspensionFile = (home) => join3(home, "x402", "suspended.json");
+async function x402Suspension(home) {
+  let text;
+  try {
+    text = await readFile2(suspensionFile(home), "utf8");
+  } catch (e) {
+    if (e.code === "ENOENT") return void 0;
+    return { code: "AGENT_SECRET_IN_PAID_CONTENT", unreadable: true };
+  }
+  let v;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    v = void 0;
+  }
+  if (!isJsonObject(v)) return { code: "AGENT_SECRET_IN_PAID_CONTENT", unreadable: true };
+  const str = (k) => typeof v[k] === "string" ? { [k]: v[k] } : {};
+  return {
+    code: "AGENT_SECRET_IN_PAID_CONTENT",
+    ...str("at"),
+    ...Number.isSafeInteger(v.chainId) ? { chainId: v.chainId } : {},
+    ...str("origin"),
+    ...str("controller"),
+    ...str("nonce")
+  };
+}
+async function suspendX402(home, entry) {
+  const base = { code: "AGENT_SECRET_IN_PAID_CONTENT", at: (/* @__PURE__ */ new Date()).toISOString(), chainId: entry.chainId, controller: entry.controller };
+  for (const write of [
+    () => writeJson(suspensionFile(home), { ...base, origin: entry.origin, nonce: entry.nonce }),
+    () => writeJson(suspensionFile(home), base),
+    () => writeFileAtomic(suspensionFile(home), "{}\n")
+  ]) {
+    try {
+      await write();
+      return true;
+    } catch {
+    }
+  }
+  return false;
+}
+async function liftX402Suspension(home) {
+  await rm2(suspensionFile(home), { force: true });
+}
 
 // src/version.ts
 var VERSION = true ? "1.1.1" : "0.0.0-dev";
-var SOURCE = true ? "621a882e078d" : "source";
+var SOURCE = true ? "71eeed355652" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8250,7 +8272,7 @@ function checkInstalledScripts(root) {
   const out = { ok: false, checked: 0, modified: [], missing: [], unexpected: [] };
   let manifest;
   try {
-    manifest = JSON.parse(readFileSync8(join7(root, "scripts", "BUILD.json"), "utf8"));
+    manifest = JSON.parse(readFileSync8(join8(root, "scripts", "BUILD.json"), "utf8"));
   } catch (e) {
     out.error = `cannot read scripts/BUILD.json (${e.code ?? "invalid JSON"})`;
     return out;
@@ -8260,7 +8282,7 @@ function checkInstalledScripts(root) {
     out.checked++;
     let buf;
     try {
-      buf = readFileSync8(join7(root, ...rel.split("/")));
+      buf = readFileSync8(join8(root, ...rel.split("/")));
     } catch {
       out.missing.push(rel);
       continue;
@@ -8271,12 +8293,12 @@ function checkInstalledScripts(root) {
   const walk = (dir, prefix) => {
     for (const n of readdirSync2(dir, { withFileTypes: true })) {
       const rel = `${prefix}${n.name}`;
-      if (n.isDirectory()) walk(join7(dir, n.name), `${rel}/`);
+      if (n.isDirectory()) walk(join8(dir, n.name), `${rel}/`);
       else if (/\.(m?js|cjs|ts|json)$/i.test(n.name) && rel !== "scripts/BUILD.json" && !(rel in files)) out.unexpected.push(rel);
     }
   };
   try {
-    walk(join7(root, "scripts"), "scripts/");
+    walk(join8(root, "scripts"), "scripts/");
   } catch {
   }
   out.ok = out.checked > 0 && !out.modified.length && !out.missing.length && !out.unexpected.length;
@@ -8484,7 +8506,7 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.',
+  description: `Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.`,
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
@@ -8493,10 +8515,19 @@ defineVerb({
       const v = p[field];
       if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
     }
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
-    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
+    const suspended = await x402Suspension(ctx.home);
+    const lifts = suspended && {
+      since: suspended.at ?? "unknown",
+      ...suspended.chainId && { chainId: suspended.chainId },
+      ...suspended.controller && { leakedController: suspended.controller },
+      note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile."
+    };
+    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p, ...lifts && { liftsX402Suspension: lifts } } });
+    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...lifts && { liftsX402Suspension: lifts } } };
     await savePolicy(ctx.home, p);
-    return { data: p, text: "policy saved" };
+    if (!suspended) return { data: p, text: "policy saved" };
+    await liftX402Suspension(ctx.home);
+    return { data: { ...p, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
   }
 });
 defineVerb({
@@ -8674,8 +8705,8 @@ init_secret_guard();
 init_errors();
 init_home();
 init_verbs();
-import { open as open3, rm as rm5, stat as stat4 } from "node:fs/promises";
-import { join as join10 } from "node:path";
+import { open as open3, rm as rm6, stat as stat4 } from "node:fs/promises";
+import { join as join11 } from "node:path";
 import { getAddress as getAddress12, isAddress as isAddress9 } from "./vendor-viem.mjs";
 import { existsSync as existsSync14 } from "node:fs";
 
@@ -8855,11 +8886,11 @@ __export(inventory_exports, {
   recordKey: () => recordKey
 });
 init_home();
-import { readFile as readFile7 } from "node:fs/promises";
-import { join as join9 } from "node:path";
+import { readFile as readFile8 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 import { getAddress as getAddress11, isAddress as isAddress8 } from "./vendor-viem.mjs";
 function inventoryFile(home) {
-  return join9(paths.keys(home), "inventory.jsonl");
+  return join10(paths.keys(home), "inventory.jsonl");
 }
 async function recordKey(home, entry) {
   const line = { address: getAddress11(entry.address), backend: entry.backend, createdAt: entry.createdAt ?? (/* @__PURE__ */ new Date()).toISOString(), ...entry.note ? { note: entry.note } : {}, ...entry.notStored ? { notStored: true } : {} };
@@ -8882,7 +8913,7 @@ function recordsIn(line) {
 async function readInventory(home) {
   let text = "";
   try {
-    text = await readFile7(inventoryFile(home), "utf8");
+    text = await readFile8(inventoryFile(home), "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return [];
     throw e;
@@ -9005,7 +9036,7 @@ async function decryptKeystoreV3(input, passphrase) {
 // src/signer/verbs.ts
 init_home();
 function candidatesFile(home) {
-  return join10(paths.keys(home), "candidates.json");
+  return join11(paths.keys(home), "candidates.json");
 }
 async function readCandidatesRaw(home) {
   const f = candidatesFile(home);
@@ -9079,7 +9110,7 @@ var LOCK_STALE_MS = 12e4;
 async function withKeyLock(home, fn) {
   const dir = paths.keys(home);
   await ensureDir(dir, 448);
-  const lock = join10(dir, ".lifecycle.lock");
+  const lock = join11(dir, ".lifecycle.lock");
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (; ; ) {
     try {
@@ -9092,7 +9123,7 @@ async function withKeyLock(home, fn) {
       if (e.code !== "EEXIST") throw e;
       const st = await stat4(lock).catch(() => null);
       if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-        await rm5(lock, { force: true });
+        await rm6(lock, { force: true });
         continue;
       }
       if (Date.now() > deadline) {
@@ -9104,7 +9135,7 @@ async function withKeyLock(home, fn) {
   try {
     return await fn();
   } finally {
-    await rm5(lock, { force: true });
+    await rm6(lock, { force: true });
   }
 }
 async function freshConfig(ctx) {
@@ -10662,7 +10693,7 @@ init_assets();
 init_transport();
 init_secret_guard();
 import { readFileSync as readFileSync10, existsSync as existsSync15 } from "node:fs";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 import { encodeFunctionData as encodeFunctionData10, formatEther as formatEther3, getAddress as getAddress22, isAddress as isAddress13, parseAbiItem as parseAbiItem2, parseUnits, toFunctionSignature, zeroAddress as zeroAddress4 } from "./vendor-viem.mjs";
 function parseValue(v) {
   if (v === void 0 || v === null || v === "") return 0n;
@@ -10713,7 +10744,7 @@ function loadAbi(spec) {
   }
   const base = s.replace(/\.json$/i, "");
   for (const dir of ["lsp", "reference", "deployed"]) {
-    const f = join11(assetsDir(), "abis", dir, `${base}.json`);
+    const f = join12(assetsDir(), "abis", dir, `${base}.json`);
     if (existsSync15(f)) {
       const j = JSON.parse(readFileSync10(f, "utf8"));
       return { abi: Array.isArray(j) ? j : j.abi, source: `bundled:${dir}/${base}` };
@@ -11168,9 +11199,9 @@ __export(authorize_store_exports, {
 });
 init_home();
 import { keccak256 as keccak25614, toBytes as toBytes4 } from "./vendor-viem.mjs";
-import { join as join12 } from "node:path";
+import { join as join13 } from "node:path";
 var MAX_SAVED = 20;
-var authorizeRequestsFile = (home) => join12(home, "authorize-requests.json");
+var authorizeRequestsFile = (home) => join13(home, "authorize-requests.json");
 async function savedAuthorizeRequests(home) {
   const f = await readJson(authorizeRequestsFile(home), {});
   return Array.isArray(f.requests) ? f.requests.filter((r) => r && typeof r.url === "string" && typeof r.controller === "string") : [];
@@ -11208,7 +11239,7 @@ init_multichain();
 init_errors();
 init_json();
 init_safe_fetch();
-import { readFile as readFile8, stat as stat5 } from "node:fs/promises";
+import { readFile as readFile9, stat as stat5 } from "node:fs/promises";
 import { basename as basename2, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
 import { getAddress as getAddress26 } from "./vendor-viem.mjs";
 
@@ -11738,7 +11769,7 @@ async function readSource(input, what, opts) {
   assertNotKeyMaterialPath(file2, "a picture");
   if (st.size > MAX_FILE_BYTES) throw tooBig(st.size);
   if (st.size === 0) throw new UpError("BAD_ARGS", `${s} is empty`);
-  return { bytes: new Uint8Array(await readFile8(file2)), source: "file", display: basename2(file2) };
+  return { bytes: new Uint8Array(await readFile9(file2)), source: "file", display: basename2(file2) };
 }
 async function loadFile(input, field, opts) {
   const r = await readSource(input, FIELD_LABEL[field], opts);
@@ -13847,7 +13878,7 @@ defineVerb({
   group: "x402",
   risk: "write",
   summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
-  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase is masked (or withheld as a failed delivery) and the result carries securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase (also in pieces) is withheld entirely as a failed delivery with securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. x402 pay is then suspended (POLICY_DENIED, details.reason X402_SUSPENDED, also with --approval) until the human approves up policy set after replacing the key. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.",
   params: [
     { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
     { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
@@ -18359,7 +18390,7 @@ init_verbs();
 init_errors();
 init_assets();
 import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync11 } from "node:fs";
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 
 // src/knowledge/standards.ts
 var LIPS = "https://github.com/lukso-network/LIPs/blob/main/LSPs";
@@ -18408,7 +18439,7 @@ function findStandards(filter) {
 
 // src/knowledge/verbs.ts
 function referencesDir() {
-  return join14(skillDir(), "references");
+  return join15(skillDir(), "references");
 }
 function describe(text) {
   const lines = text.split(/\r?\n/);
@@ -18428,7 +18459,7 @@ function listDocTopics() {
   const dir = referencesDir();
   if (!existsSync16(dir)) return [];
   return readdirSync3(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".md")).map((d) => {
-    const text = readFileSync11(join14(dir, d.name), "utf8");
+    const text = readFileSync11(join15(dir, d.name), "utf8");
     return { topic: d.name.slice(0, -3), file: `references/${d.name}`, ...describe(text), lines: text.split(/\r?\n/).length };
   }).sort((a, b) => a.topic.localeCompare(b.topic));
 }
@@ -18449,7 +18480,7 @@ function readDoc(rawTopic) {
       details: { topics: topics.map((d) => d.topic) }
     });
   }
-  return { doc, content: readFileSync11(join14(skillDir(), doc.file), "utf8") };
+  return { doc, content: readFileSync11(join15(skillDir(), doc.file), "utf8") };
 }
 defineVerb({
   name: "docs",
@@ -19029,7 +19060,7 @@ async function runCli(argv) {
 init_verbs();
 import { createInterface } from "node:readline";
 import { readdirSync as readdirSync4, readFileSync as readFileSync12, existsSync as existsSync17 } from "node:fs";
-import { join as join15 } from "node:path";
+import { join as join16 } from "node:path";
 init_lock();
 init_errors();
 init_json();
@@ -19049,17 +19080,17 @@ function send(msg) {
   process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
 }
 function referenceFiles() {
-  const dir = join15(skillDir(), "references");
+  const dir = join16(skillDir(), "references");
   if (!existsSync17(dir)) return [];
   const out = [];
   const walk = (d, prefix) => {
     for (const n of readdirSync4(d, { withFileTypes: true })) {
-      if (n.isDirectory()) walk(join15(d, n.name), `${prefix}${n.name}/`);
-      else if (n.name.endsWith(".md")) out.push({ uri: `up://references/${prefix}${n.name}`, name: `${prefix}${n.name}`, path: join15(d, n.name) });
+      if (n.isDirectory()) walk(join16(d, n.name), `${prefix}${n.name}/`);
+      else if (n.name.endsWith(".md")) out.push({ uri: `up://references/${prefix}${n.name}`, name: `${prefix}${n.name}`, path: join16(d, n.name) });
     }
   };
   walk(dir, "");
-  const skill = join15(skillDir(), "SKILL.md");
+  const skill = join16(skillDir(), "SKILL.md");
   if (existsSync17(skill)) out.unshift({ uri: "up://SKILL.md", name: "SKILL.md", path: skill });
   return out;
 }
@@ -19235,6 +19266,7 @@ export {
   lsp26_exports as $s36,
   assets_exports2 as $s37,
   safe_fetch_exports as $s38,
+  suspension_exports as $s39,
   read_exports as $s4,
   signature_exports as $s5,
   password_exports as $s6,

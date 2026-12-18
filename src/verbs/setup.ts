@@ -8,6 +8,7 @@ import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import { ensureDir } from "../core/home.ts";
 import { loadPolicy, savePolicy, DEFAULT_POLICY } from "../core/policy.ts";
+import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
 import { VERSION, SOURCE } from "../version.ts";
 import { addChain, findRpcs, refreshRegistry } from "../chain/discovery.ts";
 import { LSP } from "../chain/registry.ts";
@@ -293,7 +294,7 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.",
+  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.",
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
@@ -302,10 +303,17 @@ defineVerb({
       const v = p[field];
       if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
     }
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
-    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
+    // A suspended x402 pay (the agent's key appeared in paid content) is lifted only here, by the human's approval,
+    // which is always required for policy set. The confirmation shows it; it holds no origin or nonce (audit log).
+    const suspended = await x402Suspension(ctx.home);
+    const lifts = suspended && { since: suspended.at ?? "unknown", ...(suspended.chainId && { chainId: suspended.chainId }), ...(suspended.controller && { leakedController: suspended.controller }),
+      note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile." };
+    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p, ...(lifts && { liftsX402Suspension: lifts }) } });
+    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...(lifts && { liftsX402Suspension: lifts }) } };
     await savePolicy(ctx.home, p);
-    return { data: p, text: "policy saved" };
+    if (!suspended) return { data: p, text: "policy saved" };
+    await liftX402Suspension(ctx.home);
+    return { data: { ...p, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
   },
 });
 

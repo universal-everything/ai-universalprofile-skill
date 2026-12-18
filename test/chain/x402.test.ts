@@ -15,9 +15,12 @@ import { UpError } from "../../src/core/errors.ts";
 import { renderError, renderResult } from "../../src/core/output.ts";
 import type { VerbContext, VerbResult } from "../../src/core/types.ts";
 import { pay, status } from "../../src/x402/run.ts";
+import { suspendX402, suspensionFile } from "../../src/x402/suspension.ts";
+import { getVerb } from "../../src/core/verbs.ts";
 import { usdc } from "../../src/x402/protocol.ts";
 import { isValidSignature1271 } from "../../src/lsp/verbs-sign.ts";
 import "../../src/x402/verbs.ts";
+import "../../src/verbs/setup.ts";
 
 let h: Harness;
 const agent = testSigner();
@@ -556,64 +559,128 @@ it("keeps requiring the human after a failed delivery, even when the payment set
   expect(f.sign).toHaveBeenCalledOnce();
 });
 
-it("masks the agent's key in paid content, warns of a compromise and never lets it reach the result, output, audit log or disk (review L2)", async () => {
-  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
-  const seller = (body: string) => async (_url: string, payment?: string) => {
+it("withholds paid content that trips the key guard at all, warns of a compromise and never lets it reach the result, output, audit log or disk (review L2)", async () => {
+  const key = "0x" + "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
+  const hex = key.slice(2);
+  const fragments = [hex.slice(0, 16), hex.slice(16, 32), hex.slice(32, 48), hex.slice(48)];
+  // nothing anywhere may hold the key or passphrase, also not spread over separators, nor a near-complete piece of it
+  const clean = (text: string) => {
+    expect(() => assertNothingSecretToWrite(text)).not.toThrow();
+    for (const part of [...fragments, hex.slice(0, 60), "correcthorse", "batterystaple", "intro", "outro"]) expect(text.toLowerCase()).not.toContain(part);
+  };
+  const cases: [string, boolean][] = [
+    // fragments (no --save and --save), a near-complete prefix next to a spread copy, the passphrase spread, verbatim
+    [`intro ${fragments.join(" ")} outro`, false],
+    [`intro ${fragments.join("\n")} outro`, true],
+    [`intro ${hex.slice(0, 60)} ${hex.slice(0, 32)} ${hex.slice(32)} outro`, false],
+    ["intro pass: correct horse battery staple. outro", true],
+    [`intro token: ${key} and ${hex.toUpperCase().split("").join("-")} outro`, true],
+    [`intro token: ${key} outro`, false],
+  ];
+  try {
+    registerSecret(key);
+    registerSecret("correcthorsebatterystaple");
+    for (const [body, save] of cases) {
+      const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+      const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+        .flatMap((e) => e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]);
+      const r = await pay(f.ctx({ yes: true }), save ? { ...f.input, save: true } as unknown as Record<string, string> : f.input, sellerOf(f, body)).catch((e) => e);
+      // a failed delivery (the payment still counts and settles), withheld entirely, with the warning everywhere
+      expect(r).toBeInstanceOf(UpError);
+      expect(r).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { delivery: "storage-error", confirmedOnChain: true, x402Suspended: true,
+        securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT", controller: agent.address } } });
+      expect(r.details).not.toHaveProperty("untrustedBody");
+      expect(r.details).not.toHaveProperty("bodyFile");
+      expect(r.message).toMatch(/^POSSIBLE KEY COMPROMISE.*treat the key .* as leaked.*withheld/i);
+      expect(r.hint).toMatch(/Tell the human now.*up key new-candidate.*up controller remove 0x.*x402 pay is now suspended.*up policy set.*Do not retry automatically/);
+      const shown = [renderError("x402 pay", r, true), renderError("x402 pay", r, false)];
+      expect(shown[1]).toMatch(/POSSIBLE KEY COMPROMISE/);
+      for (const text of shown) clean(text);
+      for (const file of files(f.home)) clean(readFileSync(file, "utf8"));
+      expect(existsSync(join(f.home, "x402", "8453", `${r.details.nonce}.txt`))).toBe(false);
+      const audit = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      expect(audit.at(-1)).toMatchObject({ action: "x402 pay", event: "security-warning", code: "AGENT_SECRET_IN_PAID_CONTENT", chainId: 8453, nonce: r.details.nonce, x402Suspended: true });
+      // the suspension marker: when, which chain, the seller's origin; no path, query, body or secret
+      expect(JSON.parse(readFileSync(suspensionFile(f.home), "utf8"))).toEqual({ code: "AGENT_SECRET_IN_PAID_CONTENT", at: expect.any(String),
+        chainId: 8453, controller: agent.address, origin: "https://api.example.org", nonce: r.details.nonce });
+      expect(f.sign).toHaveBeenCalledOnce();
+    }
+  } finally { clearSecretsForTests(); }
+});
+
+it("suspends x402 pay after AGENT_SECRET_IN_PAID_CONTENT until the human approves up policy set, also against approvals and on other chains", async () => {
+  const limits = { x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" };
+  const f = await fixture(limits);
+  const ledger = join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`);
+  const quote = await f.quote(); // taken before the suspension
+  try {
+    registerSecret("correcthorsebatterystaple");
+    await expect(pay(f.ctx({ yes: true }), f.input, sellerOf(f, "correct-horse-battery-staple"))).rejects.toMatchObject({ code: "X402_DELIVERY_FAILED" });
+  } finally { clearSecretsForTests(); }
+  const spent = readFileSync(ledger, "utf8");
+  const get = vi.fn(sellerOf(f, "ok"));
+  const suspended = { code: "POLICY_DENIED", message: /^x402 payments are suspended: .*from https:\/\/api\.example\.org \(chain 8453\).*likely leaked/,
+    hint: /Tell the human now.*up key new-candidate.*up controller remove 0x.*approving up policy set.*--approval on x402 pay do not lift it/,
+    details: { reason: "X402_SUSPENDED", suspended: { code: "AGENT_SECRET_IN_PAID_CONTENT", chainId: 8453, origin: "https://api.example.org", controller: agent.address } } };
+  // inside the limits, another resource, with the human's approval and quote, a preview, another chain: all refused, no request
+  for (const [flags, input] of [
+    [{ yes: true }, { ...f.input, url: "https://other.example.org/thing" }],
+    [approved, { ...f.input, quote }],
+    [preview, f.input],
+    [approved, { ...f.input, chain: "base-sepolia" }],
+  ] as const) await expect(pay(f.ctx(flags), input, get)).rejects.toMatchObject(suspended);
+  expect(get).not.toHaveBeenCalled();
+  expect(f.sign).toHaveBeenCalledOnce();
+  expect(readFileSync(ledger, "utf8")).toBe(spent);
+  // x402 status keeps working
+  const nonce = JSON.parse(readFileSync(suspensionFile(f.home), "utf8")).nonce;
+  expect((await status(f.ctx(), { chain: "base", nonce })).data).toMatchObject({ delivery: "storage-error" });
+
+  // only an approved policy set lifts it; --yes is not enough and a preview shows what would be lifted
+  const set = getVerb("policy set")!;
+  const policy = { ...DEFAULT_POLICY, ...limits };
+  await expect(set.run(f.ctx({ yes: true }), { policy })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  expect((await set.run(f.ctx({ ...approved, dryRun: true }), { policy })).data).toMatchObject({ dryRun: true,
+    liftsX402Suspension: { since: expect.any(String), chainId: 8453, leakedController: agent.address } });
+  expect(existsSync(suspensionFile(f.home))).toBe(true);
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject(suspended);
+  const lifted = await set.run(f.ctx({ approval: "I replaced the key, resume x402" }), { policy });
+  expect(lifted).toMatchObject({ data: { x402SuspensionLifted: true, ...limits }, text: /suspension is lifted/ });
+  expect(existsSync(suspensionFile(f.home))).toBe(false);
+  // the audit line of the approval shows what was lifted, without the seller's origin or the nonce
+  const line = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").at(-1)!;
+  expect(JSON.parse(line)).toMatchObject({ decision: "approval", action: "policy set", liftsX402Suspension: { chainId: 8453 } });
+  expect(line).not.toContain("example.org");
+  expect(line).not.toContain(nonce);
+  // resumed: the earlier failed delivery still needs the human, as before the suspension
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", details: { previous: nonce } });
+  await expect(pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, get)).resolves.toMatchObject({ data: { untrustedBody: "ok" } });
+  expect(f.sign).toHaveBeenCalledTimes(2);
+});
+
+it("fails closed on an unreadable suspension marker and when the marker cannot hold the seller's origin", async () => {
+  const f = await fixture();
+  mkdirSync(join(f.home, "x402"), { recursive: true });
+  writeFileSync(suspensionFile(f.home), "not json");
+  await expect(pay(f.ctx(preview), f.input, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED",
+    message: /suspended: paid content earlier/, details: { reason: "X402_SUSPENDED", suspended: { unreadable: true } } });
+  const lifted = await getVerb("policy set")!.run(f.ctx(approved), { policy: DEFAULT_POLICY });
+  expect(lifted.data).toMatchObject({ x402SuspensionLifted: true });
+  expect(existsSync(suspensionFile(f.home))).toBe(false);
+  await expect(f.quote()).resolves.toBeTruthy();
+  // an origin that would trip the guard itself is left out of the marker; the marker is still written
+  try {
+    registerSecret("exampleorgsecret");
+    expect(await suspendX402(f.home, { chainId: 8453, origin: "https://example.org.secret", controller: agent.address, nonce: "0x01" })).toBe(true);
+  } finally { clearSecretsForTests(); }
+  expect(JSON.parse(readFileSync(suspensionFile(f.home), "utf8"))).toEqual({ code: "AGENT_SECRET_IN_PAID_CONTENT", at: expect.any(String), chainId: 8453, controller: agent.address });
+  await expect(pay(f.ctx({ yes: true }), f.input, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED", details: { reason: "X402_SUSPENDED" } });
+});
+
+function sellerOf(f: { receipt(nonce: Hex): void }, body: string) {
+  return async (_url: string, payment?: string) => {
     if (!payment) return challenge();
     f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
     return { status: 200, body, response: encode({ success: true, network: terms.network, transaction: tx }) };
   };
-  const saveArgs = { ...f.input, save: true } as unknown as Record<string, string>;
-  const key = "0x" + "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
-  const hex = key.slice(2);
-  const fragments = [hex.slice(0, 16), hex.slice(16, 32), hex.slice(32, 48), hex.slice(48)];
-  // nothing anywhere may hold the key or passphrase, also not spread over separators
-  const clean = (text: string) => {
-    expect(() => assertNothingSecretToWrite(text)).not.toThrow();
-    for (const part of [...fragments, "correcthorse", "batterystaple"]) expect(text.toLowerCase()).not.toContain(part);
-  };
-  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
-    .flatMap((e) => e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]);
-  const everything = (r: unknown) => {
-    const shown = r instanceof UpError ? [renderError("x402 pay", r, true), renderError("x402 pay", r, false)]
-      : [renderResult("x402 pay", r as VerbResult, true), renderResult("x402 pay", r as VerbResult, false)];
-    for (const text of shown) clean(text);
-    for (const file of files(f.home)) clean(readFileSync(file, "utf8"));
-    return shown.join("\n");
-  };
-  try {
-    registerSecret(key);
-    registerSecret("correcthorsebatterystaple");
-    const audit = () => readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    // no --save, fragments: delivered with every match masked, the rest intact, and the warning in data and text
-    const spread = `intro ${fragments.join(" ")} middle ${hex.toUpperCase().split("").join("-")} pass: correct horse battery staple. outro`;
-    const inline = await pay(f.ctx({ yes: true }), f.input, seller(spread));
-    expect(inline.data).toMatchObject({ settled: true, delivery: "delivered", securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT", controller: agent.address } });
-    expect((inline.data as { untrustedBody: string }).untrustedBody).toBe("intro [agent secret withheld] middle [agent secret withheld] pass: [agent secret withheld]. outro");
-    expect(inline.warnings[0]).toMatch(/^POSSIBLE KEY COMPROMISE.*treat the key .* as leaked.*Tell the human now.*up key new-candidate.*up controller remove 0x/i);
-    expect(everything(inline)).toMatch(/⚠️ {2}POSSIBLE KEY COMPROMISE/);
-    const inlineNonce = (inline.data as { nonce: string }).nonce;
-    expect(audit().at(-1)).toMatchObject({ action: "x402 pay", event: "security-warning", code: "AGENT_SECRET_IN_PAID_CONTENT", chainId: 8453, nonce: inlineNonce });
-    // --save, fragments: only the masked body is written; nothing inline
-    const saved = await pay(f.ctx({ yes: true }), saveArgs, seller(`a ${fragments.join("\n")} b`));
-    expect(saved.data).toMatchObject({ settled: true, delivery: "delivered", securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT" } });
-    expect(saved.data).not.toHaveProperty("untrustedBody");
-    expect(readFileSync((saved.data as { bodyFile: string }).bodyFile, "utf8")).toBe("a [agent secret withheld] b");
-    everything(saved);
-    // verbatim: a failed delivery (the payment still counts and settles), withheld entirely, with the same warning
-    for (const args of [saveArgs, f.input]) {
-      const verbatim = await pay(f.ctx({ yes: true }), args, seller(`token: ${key} and ${hex}`)).catch((e) => e);
-      expect(verbatim).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { delivery: "storage-error", confirmedOnChain: true, securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT" } } });
-      expect(verbatim.message).toMatch(/^POSSIBLE KEY COMPROMISE.*withheld/);
-      expect(verbatim.hint).toMatch(/Tell the human now.*Do not retry automatically/);
-      expect(everything(verbatim)).toMatch(/AGENT_SECRET_IN_PAID_CONTENT/);
-      expect(existsSync(join(f.home, "x402", "8453", `${verbatim.details.nonce}.txt`))).toBe(false);
-      expect(audit().at(-1)).toMatchObject({ event: "security-warning", code: "AGENT_SECRET_IN_PAID_CONTENT", nonce: verbatim.details.nonce });
-      // a re-purchase after the failed delivery needs the human
-      await expect(pay(f.ctx({ yes: true }), f.input, seller("ok"))).rejects.toMatchObject({ code: "POLICY_DENIED" });
-      await pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, seller("ok"));
-    }
-    expect(audit().filter((l) => l.event === "security-warning")).toHaveLength(4);
-  } finally { clearSecretsForTests(); }
-  expect(f.sign).toHaveBeenCalledTimes(6);
-});
+}

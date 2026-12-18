@@ -236,7 +236,7 @@ The skill follows [Semantic Versioning](https://semver.org): a **patch** version
 
 Release history (details in [`CHANGELOG.md`](CHANGELOG.md)):
 
-- **1.1.1** (unreleased): if a seller's paid content ever shows your agent's own key, the key is masked or the content withheld, and your agent warns you that the key must be treated as leaked and replaced.
+- **1.1.1** (unreleased): if a seller's paid content ever shows your agent's own key, the content is withheld, your agent warns you that the key must be treated as leaked and replaced, and it makes no further x402 payments until you approve `up policy set` after replacing the key.
 - **1.1.0** (2026-12-18): your agent can pay for web data with x402 in USDC on Base from its profile, on its own inside a monthly budget and a per-payment maximum you set, and asks you in chat before anything above them; a read-only `x402 status` checks a payment without paying again.
 - **1.0.2** (2026-12-16): security fixes: changing a relayer, RPC, bundler, the default profile or an alias now needs your approval, exported files never overwrite anything, and the skill refuses unknown look-alike commands and reports edited scripts.
 - **1.0.1** (2026-12-04): publishing to `main` now goes through a reviewed pull request with a test check; nothing changes in how the skill works.
