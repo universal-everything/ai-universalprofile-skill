@@ -153,3 +153,33 @@ describe("support", () => {
     mkdirSync(join(home, "x"), { recursive: true });
   });
 });
+
+describe("say names what the code approves", () => {
+  it("a send names the recipient, the amount, the profile, the chain and the relay window; a bundler override names the bundler", async () => {
+    const offer = await issueCode(home, send({ relayValidity: 600, summary: { totalValueFormatted: "0.000000000000000012 LYX" } }));
+    expect(offer.say).toMatch(/send 12 wei to 0x0000…00b2/i);
+    expect(offer.say).toContain("total 0.000000000000000012 LYX");
+    expect(offer.say).toMatch(/as profile 0x0000…00a1/i);
+    expect(offer.say).toContain("relay window 600 s");
+    expect(offer.say).toContain("on chain 42");
+    expect(offer.say).toContain(offer.reply);
+    const call = await issueCode(home, send({ calls: [{ to: OTHER, value: 0n, data: "0xa9059cbb00", operation: 0 }] }));
+    expect(call.say).toMatch(/call function 0xa9059cbb on 0x0000…00c3/i);
+    const cfg = await issueCode(home, send({ kind: "CONFIG", summary: { bundlerOverride: { bundler: "https://bundler.example/" } } }));
+    expect(cfg.say).toMatch(/^This changes which relayer, network endpoint or profile I trust and act for\./);
+    expect(cfg.say).toContain("through bundler https://bundler.example/");
+    expect(cfg.reply).toMatch(/^CONFIG /);
+  });
+});
+
+describe("verb arguments in the digest", () => {
+  it("binds the arguments (e.g. backup import --offline), never approval, yes, dry-run, json, quote or passwords", async () => {
+    const { digestArgs } = await import("../../../src/core/context.ts");
+    const imp = (args: Record<string, unknown>): ConsentRequest => ({ verb: "backup import", risk: "secret", summary: {}, verbArgs: digestArgs(args) });
+    expect(digestOf(imp({ path: "/f.json", offline: true }))).not.toBe(digestOf(imp({ path: "/f.json", offline: false })));
+    expect(digestOf(imp({ path: "/f.json" }))).toBe(digestOf(imp({ path: "/f.json", approval: "KEYSTORE K7M-4QX", yes: true, "dry-run": true, json: true, quote: "1.a", password: "Secret-1!", "password-env": "PW" })));
+    // with arguments the confirmation's display values (gas estimates …) are not bound; without, they are
+    expect(digestOf({ ...imp({ path: "/f.json" }), summary: { gas: "1" } })).toBe(digestOf({ ...imp({ path: "/f.json" }), summary: { gas: "2" } }));
+    expect(digestOf({ verb: "x", risk: "secret", summary: { gas: "1" } })).not.toBe(digestOf({ verb: "x", risk: "secret", summary: { gas: "2" } }));
+  });
+});

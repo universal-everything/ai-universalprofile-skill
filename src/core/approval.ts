@@ -140,16 +140,18 @@ const lowerHex = (s: unknown) => (typeof s === "string" && /^0x[0-9a-fA-F]*$/.te
 
 /**
  * The digest body of a request. Write/admin actions: every resolved call (to, value, data, operation), plus the
- * relay validity duration and the user-operation fee ceiling. Otherwise the request's `body` (normalised
- * arguments, quote fields …). With neither, the confirmation itself (`summary`): the verb then must not put
- * nonces, gas prices or absolute timestamps in it.
+ * relay validity duration and the user-operation fee ceiling. Otherwise the request's `body` (quote fields, the
+ * resulting policy hash …). With neither: target, value and selector, and the confirmation (`summary`) only when
+ * the call carries no CLI/MCP arguments. The verb's normalised arguments (`verbArgs`) are always part of it.
  */
 export function digestBody(req: ConsentRequest): unknown {
   const calls = req.calls?.map((c) => ({ to: lowerHex(c.to), value: c.value, data: lowerHex(c.data), operation: c.operation }));
   return {
     ...(calls?.length ? { calls } : {}),
     ...(req.body !== undefined ? { body: req.body } : {}),
-    ...(!calls?.length && req.body === undefined ? { summary: req.summary, value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector) } : {}),
+    // without calls or a body: the verb's arguments (CLI/MCP) bind the intent, plus what the verb resolved them to;
+    // the confirmation itself only for direct calls without arguments (it may carry display values such as gas)
+    ...(!calls?.length && req.body === undefined ? { value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector), ...(req.verbArgs === undefined ? { summary: req.summary } : {}) } : {}),
     ...(req.relayValidity !== undefined ? { relayValidity: req.relayValidity } : {}),
     ...(req.feeCeiling !== undefined ? { feeCeiling: req.feeCeiling } : {}),
     ...(req.passwordSource !== undefined ? { passwordSource: req.passwordSource } : {}),
@@ -279,11 +281,41 @@ export const KIND_WORDING: Readonly<Record<ApprovalKind, string>> = {
   EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. This cannot be undone.",
 };
 
-function describeAction(req: ConsentRequest): string {
-  if (req.describe) return req.describe;
-  const effect = typeof req.summary?.effect === "string" ? req.summary.effect : typeof req.summary?.action === "string" ? req.summary.action : undefined;
+const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** One call in plain words, from the digested fields (what the code approves). */
+function describeCall(c: { to: string; value: bigint; data: string }, unit: string): string {
+  const parts: string[] = [];
+  if (c.value > 0n) parts.push(`send ${c.value} wei ${unit}`.trim());
+  if (c.data && c.data !== "0x") parts.push(`call function ${c.data.slice(0, 10)}`);
+  return `${parts.length ? parts.join(" and ") : "call"} ${c.value > 0n && !(c.data && c.data !== "0x") ? "to" : "on"} ${short(c.to)}`;
+}
+
+/**
+ * The sentence of what is approved, built from the same request the digest binds: the verb's own sentence, else
+ * every call (recipient, amount, function), else the confirmation's effect or description, always with the profile,
+ * the chain, a relay window and a bundler when they are part of it.
+ */
+export function describeAction(req: ConsentRequest): string {
   const where = req.chainId !== undefined ? ` on chain ${req.chainId}` : "";
-  return effect ? `${effect}${where}` : `run "${req.verb}"${where}`;
+  if (req.describe) return `${req.describe}${req.describe.includes("chain") ? "" : where}`;
+  const s = req.summary ?? {};
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  let what: string;
+  if (req.calls?.length) {
+    const calls = req.calls.slice(0, 3).map((c) => describeCall(c, "")).join("; ");
+    what = `${req.calls.length > 1 ? `do ${req.calls.length} calls: ` : ""}${calls}${req.calls.length > 3 ? `; and ${req.calls.length - 3} more` : ""}`;
+  } else {
+    what = str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.target ? `${req.value && req.value > 0n ? `send ${req.value} wei to` : "act on"} ${short(req.target)}` : `run "${req.verb}"`);
+  }
+  const total = str(s.totalValueFormatted);
+  const extras = [
+    total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : undefined,
+    req.profile ? `as profile ${short(req.profile)}` : undefined,
+    req.relayValidity !== undefined ? `relay window ${req.relayValidity === "unlimited" ? "unlimited" : `${req.relayValidity} s`}` : undefined,
+    typeof (s.bundlerOverride as { bundler?: unknown } | undefined)?.bundler === "string" ? `through bundler ${(s.bundlerOverride as { bundler: string }).bundler}` : undefined,
+  ].filter(Boolean);
+  return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
 }
 
 function sayFor(req: ConsentRequest, kind: ApprovalKind, reply: string, password?: string): string {
@@ -509,7 +541,8 @@ async function auditDecision(home: string, d: Decision, req: ConsentRequest): Pr
   await ensureDir(home);
   // decision is policy, code or host; never a code, a password or free text (a verb with an audit summary,
   // x402 pay, keeps its resource URL out of the log)
-  const line = toJson({ at: new Date().toISOString(), decision: d.via, kind: d.kind, digest: d.digest, action: req.verb, risk: req.risk, chainId: req.chainId, ...(req.auditSummary ?? req.summary) }, false) + "\n";
+  // the decision fields come last, so no summary field can overwrite them
+  const line = toJson({ at: new Date().toISOString(), ...(req.auditSummary ?? req.summary), action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
   assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths.audit(home), line, { mode: 0o600 });
 }

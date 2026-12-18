@@ -394,9 +394,7 @@ describe("2.0.0 verb-table guard: approval kinds and codes", () => {
       for (const args of [{ approval: "yes, the human confirmed this" }, { yes: true, approval: "ok" }]) {
         const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "up_" + v.name.replace(/[ -]/g, "_"), arguments: args } });
         expect(res.result.isError, v.name).toBe(true);
-        // a verb with required arguments stops at those first (an argument error before consent)
-        expect(["APPROVAL_CODE_REQUIRED", "BAD_ARGS"], v.name).toContain(res.result.structuredContent.error.code);
-        if (!v.params.some((p) => p.required)) expect(res.result.structuredContent.error.code, v.name).toBe("APPROVAL_CODE_REQUIRED");
+        expect(res.result.structuredContent.error.code, v.name).toBe("APPROVAL_CODE_REQUIRED");
       }
     }
     let printed = "";

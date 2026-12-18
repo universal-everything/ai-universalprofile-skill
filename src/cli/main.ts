@@ -81,9 +81,9 @@ export async function runCli(argv: string[]): Promise<number> {
       if (p.type === "string[]") raw[p.name] = rest.slice(i);
       else if (rest[i] !== undefined) raw[p.name] = rest[i];
     });
+    // free text never approves anything (2.0.0): refused before the arguments are read or the verb runs, on every verb
+    if (raw.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);
-    // free text never approves anything (2.0.0): refused before the verb runs, on every verb
-    if (args.approval !== undefined) (await import("../core/approval.ts")).parseApproval(args.approval);
     const ctx = createContext({
       flags: { json, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile },
       approval: args.approval, // handed unread to the decision (src/core/approval.ts)
@@ -97,13 +97,15 @@ export async function runCli(argv: string[]): Promise<number> {
           return verb.run(ctx, args);
         });
     const result = withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
-    process.stdout.write(guardOutput(renderResult(verb.name, result, json), json) + "\n");
-    flushAfterOutput();
+    const out = guardOutput(renderResult(verb.name, result, json), json);
+    process.stdout.write(out + "\n");
+    flushAfterOutput(out);
     return 0;
   } catch (e) {
     const err = asUpError(e);
-    process.stdout.write(guardOutput(renderError(verb.name, err, json), json) + "\n");
-    flushAfterOutput();
+    const out = guardOutput(renderError(verb.name, err, json), json);
+    process.stdout.write(out + "\n");
+    flushAfterOutput(out);
     return err.code === "BAD_ARGS" ? 2 : 1;
   }
 }

@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint adcb6055e088 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint a436cf066951 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -277,7 +277,9 @@ function digestBody(req) {
   return {
     ...calls?.length ? { calls } : {},
     ...req.body !== void 0 ? { body: req.body } : {},
-    ...!calls?.length && req.body === void 0 ? { summary: req.summary, value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector) } : {},
+    // without calls or a body: the verb's arguments (CLI/MCP) bind the intent, plus what the verb resolved them to;
+    // the confirmation itself only for direct calls without arguments (it may carry display values such as gas)
+    ...!calls?.length && req.body === void 0 ? { value: req.value, target: lowerHex(req.target), selector: lowerHex(req.selector), ...req.verbArgs === void 0 ? { summary: req.summary } : {} } : {},
     ...req.relayValidity !== void 0 ? { relayValidity: req.relayValidity } : {},
     ...req.feeCeiling !== void 0 ? { feeCeiling: req.feeCeiling } : {},
     ...req.passwordSource !== void 0 ? { passwordSource: req.passwordSource } : {},
@@ -345,11 +347,33 @@ var KIND_WORDING = {
   KEYSTORE: "This changes my keys or where they are stored.",
   EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. This cannot be undone."
 };
+var short = (a) => /^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+function describeCall(c, unit) {
+  const parts = [];
+  if (c.value > 0n) parts.push(`send ${c.value} wei ${unit}`.trim());
+  if (c.data && c.data !== "0x") parts.push(`call function ${c.data.slice(0, 10)}`);
+  return `${parts.length ? parts.join(" and ") : "call"} ${c.value > 0n && !(c.data && c.data !== "0x") ? "to" : "on"} ${short(c.to)}`;
+}
 function describeAction(req) {
-  if (req.describe) return req.describe;
-  const effect = typeof req.summary?.effect === "string" ? req.summary.effect : typeof req.summary?.action === "string" ? req.summary.action : void 0;
   const where = req.chainId !== void 0 ? ` on chain ${req.chainId}` : "";
-  return effect ? `${effect}${where}` : `run "${req.verb}"${where}`;
+  if (req.describe) return `${req.describe}${req.describe.includes("chain") ? "" : where}`;
+  const s = req.summary ?? {};
+  const str = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
+  let what;
+  if (req.calls?.length) {
+    const calls = req.calls.slice(0, 3).map((c) => describeCall(c, "")).join("; ");
+    what = `${req.calls.length > 1 ? `do ${req.calls.length} calls: ` : ""}${calls}${req.calls.length > 3 ? `; and ${req.calls.length - 3} more` : ""}`;
+  } else {
+    what = str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.target ? `${req.value && req.value > 0n ? `send ${req.value} wei to` : "act on"} ${short(req.target)}` : `run "${req.verb}"`);
+  }
+  const total = str(s.totalValueFormatted);
+  const extras = [
+    total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : void 0,
+    req.profile ? `as profile ${short(req.profile)}` : void 0,
+    req.relayValidity !== void 0 ? `relay window ${req.relayValidity === "unlimited" ? "unlimited" : `${req.relayValidity} s`}` : void 0,
+    typeof s.bundlerOverride?.bundler === "string" ? `through bundler ${s.bundlerOverride.bundler}` : void 0
+  ].filter(Boolean);
+  return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
 }
 function sayFor(req, kind, reply, password) {
   const head = kind === "action" ? `I want to ${describeAction(req)}.` : `${KIND_WORDING[kind]} I want to ${describeAction(req)}.`;
@@ -505,7 +529,7 @@ async function countAction(home) {
 }
 async function auditDecision(home, d, req) {
   await ensureDir(home);
-  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), decision: d.via, kind: d.kind, digest: d.digest, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary ?? req.summary }, false) + "\n";
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...req.auditSummary ?? req.summary, action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
   assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths.audit(home), line, { mode: 384 });
 }
@@ -571,6 +595,7 @@ export {
   configureHostApproval,
   consumeCode,
   decide,
+  describeAction,
   digestBody,
   digestOf,
   hostApprovalState,

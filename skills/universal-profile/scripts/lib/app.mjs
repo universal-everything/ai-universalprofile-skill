@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint adcb6055e088 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint a436cf066951 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -411,8 +411,15 @@ function registerSecret(secret) {
 function registerSecretAfterOutput(secret) {
   afterOutput.push(secret);
 }
-function flushAfterOutput() {
-  for (const s of afterOutput.splice(0)) registerSecret(s);
+function flushAfterOutput(written) {
+  const text = written?.toLowerCase();
+  for (let i = afterOutput.length - 1; i >= 0; i--) {
+    const s = afterOutput[i];
+    if (text === void 0 || text.includes(s.toLowerCase()) || text.includes(JSON.stringify(s).slice(1, -1).toLowerCase())) {
+      afterOutput.splice(i, 1);
+      registerSecret(s);
+    }
+  }
 }
 function containsSecret(text) {
   if (!secrets.length || !text) return false;
@@ -7953,7 +7960,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "adcb6055e088" : "source";
+var SOURCE = true ? "a436cf066951" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -12652,8 +12659,7 @@ function parseInputs(a) {
   return { changes, remove, images };
 }
 function simulationContext(ctx) {
-  return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async () => {
-  } } });
+  return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async () => ({ via: "preview", kind: "action", digest: "" }) } });
 }
 function consentedContext(ctx, decision, chainId, payload, path) {
   return Object.create(ctx, {
@@ -18944,8 +18950,8 @@ async function runCli(argv) {
       if (p.type === "string[]") raw[p.name] = rest.slice(i);
       else if (rest[i] !== void 0) raw[p.name] = rest[i];
     });
+    if (raw.approval !== void 0) (await import("./approval.mjs")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);
-    if (args.approval !== void 0) (await import("./approval.mjs")).parseApproval(args.approval);
     const ctx = createContext({
       flags: { json: json2, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile },
       approval: args.approval,
@@ -18960,13 +18966,15 @@ async function runCli(argv) {
       return verb.run(ctx, args);
     });
     const result = withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
-    process.stdout.write(guardOutput(renderResult(verb.name, result, json2), json2) + "\n");
-    flushAfterOutput();
+    const out = guardOutput(renderResult(verb.name, result, json2), json2);
+    process.stdout.write(out + "\n");
+    flushAfterOutput(out);
     return 0;
   } catch (e) {
     const err = asUpError(e);
-    process.stdout.write(guardOutput(renderError(verb.name, err, json2), json2) + "\n");
-    flushAfterOutput();
+    const out = guardOutput(renderError(verb.name, err, json2), json2);
+    process.stdout.write(out + "\n");
+    flushAfterOutput(out);
     return err.code === "BAD_ARGS" ? 2 : 1;
   }
 }
@@ -18992,8 +19000,9 @@ var cancelled = /* @__PURE__ */ new Set();
 function send(msg) {
   const line = JSON.stringify(msg, replacer);
   const id = msg?.id;
-  process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
-  flushAfterOutput();
+  const out = containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line;
+  process.stdout.write(out + "\n");
+  flushAfterOutput(out);
 }
 function referenceFiles() {
   const dir = join16(skillDir(), "references");
@@ -19052,8 +19061,8 @@ risk: ${v.risk}`,
         const v = verbFromToolName(params?.name);
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
         try {
+          if (params?.arguments?.approval !== void 0) (await import("./approval.mjs")).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
-          if (args.approval !== void 0) (await import("./approval.mjs")).parseApproval(args.approval);
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
             const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });

@@ -36,9 +36,19 @@ export function registerSecretAfterOutput(secret: string): void {
   afterOutput.push(secret);
 }
 
-/** Called by the CLI and the MCP server right after a response is written. */
-export function flushAfterOutput(): void {
-  for (const s of afterOutput.splice(0)) registerSecret(s);
+/**
+ * Called by the CLI and the MCP server right after a response is written: registers the waiting secrets that
+ * response carried (all of them when `written` is not given).
+ */
+export function flushAfterOutput(written?: string): void {
+  const text = written?.toLowerCase();
+  for (let i = afterOutput.length - 1; i >= 0; i--) {
+    const s = afterOutput[i];
+    if (text === undefined || text.includes(s.toLowerCase()) || text.includes(JSON.stringify(s).slice(1, -1).toLowerCase())) {
+      afterOutput.splice(i, 1);
+      registerSecret(s);
+    }
+  }
 }
 
 /** True when `text` contains a registered secret (case-insensitive). */

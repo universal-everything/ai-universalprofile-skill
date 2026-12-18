@@ -35,9 +35,11 @@ function send(msg: unknown) {
   const line = JSON.stringify(msg, replacer);
   // Never send key material to the client (the AI provider): replace the whole result.
   const id = (msg as { id?: unknown })?.id;
-  process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
-  // a confirmation-generated password went out in this one response (approval.say): no later output may carry it
-  flushAfterOutput();
+  const out = containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line;
+  process.stdout.write(out + "\n");
+  // a confirmation-generated password went out in this one response (approval.say): no later output may carry it.
+  // Only the passwords this line carried are registered now; a concurrent response's own stays pending until it is written.
+  flushAfterOutput(out);
 }
 
 function referenceFiles(): { uri: string; name: string; path: string }[] {
@@ -97,9 +99,9 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
         const v = verbFromToolName(params?.name);
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
         try {
+          // free text never approves anything (2.0.0): refused before the arguments are read or the tool runs, on every tool
+          if (params?.arguments?.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
-          // free text never approves anything (2.0.0): refused before the tool runs, on every tool
-          if (args.approval !== undefined) (await import("../core/approval.ts")).parseApproval(args.approval);
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
             // the approval value is handed unread to the decision (src/core/approval.ts)

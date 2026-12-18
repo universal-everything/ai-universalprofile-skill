@@ -216,7 +216,7 @@ function parseInputs(a: Record<string, any>): ParsedInputs {
 
 /** The verb's context with dry-run forced (simulation before anything is uploaded or signed). */
 function simulationContext(ctx: VerbContext): VerbContext {
-  return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async () => {} } });
+  return Object.create(ctx, { flags: { value: { ...ctx.flags, dryRun: true } }, consent: { value: async (): Promise<Decision> => ({ via: "preview", kind: "action", digest: "" }) } });
 }
 
 /**
