@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint dbf26847191e (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 0ec0a2a4fc6b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s14, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -12,6 +12,7 @@ import { join as join2 } from "node:path";
 import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem.mjs";
 
 // src/x402/status.ts
+import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import { join } from "node:path";
 import { encodeEventTopics, isAddress as isAddress2, parseAbi, toHex } from "./vendor-viem.mjs";
 const { UpError: UpError3 } = $s9;
@@ -40,25 +41,27 @@ function resourceUrl(raw) {
   if (sensitivePath(u)) throw invalid;
   return u.href;
 }
-var SECRET_NAME = /key|token|secret|signature|password|passwd|auth|credential|session|jwt|bearer|cookie/i;
+var SECRET_NAME = /key|token|secret|signature|password|passwd|passphrase|auth|credential|session|jwt|bearer|cookie|hmac|csrf|xsrf|saml/i;
 var SECRET_PART = /* @__PURE__ */ new Set(["sig", "pwd", "pass", "otp", "pin", "code", "sid", "ticket", "assertion", "access"]);
 var secretName = (name) => SECRET_NAME.test(name) || name.toLowerCase().split(/[^a-z0-9]+/).some((p) => SECRET_PART.has(p));
 var opaque = (s) => !/^0x[0-9a-f]{40}$/i.test(s) && /[a-z0-9_-]{32,}|[\x00-\x1f\x7f]|%[a-f0-9]{2}/i.test(s);
-function sensitivePath(u) {
+function sensitivePath(u, secret = opaque) {
   try {
-    return decodeURIComponent(u.pathname).split("/").some((part) => opaque(part) || secretName(part));
+    return decodeURIComponent(u.pathname).split("/").some((part) => secret(part) || secretName(part));
   } catch {
     return true;
   }
 }
+var tokenLike = (s) => opaque(s) || !/^0x[0-9a-f]{40}$/i.test(s) && (/^[0-9a-f]{16,}$/i.test(s) || s.length >= 16 && /^[A-Za-z0-9_\-+/=.~]+$/.test(s) && /[0-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s));
 function displayUrl(url) {
   const u = new URL(url);
-  if (sensitivePath(u)) return { text: u.origin + "/[redacted]", redacted: ["path"] };
+  if (sensitivePath(u, tokenLike)) return { text: u.origin + "/[redacted]", redacted: ["path"] };
   const redacted = [];
   const query = u.search.slice(1).split("&").filter(Boolean).map((pair) => {
-    const name = [...new URLSearchParams(pair).keys()][0] ?? "";
-    if (opaque(name)) return "[redacted]";
-    if (!secretName(name) && !opaque([...new URLSearchParams(pair).values()][0] ?? "")) return pair;
+    const params = new URLSearchParams(pair);
+    const name = [...params.keys()][0] ?? "";
+    if (tokenLike(name)) return "[redacted]";
+    if (!secretName(name) && !tokenLike([...params.values()][0] ?? "")) return pair;
     redacted.push(name);
     return `${pair.split("=")[0]}=[redacted]`;
   });
@@ -247,6 +250,17 @@ async function receiptState(ctx, offer, profile, nonce, tx) {
 async function confirmed(ctx, offer, profile, nonce, tx) {
   return await receiptState(ctx, offer, profile, nonce, tx) === "confirmed";
 }
+async function resourceKey(home, url, create = false) {
+  const file = join(home, "x402", "resource-key.json");
+  let key = await readJsonStrict(file, void 0);
+  if (key === void 0) {
+    if (!create) return void 0;
+    key = randomBytes2(32).toString("hex");
+    await writeJson(file, key);
+  }
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) throw new UpError3("POLICY_DENIED", "invalid x402 resource key, check the local payment history");
+  return createHmac("sha256", Buffer.from(key, "hex")).update(url).digest("hex");
+}
 var deliveries = ["not-sent", "unknown", "http-error", "oversize", "interrupted", "invalid-utf8", "storage-error", "delivered"];
 var bytes32 = (s) => typeof s === "string" && /^0x[0-9a-f]{64}$/i.test(s);
 var folder = (home, chainId) => join(home, "x402", String(chainId));
@@ -255,7 +269,7 @@ async function saveAttempt(home, a, first = false) {
   const dir = folder(home, a.chainId);
   await writeJson(join(dir, a.nonce + ".json"), a);
   if (first) {
-    await writeJson(join(dir, index(a.profile, a.resourceHash)), a.nonce);
+    await writeJson(join(dir, index(a.profile, a.resourceKey)), a.nonce);
     await writeJson(join(dir, "latest.json"), a.nonce);
   }
 }
@@ -263,14 +277,14 @@ async function loadAttempt(home, chainId, nonce) {
   const invalid = new UpError3("BAD_ARGS", "missing or invalid local x402 authorization record");
   if (!bytes32(nonce)) throw invalid;
   const a = await readJsonStrict(join(folder(home, chainId), nonce.toLowerCase() + ".json"), null);
-  if (!isJsonObject2(a) || a.chainId !== chainId || a.nonce !== nonce.toLowerCase() || a.asset !== usdc(chainId).asset || typeof a.profile !== "string" || !isAddress2(a.profile) || typeof a.payTo !== "string" || !isAddress2(a.payTo) || typeof a.amount !== "string" || !/^[1-9][0-9]{0,77}$/.test(a.amount) || typeof a.validBefore !== "string" || !/^\d{1,15}$/.test(a.validBefore) || typeof a.resourceHash !== "string" || !/^[a-f0-9]{64}$/.test(a.resourceHash) || typeof a.fromBlock !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(a.fromBlock) || a.transaction !== void 0 && !bytes32(a.transaction) || a.status !== void 0 && !Number.isInteger(a.status) || !deliveries.some((v) => v === a.delivery) || !["confirmed", "pending", "unknown"].some((v) => v === a.settlement)) throw invalid;
+  if (!isJsonObject2(a) || a.chainId !== chainId || a.nonce !== nonce.toLowerCase() || a.asset !== usdc(chainId).asset || typeof a.profile !== "string" || !isAddress2(a.profile) || typeof a.payTo !== "string" || !isAddress2(a.payTo) || typeof a.amount !== "string" || !/^[1-9][0-9]{0,77}$/.test(a.amount) || typeof a.validBefore !== "string" || !/^\d{1,15}$/.test(a.validBefore) || typeof a.resourceKey !== "string" || !/^[a-f0-9]{64}$/.test(a.resourceKey) || typeof a.fromBlock !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(a.fromBlock) || a.transaction !== void 0 && !bytes32(a.transaction) || a.status !== void 0 && !Number.isInteger(a.status) || !deliveries.some((v) => v === a.delivery) || !["confirmed", "pending", "unknown"].some((v) => v === a.settlement)) throw invalid;
   return a;
 }
 async function previousAttempt(home, chainId, profile, hash) {
   const nonce = await readJsonStrict(join(folder(home, chainId), index(profile, hash)), void 0);
   if (nonce === void 0) return;
   const a = await loadAttempt(home, chainId, nonce);
-  if (a.profile !== profile || a.resourceHash !== hash) throw new UpError3("POLICY_DENIED", "invalid x402 resource history");
+  if (a.profile !== profile || a.resourceKey !== hash) throw new UpError3("POLICY_DENIED", "invalid x402 resource history");
   if (a.settlement !== "confirmed" || a.delivery !== "delivered") return a.nonce;
 }
 async function findTransfer(ctx, a) {
@@ -387,14 +401,13 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   if (!hasPermission(controller.permissions.value, "SIGN")) throw new UpError4("NOT_AUTHORISED", "the controller needs SIGN on this profile and chain");
   const balance = await read2(ctx, chainId, offer.asset, abi2, "balanceOf", [profile]);
   if (balance < amount) throw new UpError4("POLICY_DENIED", "the profile has insufficient native USDC on this chain");
-  const resourceHash = digest(url);
-  const previous = await previousAttempt(ctx.home, chainId, profile, resourceHash);
+  const known = await resourceKey(ctx.home, url);
+  const previous = known ? await previousAttempt(ctx.home, chainId, profile, known) : void 0;
   const outside = exceeded ?? (previous ? "an earlier request has unresolved settlement or delivery. Check x402 status before paying again" : void 0);
   const shown = displayUrl(url);
   const summary = {
     resource: shown.text,
     ...shown.redacted.length ? { redactedQueryParameters: shown.redacted } : {},
-    resourceHash,
     previous,
     paymentIdentifier: !!offer.identifier,
     method: "GET",
@@ -414,7 +427,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   };
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
-  const quote = `${issued}.${digest({ issued, summary, requirements: offer.accepted, identifier: offer.identifier })}`;
+  const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
   if (ctx.flags.dryRun) return {
     data: { ...summary, dryRun: true, quote },
     warnings: [
@@ -450,7 +463,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
     payTo: offer.payTo,
     amount: offer.amount,
     validBefore: String(validBefore),
-    resourceHash,
+    resourceKey: await resourceKey(ctx.home, url, true),
     fromBlock,
     delivery: "not-sent",
     settlement: "unknown"

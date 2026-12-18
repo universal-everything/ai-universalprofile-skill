@@ -19,26 +19,33 @@ export function resourceUrl(raw: string): string {
 }
 
 // Use the same rules for outgoing requests and untrusted resource URLs declared by a seller.
-const SECRET_NAME = /key|token|secret|signature|password|passwd|auth|credential|session|jwt|bearer|cookie/i;
+const SECRET_NAME = /key|token|secret|signature|password|passwd|passphrase|auth|credential|session|jwt|bearer|cookie|hmac|csrf|xsrf|saml/i;
 const SECRET_PART = new Set(["sig", "pwd", "pass", "otp", "pin", "code", "sid", "ticket", "assertion", "access"]);
 const secretName = (name: string) => SECRET_NAME.test(name) || name.toLowerCase().split(/[^a-z0-9]+/).some((p) => SECRET_PART.has(p));
 
 const opaque = (s: string) => !/^0x[0-9a-f]{40}$/i.test(s) && /[a-z0-9_-]{32,}|[\x00-\x1f\x7f]|%[a-f0-9]{2}/i.test(s);
-function sensitivePath(u: URL) {
+function sensitivePath(u: URL, secret = opaque) {
   try {
-    return decodeURIComponent(u.pathname).split("/").some(part => opaque(part) || secretName(part));
+    return decodeURIComponent(u.pathname).split("/").some(part => secret(part) || secretName(part));
   } catch { return true; }
 }
+// The display is stricter than the request check: it also hides shorter random-looking tokens (16+ hex digits,
+// or 16+ characters mixing upper case, lower case and digits, as in base64url keys and JWTs), so a secret the
+// request check lets through never reaches the human's chat, the error details or a log.
+const tokenLike = (s: string) => opaque(s) || (!/^0x[0-9a-f]{40}$/i.test(s) && (/^[0-9a-f]{16,}$/i.test(s) ||
+  (s.length >= 16 && /^[A-Za-z0-9_\-+/=.~]+$/.test(s) && /[0-9]/.test(s) && /[a-z]/.test(s) && /[A-Z]/.test(s))));
 
 /** The URL as shown to the human: scheme, host, path and the full query, with secret-looking values redacted. */
 export function displayUrl(url: string): { text: string; redacted: string[] } {
   const u = new URL(url);
-  if (sensitivePath(u)) return { text: u.origin + "/[redacted]", redacted: ["path"] };
+  // A secret-looking path segment (a name like /token/ or a random token) hides the whole path and query.
+  if (sensitivePath(u, tokenLike)) return { text: u.origin + "/[redacted]", redacted: ["path"] };
   const redacted: string[] = [];
   const query = u.search.slice(1).split("&").filter(Boolean).map((pair) => {
-    const name = [...new URLSearchParams(pair).keys()][0] ?? "";
-    if (opaque(name)) return "[redacted]";
-    if (!secretName(name) && !opaque([...new URLSearchParams(pair).values()][0] ?? "")) return pair;
+    const params = new URLSearchParams(pair);
+    const name = [...params.keys()][0] ?? "";
+    if (tokenLike(name)) return "[redacted]";
+    if (!secretName(name) && !tokenLike([...params.values()][0] ?? "")) return pair;
     redacted.push(name);
     return `${pair.split("=")[0]}=[redacted]`;
   });

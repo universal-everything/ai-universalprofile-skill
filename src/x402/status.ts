@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { encodeEventTopics, isAddress, parseAbi, toHex, type Address, type Hex } from "viem";
 import { UpError } from "../core/errors.ts";
@@ -34,10 +35,25 @@ export async function confirmed(ctx: VerbContext, offer: Terms, profile: Address
   return (await receiptState(ctx, offer, profile, nonce, tx)) === "confirmed";
 }
 
+// The resource index uses an HMAC of the full URL under a random local key ($UP_HOME/x402/resource-key.json),
+// never a plain hash: neither a guessable URL nor a short redacted value can be recovered from these files.
+// The key is created only when a payment is reserved; without it there is no earlier attempt to find.
+export async function resourceKey(home: string, url: string, create = false): Promise<string | undefined> {
+  const file = join(home, "x402", "resource-key.json");
+  let key = await readJsonStrict<unknown>(file, undefined);
+  if (key === undefined) {
+    if (!create) return undefined;
+    key = randomBytes(32).toString("hex");
+    await writeJson(file, key);
+  }
+  if (typeof key !== "string" || !/^[0-9a-f]{64}$/.test(key)) throw new UpError("POLICY_DENIED", "invalid x402 resource key, check the local payment history");
+  return createHmac("sha256", Buffer.from(key, "hex")).update(url).digest("hex");
+}
+
 // Do not store headers, signatures, approval text, URLs, response content or raw errors here.
 const deliveries = ["not-sent", "unknown", "http-error", "oversize", "interrupted", "invalid-utf8", "storage-error", "delivered"] as const;
 export type Attempt = Terms & {
-  profile: Address; nonce: Hex; validBefore: string; resourceHash: string;
+  profile: Address; nonce: Hex; validBefore: string; resourceKey: string;
   fromBlock: Hex; transaction?: Hex; status?: number;
   delivery: typeof deliveries[number]; settlement: "confirmed" | "pending" | "unknown";
 };
@@ -49,7 +65,7 @@ export async function saveAttempt(home: string, a: Attempt, first = false) {
   const dir = folder(home, a.chainId);
   await writeJson(join(dir, a.nonce + ".json"), a);
   if (first) {
-    await writeJson(join(dir, index(a.profile, a.resourceHash)), a.nonce);
+    await writeJson(join(dir, index(a.profile, a.resourceKey)), a.nonce);
     await writeJson(join(dir, "latest.json"), a.nonce);
   }
 }
@@ -62,7 +78,7 @@ async function loadAttempt(home: string, chainId: number, nonce: unknown): Promi
       typeof a.profile !== "string" || !isAddress(a.profile) || typeof a.payTo !== "string" || !isAddress(a.payTo) ||
       typeof a.amount !== "string" || !/^[1-9][0-9]{0,77}$/.test(a.amount) ||
       typeof a.validBefore !== "string" || !/^\d{1,15}$/.test(a.validBefore) ||
-      typeof a.resourceHash !== "string" || !/^[a-f0-9]{64}$/.test(a.resourceHash) ||
+      typeof a.resourceKey !== "string" || !/^[a-f0-9]{64}$/.test(a.resourceKey) ||
       typeof a.fromBlock !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(a.fromBlock) ||
       (a.transaction !== undefined && !bytes32(a.transaction)) ||
       (a.status !== undefined && !Number.isInteger(a.status)) ||
@@ -74,7 +90,7 @@ export async function previousAttempt(home: string, chainId: number, profile: Ad
   const nonce = await readJsonStrict<unknown>(join(folder(home, chainId), index(profile, hash)), undefined);
   if (nonce === undefined) return;
   const a = await loadAttempt(home, chainId, nonce);
-  if (a.profile !== profile || a.resourceHash !== hash) throw new UpError("POLICY_DENIED", "invalid x402 resource history");
+  if (a.profile !== profile || a.resourceKey !== hash) throw new UpError("POLICY_DENIED", "invalid x402 resource history");
   if (a.settlement !== "confirmed" || a.delivery !== "delivered") return a.nonce;
 }
 

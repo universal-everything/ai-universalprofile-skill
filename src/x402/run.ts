@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { formatUnits, hashTypedData, parseAbi, type Address, type Hex } from "viem";
-import { confirmed, receiptState, saveAttempt, previousAttempt, type Attempt } from "./status.ts";
+import { confirmed, receiptState, resourceKey, saveAttempt, previousAttempt, type Attempt } from "./status.ts";
 import { assertNothingSecretToWrite } from "../core/secret-guard.ts";
 import { UpError } from "../core/errors.ts";
 import { isJsonObject, paths, readJsonStrict, writeJson, writeFileAtomic } from "../core/home.ts";
@@ -88,13 +88,13 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const balance = await read<bigint>(ctx, chainId, offer.asset, abi, "balanceOf", [profile]);
   if (balance < amount) throw new UpError("POLICY_DENIED", "the profile has insufficient native USDC on this chain");
 
-  const resourceHash = digest(url);
-  const previous = await previousAttempt(ctx.home, chainId, profile, resourceHash);
+  const known = await resourceKey(ctx.home, url);
+  const previous = known ? await previousAttempt(ctx.home, chainId, profile, known) : undefined;
   const outside = exceeded ?? (previous ? "an earlier request has unresolved settlement or delivery. Check x402 status before paying again" : undefined);
   // The query defines what is bought: the human sees all of it, secret-looking values redacted.
   const shown = displayUrl(url);
   const summary = {
-    resource: shown.text, ...(shown.redacted.length ? { redactedQueryParameters: shown.redacted } : {}), resourceHash, previous, paymentIdentifier: !!offer.identifier, method: "GET", chainId, profile, controller: signer.address,
+    resource: shown.text, ...(shown.redacted.length ? { redactedQueryParameters: shown.redacted } : {}), previous, paymentIdentifier: !!offer.identifier, method: "GET", chainId, profile, controller: signer.address,
     asset: offer.asset, payTo: offer.payTo, usdc: usd(amount), maxUSDC: usd(max),
     timeoutSeconds: offer.timeout, month, authorizedUSDC: usd(spent), monthlyUSDC: usd(monthly), maxPerPaymentUSDC: usd(perPayment),
     withinLimits: !outside,
@@ -103,7 +103,7 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   // full URL and budget state, for five minutes. Advancing the counter consumes the quote.
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
-  const quote = `${issued}.${digest({ issued, summary, requirements: offer.accepted, identifier: offer.identifier })}`;
+  const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
   if (ctx.flags.dryRun) return {
     data: { ...summary, dryRun: true, quote },
     warnings: [
@@ -138,7 +138,7 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   }
 
   const attempt: Attempt = { chainId, profile, nonce, asset: offer.asset, payTo: offer.payTo, amount: offer.amount,
-    validBefore: String(validBefore), resourceHash, fromBlock, delivery: "not-sent", settlement: "unknown" };
+    validBefore: String(validBefore), resourceKey: (await resourceKey(ctx.home, url, true))!, fromBlock, delivery: "not-sent", settlement: "unknown" };
   // Hold the write lock across both writes. A failed signer cannot result in an unmetered authorization.
   await writeJson(file, { authorized: String(spent + amount) });
   await saveAttempt(ctx.home, attempt, true);

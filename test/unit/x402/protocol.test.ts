@@ -104,6 +104,20 @@ it("rejects credential-like query and path values before the network and masks s
   expect(resourceUrl(profile)).toBe(profile);
 });
 
+it("redacts passphrase, code, hmac, sid, ticket, auth and session names and random tokens in the display", () => {
+  const shown = displayUrl("https://api.example.org/r?city=berlin&passphrase=a&hmac=b&code=c&sid=d&ticket=e&oauth_state=f&SessionId=g&ref=AbCdEf1234567890xyZ&id=9f86d081884c7d65&days=30");
+  expect(shown.text).toBe("https://api.example.org/r?city=berlin&passphrase=[redacted]&hmac=[redacted]&code=[redacted]&sid=[redacted]&ticket=[redacted]&oauth_state=[redacted]&SessionId=[redacted]&ref=[redacted]&id=[redacted]&days=30");
+  expect(shown.redacted).toEqual(["passphrase", "hmac", "code", "sid", "ticket", "oauth_state", "SessionId", "ref", "id"]);
+  for (const path of ["/files/9f86d081884c7d65/report", "/dl/AbCdEf1234567890xyZ", "/v1/eyJhbGciOiJIUzI1NiJ9.e30/x", "/" + "z".repeat(32), "/hmac/abc"]) {
+    expect(displayUrl("https://api.example.org" + path + "?q=1")).toEqual({ text: "https://api.example.org/[redacted]", redacted: ["path"] });
+  }
+  // ordinary words, dates, numbers and addresses stay visible: they define what is bought
+  for (const path of ["/reports/2024-annual-summary", "/weather/berlin/2026-12-18", "/items/1234567", "/profile/" + payTo]) {
+    expect(displayUrl("https://api.example.org" + path).text).toBe("https://api.example.org" + path);
+  }
+  for (const bad of ["?passphrase=x", "?hmac=y", "?csrf_token=z"]) expect(() => resourceUrl("https://api.example.org/r" + bad)).toThrow();
+});
+
 it("rejects malformed or preassigned payment identifiers", () => {
   for (const info of [{}, { required: "true" }, { required: true, id: "seller-selected" }]) {
     const header = encode({ x402Version: 2, resource: { url }, accepts: [req], extensions: { "payment-identifier": { info } } });

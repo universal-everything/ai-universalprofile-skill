@@ -1,7 +1,8 @@
 // Canonical deployed UP + KM in the local EVM. Only the Base chain identity, USDC, HTTPS
 // seller and receipt are fixtures. No public RPCs, facilitator, real USDC or persistent key.
 import { beforeAll, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hashTypedData, keccak256, pad, parseEther, stringToHex, toHex, type Address, type Hex } from "viem";
 import { getHarness, type Harness } from "./harness.ts";
@@ -317,6 +318,17 @@ it("shows the public query only during confirmation and keeps it out of persiste
   await pay(f.ctx(approved), { ...input, quote: (data as { quote: string }).quote }, get);
   const audit = readFileSync(paths.audit(f.home), "utf8");
   expect(audit).not.toContain("berlin");
+  // no plain hash of the URL anywhere: the resource index is an HMAC under a private random key
+  const plain = createHash("sha256").update(url).digest("hex");
+  const journal = readdirSync(join(f.home, "x402", "8453")).map((n) => n + readFileSync(join(f.home, "x402", "8453", n), "utf8")).join("");
+  for (const text of [audit, journal]) {
+    expect(text).not.toContain(plain);
+    expect(text).not.toContain("resourceHash");
+  }
+  const keyFile = join(f.home, "x402", "resource-key.json");
+  if (process.platform !== "win32") expect(statSync(keyFile).mode & 0o777).toBe(0o600);
+  const key = Buffer.from(JSON.parse(readFileSync(keyFile, "utf8")), "hex");
+  expect(journal).toContain(createHmac("sha256", key).update(url).digest("hex"));
   expect(audit).not.toContain(approved.approval);
 });
 
