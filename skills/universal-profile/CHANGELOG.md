@@ -2,6 +2,14 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [2.0.0] — Unreleased
+
+### Added
+
+### Changed
+
+### Fixed
+
 ## [1.1.1] — 2026-12-18
 
 ### Fixed

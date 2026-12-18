@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 71eeed355652 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint e20e7a0be9ac (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8096,8 +8096,8 @@ async function liftX402Suspension(home) {
 }
 
 // src/version.ts
-var VERSION = true ? "1.1.1" : "0.0.0-dev";
-var SOURCE = true ? "71eeed355652" : "source";
+var VERSION = true ? "2.0.0" : "0.0.0-dev";
+var SOURCE = true ? "e20e7a0be9ac" : "source";
 
 // src/chain/discovery.ts
 init_assets();
