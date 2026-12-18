@@ -183,3 +183,10 @@ describe("verb arguments in the digest", () => {
     expect(digestOf({ verb: "x", risk: "secret", summary: { gas: "1" } })).not.toBe(digestOf({ verb: "x", risk: "secret", summary: { gas: "2" } }));
   });
 });
+
+describe("say carries the decoded call", () => {
+  it("a token move names the decoded call (description) next to the raw call", async () => {
+    const offer = await issueCode(home, send({ verb: "token transfer", calls: [{ to: OTHER, value: 0n, data: "0x760d9bba00", operation: 0 }], summary: { description: "LSP7 transfer of 5 PT to 0x00000000000000000000000000000000000000b2" } }));
+    expect(offer.say).toMatch(/^I want to LSP7 transfer of 5 PT to 0x0+b2: call function 0x760d9bba on 0x0000…00c3/i);
+  });
+});

@@ -305,6 +305,9 @@ export function describeAction(req: ConsentRequest): string {
   if (req.calls?.length) {
     const calls = req.calls.slice(0, 3).map((c) => describeCall(c, "")).join("; ");
     what = `${req.calls.length > 1 ? `do ${req.calls.length} calls: ` : ""}${calls}${req.calls.length > 3 ? `; and ${req.calls.length - 3} more` : ""}`;
+    // the decoded call the verb built (e.g. "LSP7 transfer of 5 PT to 0x…"), next to the raw calls it was built from
+    const described = str(s.description);
+    if (described) what = `${described}: ${what}`;
   } else {
     what = str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.target ? `${req.value && req.value > 0n ? `send ${req.value} wei to` : "act on"} ${short(req.target)}` : `run "${req.verb}"`);
   }
@@ -602,7 +605,7 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   }
   if (host === "decline") throw new UpError("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
   const approval = await issueCode(home, req);
-  const hint = `show details.approval.say to the human verbatim and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
+  const hint = `show the human details.confirmation in plain words, then details.approval.say verbatim, and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
   if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval } });
   throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval } });
 }

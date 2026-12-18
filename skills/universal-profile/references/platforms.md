@@ -8,7 +8,7 @@ Ask the human before installing software (the skill itself or Node). Never use `
 
 ## Node.js
 
-`node scripts/up-doctor.mjs` checks the version and prints the remedy. If `node` is missing or older than 22, ask the human, then install it in user space:
+`node scripts/up-doctor.mjs` checks the version and prints the remedy. If `node` is missing or older than 22.14 (2.0.0 stops at start with "needs Node.js 22.14 or newer"), ask the human, then install it in user space:
 - official binary archive from https://nodejs.org/en/download extracted under the home directory, with its `bin/` added to `PATH`;
 - or a version manager: nvm (https://github.com/nvm-sh/nvm), fnm (https://github.com/Schniz/fnm) or Volta (https://volta.sh);
 - on Windows, the official zip or `winget` in user scope where available.
@@ -95,5 +95,6 @@ A client's "always allow" setting for a tool is not the human's approval for a t
 | `UP_AGENT_NAME` | the agent's own public display name (never a secret): the default backup file name starts with it when `--bot-name` is not given. Not set by default; the skill never guesses a name |
 | `UP_ASSETS_DIR` | override the bundled `assets/` location (development only) |
 | `UP_RPC_TIMEOUT_MS` | RPC timeout in milliseconds (default 15000) |
+| `UP_HOST_CONFIRM` | `1` switches on the host's own "Allow?" box for ordinary actions above the limits (MCP hosts with elicitation; the box itself follows in a later step of 2.0.0). Set only by the human in the host's MCP server configuration; read once at server start, never by a verb, `config.json` or a tool argument. Limits, levels, settings, key stores and backups always need the typed code. Switch it on only in a host that shows the box to the human: it is a convenience, not a stronger wall than the code |
 
 Never put key material in environment variables.
