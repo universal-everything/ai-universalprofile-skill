@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 55396451fd01 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -702,6 +702,7 @@ function today() {
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 }
 function policyAllows(p, req) {
+  if (req.outside) return { ok: false, reason: req.outside };
   if (req.chainId !== void 0 && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
   if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
   if (req.selector !== void 0 && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
@@ -746,7 +747,7 @@ async function requireConsent(home, flags, req) {
     });
   }
   await ensureDir(home);
-  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
+  const line = toJson(req.auditSummary ? { at: (/* @__PURE__ */ new Date()).toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : { at: (/* @__PURE__ */ new Date()).toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
   (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
   await appendFile2(paths.audit(home), line, { mode: 384 });
 }
@@ -1486,6 +1487,13 @@ var init_LSP8IdentifiableDigitalAsset = __esm({
 });
 
 // src/tokens/safe-fetch.ts
+var safe_fetch_exports = {};
+__export(safe_fetch_exports, {
+  BlockedUrlError: () => BlockedUrlError,
+  assertPublicHttpsUrl: () => assertPublicHttpsUrl,
+  isBlockedAddress: () => isBlockedAddress,
+  safeFetchBytes: () => safeFetchBytes
+});
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 function ipv4Blocked(ip) {
@@ -1500,6 +1508,8 @@ function ipv4Blocked(ip) {
   a === 172 && b >= 16 && b <= 31 || // private
   a === 192 && b === 168 || // private
   a === 192 && b === 0 && (p[2] === 0 || p[2] === 2) || // IETF protocol assignments / TEST-NET-1
+  a === 192 && b === 88 && p[2] === 99 || // 6to4 relay anycast (deprecated)
+  a === 168 && b === 63 && p[2] === 129 && p[3] === 16 || // Azure host endpoint (metadata, DNS, health)
   a === 198 && (b === 18 || b === 19) || // benchmarking
   a === 198 && b === 51 && p[2] === 100 || // TEST-NET-2
   a === 203 && b === 0 && p[2] === 113 || // TEST-NET-3
@@ -8023,8 +8033,8 @@ import { createHash } from "node:crypto";
 import { join as join7 } from "node:path";
 
 // src/version.ts
-var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "178b0e4ae790" : "source";
+var VERSION = true ? "1.1.0" : "0.0.0-dev";
+var SOURCE = true ? "55396451fd01" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8433,11 +8443,15 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin. The policy limits what the agent may do with --yes; anything else needs --approval.',
+  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.',
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
     const p = { ...DEFAULT_POLICY, ...typeof a.policy === "object" ? a.policy : {} };
+    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]) {
+      const v = p[field];
+      if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
+    }
     await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
@@ -11890,7 +11904,7 @@ defineVerb({
     }
     const say = choices.length === 1 ? `This will be my profile's address: ${choices[0].address}. It stays the same on every network.` : [
       `My profile needs an address. It's permanent and the same on every network. I've prepared ${choices.length} options:`,
-      ...choices.map((c) => `${c.choice} · ${c.short.replace("..", "…")}`),
+      ...choices.map((c) => `${c.choice} · ${c.short.replaceAll("..", "…")}`),
       "",
       (media.length ? "The picture shows each address's pattern with its number. Apps show that pattern next to an address so it's easy to recognise at a glance. " : "") + "Which number do you like? It's only a matter of taste, everything else is identical. If you don't mind, I'll take number 1. You can still add a real profile picture later."
     ].join("\n");
@@ -13376,6 +13390,15 @@ ownership RENOUNCED: the profile has no owner`,
 });
 
 // src/lsp/verbs-sign.ts
+var verbs_sign_exports = {};
+__export(verbs_sign_exports, {
+  EXTENSION_4337_KEY: () => EXTENSION_4337_KEY,
+  VALUE_MOVING_PRIMARY_TYPES: () => VALUE_MOVING_PRIMARY_TYPES,
+  isBlindHashMessage: () => isBlindHashMessage,
+  isValidSignature1271: () => isValidSignature1271,
+  isValueMovingTypedData: () => isValueMovingTypedData,
+  typedDataChainId: () => typedDataChainId
+});
 init_verbs();
 init_errors();
 init_abis();
@@ -13413,7 +13436,7 @@ function typedDataWarnings(td) {
   if (/permit|order|transfer|approval|allowance/i.test(pt)) w.push(`"${pt}" typed data can authorise moving assets of the signer (for --as profile: of the PROFILE); read the message fields before approving`);
   return w;
 }
-var VALUE_MOVING_PRIMARY_TYPES = ["Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
+var VALUE_MOVING_PRIMARY_TYPES = ["TransferWithAuthorization", "ReceiveWithAuthorization", "Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
 function isValueMovingTypedData(td) {
   const pt = String(td.primaryType);
   const name = String(td.domain?.name ?? "");
@@ -13478,7 +13501,7 @@ async function signFlow(ctx, a, kind) {
   }
   const blind = kind === "message" && isBlindHashMessage(message);
   const valueMoving = kind === "typed-data";
-  if (kind === "typed-data" && isValueMovingTypedData(td)) warnings.push(`"${String(td.primaryType)}" typed data is a known asset-moving authorisation (permit/order)`);
+  if (kind === "typed-data" && isValueMovingTypedData(td)) warnings.push(`"${String(td.primaryType)}" typed data is a known asset-moving authorisation (permit/order/transfer)`);
   if (blind) {
     throw new UpError("POLICY_DENIED", "refusing to sign a 32-byte value with the controller key: blind-hash signatures can authorise actions nobody can read (e.g. an ERC-4337 UserOperation for this controller on any chain)", {
       hint: "sign readable text that is not exactly 32 bytes, or use sign typed-data (EIP-712) so the content is visible and checkable",
@@ -13530,7 +13553,7 @@ defineVerb({
   name: "sign typed-data",
   group: "sign",
   summary: "Sign EIP-712 typed data as the profile (ERC-1271 via the Key Manager, SIGN permission; verified on chain) or as the controller EOA.",
-  description: "For CoW/Permit2/x402-style off-chain orders. Typed data that can move assets is flagged; consent is required for each use.",
+  description: "For CoW and Permit2 orders. Use x402 pay for supported HTTP payments. Typed data that can move assets is flagged; consent is required for each use.",
   risk: "write",
   params: [
     { name: "typed-data", type: "json", description: "EIP-712 JSON {domain, types, primaryType, message}.", positional: 0, required: true },
@@ -13773,6 +13796,38 @@ defineVerb({
     }
     const out = await executeAsProfile(ctx, req, { ...execOptions(a, "relay"), via: "relay" });
     return { data: out, text: outcomeText(out), warnings: out.warnings };
+  }
+});
+
+// src/x402/verbs.ts
+init_verbs();
+defineVerb({
+  name: "x402 pay",
+  group: "x402",
+  risk: "write",
+  summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.",
+  params: [
+    { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
+    { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
+    { name: "quote", type: "string", description: "Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval." },
+    { name: "save", type: "boolean", description: "Write the paid body to a private file ($UP_HOME/x402/<chainId>/<nonce>.txt, mode 0600) and return its path as bodyFile instead of the body inline." }
+  ],
+  async run(ctx, args) {
+    return (await import("./x402.mjs")).pay(ctx, args);
+  }
+});
+defineVerb({
+  name: "x402 status",
+  group: "x402",
+  risk: "read",
+  summary: "Check a local x402 authorization against USDC logs without signing, contacting the seller or making another payment.",
+  description: "Specify --chain. Defaults to the latest authorization on this chain. A used or canceled nonce alone cannot prove payment.",
+  params: [
+    { name: "nonce", type: "string", positional: 0, description: "Optional 32-byte authorization nonce from x402 pay." }
+  ],
+  async run(ctx, args) {
+    return (await import("./x402.mjs")).status(ctx, args);
   }
 });
 
@@ -15328,9 +15383,23 @@ function describeCalls(calls) {
 // src/erc4337/transport.ts
 async function resolveBundler(ctx, chainId, override, forceSelf = false) {
   if (forceSelf || override === null || override === "none") return void 0;
-  const url = override ?? (await ctx.config()).bundlers?.[String(chainId)];
-  if (!url) return void 0;
-  return new BundlerClient(validateBundlerUrl(url));
+  const configured = (await ctx.config()).bundlers?.[String(chainId)];
+  if (override === void 0) return configured ? new BundlerClient(validateBundlerUrl(configured)) : void 0;
+  const url = validateBundlerUrl(override);
+  if (!configured || validateBundlerUrl(configured) !== url) {
+    await ctx.consent({
+      verb: "exec userop --bundler",
+      risk: "config",
+      chainId,
+      summary: {
+        effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`,
+        bundler: redactUrl(url),
+        ...configured ? { configured: redactUrl(configured) } : {},
+        note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts"
+      }
+    });
+  }
+  return new BundlerClient(url);
 }
 function describeRequest(req) {
   return req.payload ? decodeProfilePayload2(req.payload, req.profile) : describeCalls(req.calls ?? []);
@@ -15745,7 +15814,7 @@ defineVerb({
     { name: "operation", type: "string", enum: ["CALL", "STATICCALL", "CREATE", "CREATE2"], description: "ERC725X operation (default CALL)." },
     { name: "calls", type: "json", description: 'Batch: [{"to":"0x…","value":"0","data":"0x…","operation":"CALL"}] → UP.executeBatch.' },
     { name: "payload", type: "string", description: "Raw UP calldata (e.g. setDataBatch) instead of calls." },
-    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle.' },
+    { name: "bundler", type: "string", description: 'Bundler URL override for this call, or "none" to self-bundle. A bundler other than the configured one needs the human approval that bundler set needs.' },
     { name: "self-bundle", type: "boolean", description: "Ignore the configured bundler and self-bundle." },
     { name: "paymaster-and-data", type: "string", description: "paymasterAndData bytes from a paymaster service (default 0x = profile deposit pays)." },
     { name: "call-gas-limit", type: "string", description: "Override callGasLimit." },
@@ -19081,6 +19150,7 @@ init_allowed();
 init_authorize_site();
 init_constants();
 init_lsp23();
+init_multichain();
 init_permissions();
 init_profile();
 init_read2();
@@ -19088,6 +19158,7 @@ init_signer();
 init_local_signer();
 init_select();
 init_assets2();
+init_safe_fetch();
 export {
   codec_exports as $s0,
   detect_exports as $s1,
@@ -19106,18 +19177,21 @@ export {
   authorize_store_exports as $s21,
   constants_exports as $s22,
   lsp23_exports as $s23,
-  permissions_exports as $s24,
-  profile_exports as $s25,
-  read_exports2 as $s26,
-  schemas_exports as $s27,
-  signer_exports as $s28,
-  inventory_exports as $s29,
+  multichain_exports as $s24,
+  permissions_exports as $s25,
+  profile_exports as $s26,
+  read_exports2 as $s27,
+  schemas_exports as $s28,
+  verbs_sign_exports as $s29,
   proxy_exports as $s3,
-  local_signer_exports as $s30,
-  select_exports as $s31,
-  verbs_exports2 as $s32,
-  lsp26_exports as $s33,
-  assets_exports2 as $s34,
+  signer_exports as $s30,
+  inventory_exports as $s31,
+  local_signer_exports as $s32,
+  select_exports as $s33,
+  verbs_exports2 as $s34,
+  lsp26_exports as $s35,
+  assets_exports2 as $s36,
+  safe_fetch_exports as $s37,
   read_exports as $s4,
   signature_exports as $s5,
   password_exports as $s6,
