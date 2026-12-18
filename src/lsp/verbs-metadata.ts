@@ -17,7 +17,7 @@ import { getAddress, type Hex } from "viem";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import type { ConsentRequest, MediaFile, Signer, VerbContext, Decision } from "../core/types.ts";
-import { DEFAULT_RELAY_WINDOW, sameRelayWindow } from "../core/context.ts";
+import { DEFAULT_RELAY_WINDOW } from "../core/context.ts";
 import { hasPermission } from "./permissions.ts";
 import { QUOTA_LOGIN_FORMAT } from "../exec/auto.ts";
 import { clientFor, getCapabilities, selectRelayer } from "../relayer/registry.ts";
@@ -231,7 +231,7 @@ function consentedContext(ctx: VerbContext, decision: Decision, top: ConsentRequ
       value: async (req: Parameters<VerbContext["consent"]>[0]) => {
         const s = req.summary as { payload?: unknown; path?: unknown };
         const same = req.verb === VERB_SET && req.risk === "write" && req.chainId === top.chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value;
-        if (same && sameRelayWindow(top, req) && (req.profile === undefined || req.profile.toLowerCase() === top.profile?.toLowerCase())) return decision;
+        if (same && (await import("../core/approval.ts")).stepsOf(top, { ...req, calls: undefined, body: top.body })) return decision;
         return ctx.consent(req);
       },
     },

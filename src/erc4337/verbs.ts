@@ -202,7 +202,7 @@ defineVerb({
     const f = await nickFactoryStatus(ctx, chainId);
     if (!f.matches) throw nickFactoryGap(chainId, f);
     const signer = await ctx.signer(chainId);
-    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "EntryPoint v0.6", address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
+    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
     const r = await deployEntryPoint(ctx, signer, chainId);
     return { data: json(r), text: r.status === "dry-run" ? `dry-run: EntryPoint v0.6 would be deployed at ${r.address}` : `EntryPoint v0.6 deployed at ${r.address} (tx ${r.txHash})` };
   },
@@ -225,7 +225,7 @@ defineVerb({
     if (!existing || existing === "0x") {
       const f = await nickFactoryStatus(ctx, chainId);
       if (!f.matches) throw nickFactoryGap(chainId, f);
-      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06.toLowerCase(), address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
+      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
     }
     const r = await deployExtension(ctx, signer, chainId, ENTRYPOINT_V06);
     return { data: json(r), warnings, text: r.status === "already-deployed" ? `Extension4337 already deployed at ${r.address}` : r.status === "dry-run" ? `dry-run: Extension4337 would be deployed at ${r.address}` : `Extension4337 deployed at ${r.address} (tx ${r.txHash})` };
@@ -377,6 +377,7 @@ defineVerb({
     { name: "pre-verification-gas", type: "string", description: "Override preVerificationGas." },
     { name: "max-fee-per-gas", type: "string", description: "Override maxFeePerGas (wei or with unit)." },
     { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." },
+    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Bound by the approval code." },
   ],
   examples: ["up exec userop --chain 4201 --to 0x… --value '0.01 ether'", "up exec userop --chain 4201 --calls '[{\"to\":\"0x…\",\"value\":\"1000\"},{\"to\":\"0x…\",\"data\":\"0x…\"}]'"],
   async run(ctx, a) {
@@ -388,6 +389,7 @@ defineVerb({
         bundlerUrl: a.bundler === undefined ? undefined : String(a.bundler).toLowerCase() === "none" ? null : a.bundler,
         selfBundle: a["self-bundle"],
         paymasterAndData: a["paymaster-and-data"] ? hexArg(a["paymaster-and-data"], "--paymaster-and-data") : undefined,
+        maxPrefund: a["max-prefund"] === undefined ? undefined : parseAmount(a["max-prefund"], "--max-prefund"),
         gas: {
           callGasLimit: optBig(a["call-gas-limit"], "--call-gas-limit"),
           verificationGasLimit: optBig(a["verification-gas-limit"], "--verification-gas-limit"),

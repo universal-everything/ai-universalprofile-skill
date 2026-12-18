@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 6ba09c2d2cae (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint a5c584cae34a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -276,7 +276,7 @@ function setApprovalClock(fn) {
 }
 function resolveKind(req) {
   if (req.kind) return req.kind;
-  const listed = VERB_APPROVAL_KINDS[req.verb];
+  const listed = VERB_APPROVAL_KINDS[req.verb] ?? VERB_APPROVAL_KINDS[req.verb.replace(/ \([^)]*\)$/, "")];
   if (listed && listed !== "none") return listed;
   if (req.risk === "config") return "CONFIG";
   if (req.risk === "secret") return "KEYSTORE";
@@ -345,6 +345,19 @@ function relayWindow(v) {
   const b = BigInt(v);
   if (b < 0n) throw new UpError3("BAD_ARGS", `invalid relay validity duration ${b} s: the window ends before it starts`);
   return b;
+}
+var sameRelayWindow = (top, req) => req.relayValidity === void 0 || top.relayValidity !== void 0 && String(req.relayValidity) === String(top.relayValidity);
+function stepsOf(top, req) {
+  const key = (c) => `${c.to.toLowerCase()}|${c.value}|${c.data.toLowerCase()}|${c.operation ?? ""}`;
+  const payloadOf = (r) => {
+    const p = r.body?.payload;
+    return typeof p === "string" ? p.toLowerCase() : void 0;
+  };
+  if (req.chainId !== top.chainId || !sameRelayWindow(top, req)) return false;
+  if (req.profile !== void 0 && top.profile !== void 0 && req.profile.toLowerCase() !== top.profile.toLowerCase()) return false;
+  const calls = new Set((top.calls ?? []).map(key));
+  if (req.calls?.length) return req.calls.every((c) => calls.has(key(c)));
+  return payloadOf(top) !== void 0 && payloadOf(req) === payloadOf(top);
 }
 function digestOf(req, kind = resolveKind(req)) {
   const action = { v: 2, verb: req.verb, kind, chainId: req.chainId ?? null, profile: lowerHex(req.profile) ?? null, signer: lowerHex(req.signer) ?? null, body: digestBody(req) };
@@ -655,6 +668,8 @@ export {
   pendingFile,
   relayWindow,
   resolveKind,
+  sameRelayWindow,
   setApprovalClock,
-  showCode
+  showCode,
+  stepsOf
 };

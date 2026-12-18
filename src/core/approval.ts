@@ -18,7 +18,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ApprovalKind, ApprovalOffer, ConsentRequest, Decision, VerbContext } from "./types.ts";
+import type { ApprovalKind, ApprovalOffer, ConsentCall, ConsentRequest, Decision, VerbContext } from "./types.ts";
 import { appendFile } from "node:fs/promises";
 import { ALWAYS_HUMAN_VERBS, loadPolicy, type DelegationPolicy } from "./policy.ts";
 import { ensureDir, paths } from "./home.ts";
@@ -65,7 +65,8 @@ export function setApprovalClock(fn?: () => number): void {
 /** The kind of a request: its own, else the verb table, else the risk class. Never "none" for a request. */
 export function resolveKind(req: Pick<ConsentRequest, "kind" | "verb" | "risk">): ApprovalKind {
   if (req.kind) return req.kind;
-  const listed = VERB_APPROVAL_KINDS[req.verb];
+  // a step suffix ("ownership renounce (start)") keeps the step in the digest and the verb's row in the table
+  const listed = VERB_APPROVAL_KINDS[req.verb] ?? VERB_APPROVAL_KINDS[req.verb.replace(/ \([^)]*\)$/, "")];
   if (listed && listed !== "none") return listed;
   if (req.risk === "config") return "CONFIG";
   if (req.risk === "secret") return "KEYSTORE";
@@ -174,6 +175,27 @@ export function relayWindow(v: bigint | number | "unlimited"): bigint | "unlimit
   const b = BigInt(v);
   if (b < 0n) throw new UpError("BAD_ARGS", `invalid relay validity duration ${b} s: the window ends before it starts`);
   return b;
+}
+
+/** An inner request binds no relay window, or the one the approved request named. */
+export const sameRelayWindow = (top: ConsentRequest, req: ConsentRequest) => req.relayValidity === undefined || (top.relayValidity !== undefined && String(req.relayValidity) === String(top.relayValidity));
+
+/**
+ * The covers() of withinApproved: an inner request is a step of the approved plan `top` only when it is on the same chain
+ * and profile, binds no other relay window, and each of its calls is one of the plan's calls (`top.calls`) or its
+ * payload is the plan's payload (`top.body.payload`).
+ */
+export function stepsOf(top: ConsentRequest, req: ConsentRequest): boolean {
+  const key = (c: ConsentCall) => `${c.to.toLowerCase()}|${c.value}|${c.data.toLowerCase()}|${c.operation ?? ""}`;
+  const payloadOf = (r: ConsentRequest) => {
+    const p = (r.body as { payload?: unknown } | undefined)?.payload;
+    return typeof p === "string" ? p.toLowerCase() : undefined;
+  };
+  if (req.chainId !== top.chainId || !sameRelayWindow(top, req)) return false;
+  if (req.profile !== undefined && top.profile !== undefined && req.profile.toLowerCase() !== top.profile.toLowerCase()) return false;
+  const calls = new Set((top.calls ?? []).map(key));
+  if (req.calls?.length) return req.calls.every((c) => calls.has(key(c)));
+  return payloadOf(top) !== undefined && payloadOf(req) === payloadOf(top);
 }
 
 /** SHA-256 over canonical JSON of { verb, kind, chainId, profile, signer, body }. */

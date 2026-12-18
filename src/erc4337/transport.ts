@@ -12,7 +12,6 @@
 import { encodeFunctionData, type Address, type Hex } from "viem";
 import type { Signer, VerbContext, Decision } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
-import { loadPolicy, policyAllows } from "../core/policy.ts";
 import { hintForRevert } from "../chain/tx.ts";
 import { registerTransport, type ExecOptions, type ExecOutcome, type ExecRequest, type ExecTransport } from "../exec/transport.ts";
 import { ENTRYPOINT_V06, entryPoint06Abi } from "./constants.ts";
@@ -45,7 +44,24 @@ export interface UserOpExecOptions extends ExecOptions {
     nonceKey?: bigint;
     /** skip the client-side permission preflight (tests of on-chain failure decoding only) */
     skipPreflight?: boolean;
+    /** the fee ceiling: the largest prefund (wei) the op may require (default DEFAULT_USEROP_FEE_CEILING) */
+    maxPrefund?: bigint;
   };
+}
+
+/**
+ * The fee ceiling of a user operation without --max-prefund: 0.01 native units. The op's requiredPrefund (the most
+ * the profile's EntryPoint deposit can be charged) must not exceed it; the ceiling, not the moving gas price, is bound
+ * in the approval digest, so a preview's code still passes when gas moves, and a bundler cannot inflate the fee.
+ */
+export const DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+
+/** A ceiling to suggest: twice the prefund, rounded up to one significant digit (e.g. 2,469,134 → 3,000,000). */
+export function suggestCeiling(prefund: bigint): bigint {
+  const x = prefund * 2n;
+  let p = 1n;
+  while (p * 10n <= x) p *= 10n;
+  return ((x + p - 1n) / p) * p;
 }
 
 /**
@@ -93,13 +109,12 @@ function decodedView(d: DecodedProfilePayload) {
  * Consent with the real economic content of the op: total native value, real target(s) and inner selector(s).
  * Payloads that change control (permissions, extensions, URD, ownership) or cannot be classified are "admin".
  */
-export async function consentForUserOp(ctx: VerbContext, req: ExecRequest, d: DecodedProfilePayload, summary: Record<string, unknown>, verb = "exec (via userop)", bundlerOverride?: { url: string; summary: Record<string, unknown> }): Promise<Decision> {
+export async function consentForUserOp(ctx: VerbContext, req: ExecRequest, d: DecodedProfilePayload, summary: Record<string, unknown>, verb = "exec userop", bundlerOverride?: { url: string; summary: Record<string, unknown> }, feeCeiling: bigint = DEFAULT_USEROP_FEE_CEILING): Promise<Decision> {
   // every call is checked against the policy inside requireConsent (SKILL-09), for this transport too
   const single = d.calls.length === 1 ? { target: d.calls[0].to, selector: d.innerSelectors[0] } : d.calls.length === 0 ? { target: req.profile, selector: d.selector } : {};
-  // TODO(WP1 open item): bind the user operation's fee ceiling (ConsentRequest.feeCeiling) once a confirmed
-  // ceiling can be passed back on the real call; requiredPrefund moves with the gas price, so it is not used.
+  // the fee ceiling (not the moving requiredPrefund) is bound and named in say
   return ctx.consent({
-    verb, risk: d.risk, chainId: req.chainId, value: d.totalValue, ...single, profile: req.profile,
+    verb, risk: d.risk, chainId: req.chainId, value: d.totalValue, ...single, profile: req.profile, feeCeiling,
     ...(typeof summary.signer === "string" ? { signer: summary.signer as Address } : {}),
     calls: d.calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })),
     ...(d.calls.length ? {} : { body: { payload: buildCallData(req).toLowerCase() } }),
@@ -164,12 +179,22 @@ export const userOpTransport: ExecTransport = {
       signed: false,
       gasSource: prep.gasSource,
     };
+    // the fee ceiling holds before any consent (no code is spent on an op that cannot pass), also in a preview
+    const feeCeiling = opts.maxPrefund ?? DEFAULT_USEROP_FEE_CEILING;
+    summary.feeCeiling = feeCeiling.toString();
+    if (prep.requiredPrefund > feeCeiling) {
+      const suggested = suggestCeiling(prep.requiredPrefund);
+      throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
+        hint: `if the human accepts that fee: exec userop --max-prefund ${suggested}, the same value in preview and real call`,
+        details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() },
+      });
+    }
     const underfunded = prep.op.paymasterAndData === "0x" && prep.deposit < prep.requiredPrefund;
     if (underfunded && !ctx.flags.dryRun) {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
 
-    await consentForUserOp(ctx, req, decoded, summary, undefined, bundlerOverride);
+    await consentForUserOp(ctx, req, decoded, summary, (req as { verb?: string }).verb ?? "exec userop", bundlerOverride, feeCeiling);
 
     const base = { path: "userop" as const, chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     // Dry-run: never sign. The output carries the unsigned op only (it cannot pass validation).

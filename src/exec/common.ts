@@ -289,13 +289,8 @@ export function controllerValueContext(ctx: VerbContext, entryValue: bigint): Ve
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
 
-/** The relay window of a confirmation's lsp25 block: "unlimited" (until "unlimited" or 0), else until − from in seconds. */
-export function relayDuration(validFrom: string | undefined, validUntil: string): bigint | "unlimited" {
-  if (validUntil === "unlimited" || validUntil === "0") return "unlimited";
-  const d = BigInt(validUntil) - BigInt(validFrom ?? "0");
-  if (d < 0n) throw new UpError("BAD_ARGS", `relay validity window ends (${validUntil}) before it starts (${validFrom})`);
-  return d;
-}
+/** The relay window of a confirmation's lsp25 block: "unlimited" (until "unlimited" or 0), else until − from in seconds (approval.ts relayWindow refuses a negative one). */
+export const relayDuration = (from: string | undefined, until: string): bigint | "unlimited" => (until === "unlimited" || until === "0" ? "unlimited" : BigInt(until) - BigInt(from ?? "0"));
 
 /**
  * Asks for consent once for the whole request. Every call goes into ConsentRequest.calls (full calldata): the

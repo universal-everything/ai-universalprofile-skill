@@ -1,6 +1,6 @@
 # Platforms: installing and running the skill on each host
 
-The skill is one directory (`universal-profile/`: `SKILL.md`, `scripts/`, `references/`, `assets/`) that runs anywhere **Node.js 22 or newer** runs. There is no `npm install`, no native module, no admin step and nothing runs at install time. Repository: https://github.com/universal-everything/ai-universalprofile-skill (branch `main` is exactly this skill, `SKILL.md` at the root; the TypeScript sources, tests and build live on branch `source`). Releases ship `universal-profile-<version>.tar.gz` with a `SHA256SUMS` file.
+The skill is one directory (`universal-profile/`: `SKILL.md`, `scripts/`, `references/`, `assets/`) that runs anywhere **Node.js 22.14 or newer** runs. There is no `npm install`, no native module, no admin step and nothing runs at install time. Repository: https://github.com/universal-everything/ai-universalprofile-skill (branch `main` is exactly this skill, `SKILL.md` at the root; the TypeScript sources, tests and build live on branch `source`). Releases ship `universal-profile-<version>.tar.gz` with a `SHA256SUMS` file.
 
 Status words below: **documented** = the host's own documentation describes this route; **candidate** = should work, not yet proven by an end-to-end test on a fresh installation; **not available** = missing in this version. No host has a recorded end-to-end pass for this version yet; do not tell a human that a host "is supported and tested".
 

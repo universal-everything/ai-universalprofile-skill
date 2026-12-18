@@ -5,7 +5,7 @@
 //    permissions, signer bit 23, deposit;
 //  - enable/disable as one setDataBatch on the profile (routed through
 //    executeAsProfile, default via the Key Manager), with idempotent steps.
-import { DEFAULT_RELAY_WINDOW, stepsOf, withinApproved } from "../core/context.ts";
+import { DEFAULT_RELAY_WINDOW, withinApproved } from "../core/context.ts";
 import { encodeFunctionData, getAddress, keccak256, size, type Address, type Hex } from "viem";
 import type { ConsentCall, ConsentRequest, Signer, VerbContext } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
@@ -520,7 +520,7 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
   // Under the delegated policy the deposit call was checked with the plan above (no half-way stop) and each step
   // still asks on its own. With the human's code (or host box) exactly the steps of this confirmed plan (its
   // setDataBatch, its deposit, its relay window) are covered by that one decision; anything else asks again.
-  const sctx = withinApproved(ctx, decision, stepsOf(top));
+  const sctx = withinApproved(ctx, decision, top);
   const run = async (i: number, f: () => Promise<any>) => {
     try {
       const r = await f();
@@ -638,7 +638,7 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     },
   };
   const decision = await ctx.consent(top);
-  const sctx = withinApproved(ctx, decision, stepsOf(top));
+  const sctx = withinApproved(ctx, decision, top);
   if (steps[0].status === "todo") {
     const r = await withdraw4337(sctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
@@ -711,9 +711,9 @@ export async function withdraw4337(ctx: VerbContext, signer: Signer, o: Withdraw
       selector: withdrawToCalldata(to, amount).slice(0, 10) as Hex,
       calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
       ...(o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {}),
-      summary: { action: "withdraw the profile's EntryPoint deposit to another address", description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
+      summary: { description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
     };
-    wctx = withinApproved(ctx, await ctx.consent(top), stepsOf(top));
+    wctx = withinApproved(ctx, await ctx.consent(top), top);
   }
   const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? undefined : await depositOf(ctx, o.chainId, o.profile, entryPoint);

@@ -8,6 +8,7 @@ import { skillDir } from "../core/assets.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import { ensureDir } from "../core/home.ts";
+import { meetsNodeFloor } from "../core/node-floor.ts";
 import { loadPolicy, savePolicy, DEFAULT_POLICY } from "../core/policy.ts";
 import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
 import { VERSION, SOURCE } from "../version.ts";
@@ -82,8 +83,8 @@ defineVerb({
   params: [{ name: "offline", type: "boolean", description: "Skip network checks." }],
   async run(ctx, a) {
     const checks: { name: string; ok: boolean; detail: string; remedy?: string }[] = [];
-    const major = Number(process.versions.node.split(".")[0]);
-    checks.push({ name: "node", ok: major >= 22, detail: `Node ${process.versions.node}`, remedy: major >= 22 ? undefined : "install Node >= 22 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
+    const nodeOk = meetsNodeFloor();
+    checks.push({ name: "node", ok: nodeOk, detail: `Node ${process.versions.node}`, remedy: nodeOk ? undefined : "install Node >= 22.14 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
     try {
       await ensureDir(ctx.home);
       accessSync(ctx.home, constants.W_OK);

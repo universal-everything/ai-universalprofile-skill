@@ -40,6 +40,10 @@ function send(msg: unknown) {
   // a confirmation-generated password went out in this one response (approval.say): no later output may carry it.
   // Only the passwords this line carried are registered now; a concurrent response's own stays pending until it is written.
   flushAfterOutput(out);
+  // a failed call: a password its code generated but this response did not carry is registered now, so no later
+  // response of this long-running server can carry it
+  const m = msg as { error?: unknown; result?: { isError?: unknown } };
+  if (m?.error || m?.result?.isError === true) flushAfterOutput();
 }
 
 function referenceFiles(): { uri: string; name: string; path: string }[] {
@@ -145,7 +149,8 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
 export async function runMcpServer(): Promise<void> {
   // The host box (WP3) is the human's switch in the host's own MCP server configuration, read once here at start:
   // no verb, config.json key or tool argument can turn it on. Kind action only; session D adds the provider.
-  if (process.env.UP_HOST_CONFIRM === "1") (await import("../core/approval.ts")).configureHostApproval(true);
+  const approval = await import("../core/approval.ts");
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true);
   process.env.UP_MCP_SERVER = "1"; // standard input carries the protocol: verbs must not read it (backup --password-stdin)
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set<Promise<void>>();

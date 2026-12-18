@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 6ba09c2d2cae (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint a5c584cae34a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7806,6 +7806,20 @@ import { existsSync as existsSync12, accessSync, constants, readFileSync as read
 import { createHash } from "node:crypto";
 import { join as join8 } from "node:path";
 
+// src/core/node-floor.ts
+var NODE_FLOOR = [22, 14, 0];
+var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
+function meetsNodeFloor(version = process.versions.node) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!m) return false;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) if (v[i] !== NODE_FLOOR[i]) return v[i] > NODE_FLOOR[i];
+  return true;
+}
+function nodeFloorProblem(version = process.versions.node) {
+  return meetsNodeFloor(version) ? void 0 : `the Universal Profile skill ${NODE_FLOOR_MESSAGE} (this is Node.js ${version}); install a current Node.js LTS`;
+}
+
 // src/core/policy.ts
 var policy_exports = {};
 __export(policy_exports, {
@@ -7960,7 +7974,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "6ba09c2d2cae" : "source";
+var SOURCE = true ? "a5c584cae34a" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8175,8 +8189,8 @@ defineVerb({
   params: [{ name: "offline", type: "boolean", description: "Skip network checks." }],
   async run(ctx, a) {
     const checks = [];
-    const major = Number(process.versions.node.split(".")[0]);
-    checks.push({ name: "node", ok: major >= 22, detail: `Node ${process.versions.node}`, remedy: major >= 22 ? void 0 : "install Node >= 22 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
+    const nodeOk = meetsNodeFloor();
+    checks.push({ name: "node", ok: nodeOk, detail: `Node ${process.versions.node}`, remedy: nodeOk ? void 0 : "install Node >= 22.14 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
     try {
       await ensureDir(ctx.home);
       accessSync(ctx.home, constants.W_OK);
@@ -8754,27 +8768,13 @@ function humanRequired(ctx, reason) {
     consent: { value: (req) => ctx.consent({ ...req, needsHuman: req.needsHuman ? `${req.needsHuman}; ${reason}` : reason }) }
   });
 }
-function withinApproved(ctx, d, covers2) {
+function withinApproved(ctx, d, top) {
   if (d.via === "policy") return ctx;
   return Object.create(ctx, {
-    consent: { value: async (req) => covers2(req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req) }
+    consent: { value: async (req) => (await import("./approval.mjs")).stepsOf(top, req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req) }
   });
 }
 var DEFAULT_RELAY_WINDOW = 660n;
-var sameRelayWindow = (top, req) => req.relayValidity === void 0 || top.relayValidity !== void 0 && String(req.relayValidity) === String(top.relayValidity);
-function stepsOf(top) {
-  const key = (c) => `${c.to.toLowerCase()}|${c.value}|${c.data.toLowerCase()}|${c.operation ?? ""}`;
-  const calls = new Set((top.calls ?? []).map(key));
-  const payloadOf = (r) => r.body?.payload;
-  const payload = typeof payloadOf(top) === "string" ? payloadOf(top).toLowerCase() : void 0;
-  return (req) => {
-    if (req.chainId !== top.chainId || !sameRelayWindow(top, req)) return false;
-    if (req.profile !== void 0 && top.profile !== void 0 && req.profile.toLowerCase() !== top.profile.toLowerCase()) return false;
-    if (req.calls?.length) return req.calls.every((c) => calls.has(key(c)));
-    const p = payloadOf(req);
-    return payload !== void 0 && typeof p === "string" && p.toLowerCase() === payload;
-  };
-}
 async function preloadConfig(ctx) {
   return ctx.config();
 }
@@ -9972,12 +9972,7 @@ function controllerValueContext(ctx, entryValue) {
   if (entryValue === 0n) return ctx;
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
-function relayDuration(validFrom, validUntil) {
-  if (validUntil === "unlimited" || validUntil === "0") return "unlimited";
-  const d = BigInt(validUntil) - BigInt(validFrom ?? "0");
-  if (d < 0n) throw new UpError("BAD_ARGS", `relay validity window ends (${validUntil}) before it starts (${validFrom})`);
-  return d;
-}
+var relayDuration = (from, until) => until === "unlimited" || until === "0" ? "unlimited" : BigInt(until) - BigInt(from ?? "0");
 async function consentForRequest(ctx, req, confirmation) {
   const payload = upPayload(req);
   const decoded = req.calls?.length ? void 0 : decodeProfilePayload(payload);
@@ -12694,7 +12689,7 @@ function consentedContext(ctx, decision, top, payload, path) {
       value: async (req) => {
         const s = req.summary;
         const same2 = req.verb === VERB_SET && req.risk === "write" && req.chainId === top.chainId && s?.path === path && typeof s?.payload === "string" && s.payload.toLowerCase() === payload.toLowerCase() && !req.value;
-        if (same2 && sameRelayWindow(top, req) && (req.profile === void 0 || req.profile.toLowerCase() === top.profile?.toLowerCase())) return decision;
+        if (same2 && (await import("./approval.mjs")).stepsOf(top, { ...req, calls: void 0, body: top.body })) return decision;
         return ctx.consent(req);
       }
     }
@@ -15018,7 +15013,7 @@ async function enable4337(ctx, signer, o) {
   };
   const decision = await ctx.consent(top);
   const dry = ctx.flags.dryRun;
-  const sctx = withinApproved(ctx, decision, stepsOf(top));
+  const sctx = withinApproved(ctx, decision, top);
   const run = async (i, f) => {
     try {
       const r = await f();
@@ -15117,7 +15112,7 @@ async function disable4337(ctx, signer, o) {
     }
   };
   const decision = await ctx.consent(top);
-  const sctx = withinApproved(ctx, decision, stepsOf(top));
+  const sctx = withinApproved(ctx, decision, top);
   if (steps[0].status === "todo") {
     const r = await withdraw4337(sctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
@@ -15165,9 +15160,9 @@ async function withdraw4337(ctx, signer, o) {
       selector: withdrawToCalldata(to, amount).slice(0, 10),
       calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
       ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
-      summary: { action: "withdraw the profile's EntryPoint deposit to another address", description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
+      summary: { description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
     };
-    wctx = withinApproved(ctx, await ctx.consent(top), stepsOf(top));
+    wctx = withinApproved(ctx, await ctx.consent(top), top);
   }
   const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? void 0 : await depositOf(ctx, o.chainId, o.profile, entryPoint);
@@ -15389,6 +15384,13 @@ function describeCalls(calls) {
 }
 
 // src/erc4337/transport.ts
+var DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+function suggestCeiling(prefund) {
+  const x = prefund * 2n;
+  let p = 1n;
+  while (p * 10n <= x) p *= 10n;
+  return (x + p - 1n) / p * p;
+}
 async function resolveBundler(ctx, chainId, override, forceSelf = false) {
   if (forceSelf || override === null || override === "none") return {};
   const configured = (await ctx.config()).bundlers?.[String(chainId)];
@@ -15420,7 +15422,7 @@ function decodedView(d) {
     reasons: d.reasons
   };
 }
-async function consentForUserOp(ctx, req, d, summary, verb = "exec (via userop)", bundlerOverride) {
+async function consentForUserOp(ctx, req, d, summary, verb = "exec userop", bundlerOverride, feeCeiling = DEFAULT_USEROP_FEE_CEILING) {
   const single2 = d.calls.length === 1 ? { target: d.calls[0].to, selector: d.innerSelectors[0] } : d.calls.length === 0 ? { target: req.profile, selector: d.selector } : {};
   return ctx.consent({
     verb,
@@ -15429,6 +15431,7 @@ async function consentForUserOp(ctx, req, d, summary, verb = "exec (via userop)"
     value: d.totalValue,
     ...single2,
     profile: req.profile,
+    feeCeiling,
     ...typeof summary.signer === "string" ? { signer: summary.signer } : {},
     calls: d.calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })),
     ...d.calls.length ? {} : { body: { payload: buildCallData(req).toLowerCase() } },
@@ -15488,11 +15491,20 @@ var userOpTransport = {
       signed: false,
       gasSource: prep.gasSource
     };
+    const feeCeiling = opts.maxPrefund ?? DEFAULT_USEROP_FEE_CEILING;
+    summary.feeCeiling = feeCeiling.toString();
+    if (prep.requiredPrefund > feeCeiling) {
+      const suggested = suggestCeiling(prep.requiredPrefund);
+      throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
+        hint: `if the human accepts that fee: exec userop --max-prefund ${suggested}, the same value in preview and real call`,
+        details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() }
+      });
+    }
     const underfunded = prep.op.paymasterAndData === "0x" && prep.deposit < prep.requiredPrefund;
     if (underfunded && !ctx.flags.dryRun) {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
-    await consentForUserOp(ctx, req, decoded, summary, void 0, bundlerOverride);
+    await consentForUserOp(ctx, req, decoded, summary, req.verb ?? "exec userop", bundlerOverride, feeCeiling);
     const base = { path: "userop", chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     if (ctx.flags.dryRun) return { ...base, status: "dry-run" };
     const signed = await signPreparedUserOp(ctx, signer, prep);
@@ -15675,7 +15687,7 @@ defineVerb({
     const f = await nickFactoryStatus(ctx, chainId);
     if (!f.matches) throw nickFactoryGap(chainId, f);
     const signer = await ctx.signer(chainId);
-    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "EntryPoint v0.6", address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
+    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
     const r = await deployEntryPoint(ctx, signer, chainId);
     return { data: json(r), text: r.status === "dry-run" ? `dry-run: EntryPoint v0.6 would be deployed at ${r.address}` : `EntryPoint v0.6 deployed at ${r.address} (tx ${r.txHash})` };
   }
@@ -15697,7 +15709,7 @@ defineVerb({
     if (!existing || existing === "0x") {
       const f = await nickFactoryStatus(ctx, chainId);
       if (!f.matches) throw nickFactoryGap(chainId, f);
-      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06.toLowerCase(), address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
+      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
     }
     const r = await deployExtension(ctx, signer, chainId, ENTRYPOINT_V06);
     return { data: json(r), warnings, text: r.status === "already-deployed" ? `Extension4337 already deployed at ${r.address}` : r.status === "dry-run" ? `dry-run: Extension4337 would be deployed at ${r.address}` : `Extension4337 deployed at ${r.address} (tx ${r.txHash})` };
@@ -15830,7 +15842,8 @@ defineVerb({
     { name: "verification-gas-limit", type: "string", description: "Override verificationGasLimit." },
     { name: "pre-verification-gas", type: "string", description: "Override preVerificationGas." },
     { name: "max-fee-per-gas", type: "string", description: "Override maxFeePerGas (wei or with unit)." },
-    { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." }
+    { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." },
+    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Bound by the approval code." }
   ],
   examples: ["up exec userop --chain 4201 --to 0x… --value '0.01 ether'", `up exec userop --chain 4201 --calls '[{"to":"0x…","value":"1000"},{"to":"0x…","data":"0x…"}]'`],
   async run(ctx, a) {
@@ -15842,6 +15855,7 @@ defineVerb({
         bundlerUrl: a.bundler === void 0 ? void 0 : String(a.bundler).toLowerCase() === "none" ? null : a.bundler,
         selfBundle: a["self-bundle"],
         paymasterAndData: a["paymaster-and-data"] ? hexArg(a["paymaster-and-data"], "--paymaster-and-data") : void 0,
+        maxPrefund: a["max-prefund"] === void 0 ? void 0 : parseAmount2(a["max-prefund"], "--max-prefund"),
         gas: {
           callGasLimit: optBig(a["call-gas-limit"], "--call-gas-limit"),
           verificationGasLimit: optBig(a["verification-gas-limit"], "--verification-gas-limit"),
@@ -18914,22 +18928,6 @@ function renderError(verb, e, json2) {
 // src/cli/main.ts
 init_errors();
 init_secret_guard();
-
-// src/core/node-floor.ts
-var NODE_FLOOR = [22, 14, 0];
-var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
-function meetsNodeFloor(version = process.versions.node) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
-  if (!m) return false;
-  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
-  for (let i = 0; i < 3; i++) if (v[i] !== NODE_FLOOR[i]) return v[i] > NODE_FLOOR[i];
-  return true;
-}
-function nodeFloorProblem(version = process.versions.node) {
-  return meetsNodeFloor(version) ? void 0 : `the Universal Profile skill ${NODE_FLOOR_MESSAGE} (this is Node.js ${version}); install a current Node.js LTS`;
-}
-
-// src/cli/main.ts
 function helpFor(v) {
   const pos = v.params.filter((p) => p.positional !== void 0).sort((a, b) => a.positional - b.positional);
   const usage = `up ${v.name}${pos.map((p) => p.required ? ` <${p.name}>` : ` [${p.name}]`).join("")} [options]`;
@@ -19051,6 +19049,8 @@ function send(msg) {
   const out = containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line;
   process.stdout.write(out + "\n");
   flushAfterOutput(out);
+  const m = msg;
+  if (m?.error || m?.result?.isError === true) flushAfterOutput();
 }
 function referenceFiles() {
   const dir = join16(skillDir(), "references");
@@ -19149,7 +19149,8 @@ risk: ${v.risk}`,
   }
 }
 async function runMcpServer() {
-  if (process.env.UP_HOST_CONFIRM === "1") (await import("./approval.mjs")).configureHostApproval(true);
+  const approval = await import("./approval.mjs");
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true);
   process.env.UP_MCP_SERVER = "1";
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = /* @__PURE__ */ new Set();

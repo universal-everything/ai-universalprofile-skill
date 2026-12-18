@@ -455,7 +455,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     };
     const r = await run(c, "exec userop", { chain, profile: A.up, to: recorder, value: "9" });
     expect((r.data as any).status).toBe("success");
-    expect(spy.log).toEqual(["consent:exec (via userop)", "sign"]);
+    expect(spy.log).toEqual(["consent:exec userop", "sign"]);
     expect(spy.signatures).toBe(1);
 
     // consent refused ⇒ nothing is signed
@@ -466,6 +466,30 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     };
     await failure(run(c2, "exec userop", { chain, profile: A.up, to: recorder, value: "9" }));
     expect(refused.signatures).toBe(0);
+  });
+
+  it("D8 MEDIUM-1: the fee ceiling holds before consent, is bound in the digest and named in say; preview → code → real with the same --max-prefund", async () => {
+    // a ceiling below the op's requiredPrefund: refused before any consent or signature, with a suggested ceiling
+    const spy = spySigner(agent);
+    const low = await failure(run(testContext(home, spy.signer, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": "1" }));
+    expect(low.code).toBe("POLICY_DENIED");
+    const d = low.details as any;
+    expect(BigInt(d.suggestedMaxPrefund)).toBeGreaterThanOrEqual(BigInt(d.requiredPrefund));
+    expect(spy.signatures).toBe(0);
+    // the suggested ceiling: the preview's code passes the real call with the same flag (gas may move in between)
+    const { offer, result } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": d.suggestedMaxPrefund });
+    expect(offer.say).toContain(`fee ceiling ${d.suggestedMaxPrefund} wei`);
+    expect((result.data as any).status).toBe("success");
+    // a code for one ceiling never passes a higher one
+    const pre = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9" }).then(() => "ok");
+    expect(pre).toBe("ok");
+    const v = getVerb("exec userop")!;
+    const a1 = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "9" });
+    const p1 = testContext(home, agent, { dryRun: true, yes: false, args: a1 });
+    await v.run(p1, a1);
+    const reply = p1.issuedApprovals!()[0].reply;
+    const a2 = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "9", "max-prefund": "1 ether" });
+    await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a2 }), a2)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
   });
 
   it("raw --payload: consent sees the decoded value, target and inner selector; control-changing or unknown payloads are admin", async () => {

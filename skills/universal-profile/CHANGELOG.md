@@ -19,8 +19,12 @@ All notable changes to the Universal Profile Agent Skill. Versions follow Semant
 - **Breaking:** the audit log records `decision` (`policy`, `code` or `host`), `kind` and `digest`, never a code, a password or free text; the `approval` field is no longer written.
 - **Breaking:** Node.js 22.14 or newer (`engines` `>=22.14`); an older Node stops at start with "needs Node.js 22.14 or newer" (MCP: a JSON-RPC error at `initialize`).
 - Removed MCP parameters answer `BAD_ARGS` with a hint naming the replacement instead of a generic "unknown option" (the mechanism; the list follows with the backup changes).
+- **Breaking:** user operations have a fee ceiling: the op's `requiredPrefund` may not exceed `--max-prefund` (`exec userop`; default 0.01 native units, also for `--via userop`), refused with `POLICY_DENIED` and a suggested ceiling before anything is signed. The ceiling, not the moving gas price, is part of the code and named in `say`.
+- A code also binds what a verb resolved: a backup file's SHA-256 and the keys and profiles it restores, the keys and profiles an export writes, the profile and signing key of 4337 deposits, withdrawals, enable and disable, `profile link`'s profile, and the chains `relayer add` registers (now read from the relayer before the approval and shown in it). One code for 4337 enable/disable covers only the steps it names.
+- `profile metadata set --dry-run` issues the code when the write would need one.
 
 ### Fixed
+- A relay call with `--valid-from` and `--valid-until 0` is shown and approved as unlimited (LSP25: an end of 0 never expires) instead of a negative window.
 
 ## [1.1.1] — 2026-12-18
 

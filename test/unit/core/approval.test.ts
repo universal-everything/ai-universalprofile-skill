@@ -146,6 +146,8 @@ describe("support", () => {
     expect(() => coerceArgs(v, { "explicit-consent": true })).toThrow(expect.objectContaining({ code: "BAD_ARGS", hint: "the EXPORT code replaces it" }));
     expect(() => coerceArgs(v, { mode: "unencrypted" })).toThrow(expect.objectContaining({ code: "BAD_ARGS", hint: "use --mode encrypted" }));
     expect(coerceArgs(v, { mode: "encrypted" })).toMatchObject({ mode: "encrypted" });
+    delete REMOVED_PARAMS["zz removed test"];
+    delete REMOVED_VALUES["zz removed test"];
   });
   it("the pending store lives under the state folder", async () => {
     await issueCode(home, send());
@@ -233,7 +235,7 @@ describe("design-review fixes (D8)", () => {
     expect(relayDuration("1797634000", "0")).toBe("unlimited");
     expect(relayDuration("100", "760")).toBe(660n);
     expect(relayDuration("0", (2n ** 128n - 1n).toString())).toBe(2n ** 128n - 1n); // exact, no Number overflow
-    expect(() => relayDuration("1000", "10")).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
+    expect(() => relayWindow(relayDuration("1000", "10"))).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
     expect(() => relayWindow(-5n)).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
     expect(() => digestOf(send({ relayValidity: -1 }))).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
     expect(decodeValidityTimestamps(encodeValidityTimestamps(1797634000n, 0n)).unlimited).toBe(true);
@@ -268,10 +270,10 @@ describe("design-review fixes (D8)", () => {
 
 describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan", () => {
   it("stepsOf: same chain and profile, the plan's calls or payload, and the relay window the plan named", async () => {
-    const { stepsOf } = await import("../../../src/core/context.ts");
+    const { stepsOf: steps } = await import("../../../src/core/approval.ts");
     const call = { to: TO, value: 1n, data: "0xb760faf9" as const, operation: 0 };
     const top: ConsentRequest = { verb: "account 4337 enable", risk: "admin", chainId: 42, profile: PROFILE, summary: {}, calls: [call], body: { payload: "0xABCD" } };
-    const covers = stepsOf(top);
+    const covers = (req: ConsentRequest) => steps(top, req);
     expect(covers({ verb: "account 4337 deposit", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call] })).toBe(true);
     expect(covers({ verb: "account 4337 enable", risk: "admin", chainId: 42, profile: PROFILE, summary: {}, calls: [], body: { payload: "0xabcd" } })).toBe(true);
     expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [{ ...call, value: 2n }] })).toBe(false);
@@ -279,7 +281,7 @@ describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan",
     expect(covers({ verb: "x", risk: "write", chainId: 42, profile: OTHER, summary: {}, calls: [call] })).toBe(false);
     expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: "unlimited" })).toBe(false);
     expect(covers({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {} })).toBe(false);
-    const relayed = stepsOf({ ...top, relayValidity: 660n });
+    const relayed = (req: ConsentRequest) => steps({ ...top, relayValidity: 660n }, req);
     expect(relayed({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: 660 })).toBe(true);
     expect(relayed({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: 7200n })).toBe(false);
   });
@@ -289,5 +291,18 @@ describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan",
     const { decodeValidityTimestamps, validityWindow } = await import("../../../src/lsp/lsp25.ts");
     const v = decodeValidityTimestamps(validityWindow(1_800_000_000n, 600));
     expect(v.end - v.start).toBe(DEFAULT_RELAY_WINDOW);
+  });
+});
+
+describe("D8 MEDIUM-1 and LOW-1", () => {
+  it("suggestCeiling: twice the prefund, rounded up to one significant digit", async () => {
+    const { suggestCeiling } = await import("../../../src/erc4337/transport.ts");
+    expect(suggestCeiling(1_234_567n)).toBe(3_000_000n);
+    expect(suggestCeiling(5n)).toBe(10n);
+    expect(suggestCeiling(4_000n)).toBe(8_000n);
+  });
+  it("a step suffix keeps the verb's row in the kind table", () => {
+    expect(resolveKind({ verb: "ownership renounce (confirm)", risk: "admin" })).toBe("action");
+    expect(resolveKind({ verb: "relayer add (x)", risk: "admin" })).toBe("CONFIG");
   });
 });
