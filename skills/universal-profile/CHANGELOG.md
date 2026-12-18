@@ -2,7 +2,7 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
-## [1.1.0] — Unreleased
+## [1.1.0] — 2026-12-18
 
 ### Added
 - **`x402 pay`** (MCP `up_x402_pay`): pays for one public HTTPS GET with x402 v2 (exact scheme, EIP-3009) from the Universal Profile, in native USDC on Base or, on explicit request, Base Sepolia. The skill builds the authorization itself and never signs server-supplied typed data, checks the profile's ERC-1271 signature before sending it, and reports success only when the USDC receipt shows this authorization and transfer. Contributed by @Prozqa ([#5](https://github.com/universal-everything/ai-universalprofile-skill/pull/5)).
