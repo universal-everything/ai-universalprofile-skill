@@ -57,6 +57,7 @@ A version tag (`v*`) on `source` runs the release workflow. Its `build` job (rea
 Two limits of the workflow's `GITHUB_TOKEN`:
 
 - It may not push a commit that adds or changes `.github/workflows/test.yml`. For such a release (1.0.1 included, which adds the file; later, any change to `build/main-ci/test.yml`), a maintainer runs `npm run publish:main -- --push --pr` with their own credentials **before** pushing the tag. The workflow then finds `publish/v<version>` already holding the tree, reuses it without pushing and updates the pull request; otherwise it stops before pushing with an error that says so.
+- It has no signing key: a publish commit the workflow makes itself is unsigned and would be blocked by the rule requiring signed commits. So for **every** release a maintainer runs the signed manual publish (`npm run publish:main -- --push --pr` with `commit.gpgsign` and a usable `user.signingkey`) before pushing the tag (AGENTS.md, release step 7); the workflow then reuses that branch. With signing set but no usable key, the script stops with a clear message and pushes nothing.
 - It can open the pull request only when "Allow GitHub Actions to create and approve pull requests" is enabled (repository or organisation settings, Actions, General). Without it, the workflow prints a notice with the command to run by hand instead of failing. Enabling it does not lower `main`: the bot is not in the required reviewer team and cannot approve its own pull request.
 
 ## Versioning and releases
