@@ -1,0 +1,116 @@
+import { join } from "node:path";
+import { encodeEventTopics, isAddress, parseAbi, toHex, type Address, type Hex } from "viem";
+import { UpError } from "../core/errors.ts";
+import { isJsonObject, readJsonStrict, writeJson } from "../core/home.ts";
+import type { VerbContext } from "../core/types.ts";
+import { assertRpcChainId, read } from "../lsp/read.ts";
+import { usdc, type Offer } from "./protocol.ts";
+
+const abi = parseAbi([
+  "function authorizationState(address,bytes32) view returns (bool)",
+  "event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)",
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+]);
+
+type Terms = Pick<Offer, "chainId" | "asset" | "payTo" | "amount">;
+
+// PAYMENT-RESPONSE alone is the seller's assertion. Check USDC's receipt for this specific
+// authorization and transfer. No receipt yet (an RPC behind the facilitator) is "unknown".
+export async function receiptState(ctx: VerbContext, offer: Terms, profile: Address, nonce: Hex, tx: Hex): Promise<"confirmed" | "mismatch" | "unknown"> {
+  type Log = { address: string; topics: string[]; data: string; removed?: boolean };
+  type Receipt = { status: string; transactionHash: string; logs: Log[] };
+  const receipt = await ctx.rpc.request<Receipt | null>(offer.chainId, "eth_getTransactionReceipt", [tx]);
+  if (!receipt) return "unknown";
+  if (receipt.status !== "0x1" || receipt.transactionHash.toLowerCase() !== tx.toLowerCase()) return "mismatch";
+  const has = (topics: readonly unknown[], data: Hex) => receipt.logs.some((l) =>
+    !l.removed && l.address.toLowerCase() === offer.asset.toLowerCase() && l.data.toLowerCase() === data &&
+    l.topics.length === topics.length && l.topics.every((t, i) => t.toLowerCase() === topics[i]));
+  return has(encodeEventTopics({ abi, eventName: "AuthorizationUsed", args: { authorizer: profile, nonce } }), "0x") &&
+    has(encodeEventTopics({ abi, eventName: "Transfer", args: { from: profile, to: offer.payTo } }), toHex(BigInt(offer.amount), { size: 32 }))
+    ? "confirmed" : "mismatch";
+}
+
+export async function confirmed(ctx: VerbContext, offer: Terms, profile: Address, nonce: Hex, tx: Hex) {
+  return (await receiptState(ctx, offer, profile, nonce, tx)) === "confirmed";
+}
+
+// Do not store headers, signatures, approval text, URLs, response content or raw errors here.
+const deliveries = ["not-sent", "unknown", "http-error", "oversize", "interrupted", "invalid-utf8", "storage-error", "delivered"] as const;
+export type Attempt = Terms & {
+  profile: Address; nonce: Hex; validBefore: string; resourceHash: string;
+  fromBlock: Hex; transaction?: Hex; status?: number;
+  delivery: typeof deliveries[number]; settlement: "confirmed" | "pending" | "unknown";
+};
+const bytes32 = (s: unknown): s is Hex => typeof s === "string" && /^0x[0-9a-f]{64}$/i.test(s);
+const folder = (home: string, chainId: number) => join(home, "x402", String(chainId));
+const index = (profile: Address, hash: string) => profile.toLowerCase() + "-" + hash + ".json";
+
+export async function saveAttempt(home: string, a: Attempt, first = false) {
+  const dir = folder(home, a.chainId);
+  await writeJson(join(dir, a.nonce + ".json"), a);
+  if (first) {
+    await writeJson(join(dir, index(a.profile, a.resourceHash)), a.nonce);
+    await writeJson(join(dir, "latest.json"), a.nonce);
+  }
+}
+
+async function loadAttempt(home: string, chainId: number, nonce: unknown): Promise<Attempt> {
+  const invalid = new UpError("BAD_ARGS", "missing or invalid local x402 authorization record");
+  if (!bytes32(nonce)) throw invalid;
+  const a = await readJsonStrict<unknown>(join(folder(home, chainId), nonce.toLowerCase() + ".json"), null);
+  if (!isJsonObject(a) || a.chainId !== chainId || a.nonce !== nonce.toLowerCase() || a.asset !== usdc(chainId).asset ||
+      typeof a.profile !== "string" || !isAddress(a.profile) || typeof a.payTo !== "string" || !isAddress(a.payTo) ||
+      typeof a.amount !== "string" || !/^[1-9][0-9]{0,77}$/.test(a.amount) ||
+      typeof a.validBefore !== "string" || !/^\d{1,15}$/.test(a.validBefore) ||
+      typeof a.resourceHash !== "string" || !/^[a-f0-9]{64}$/.test(a.resourceHash) ||
+      typeof a.fromBlock !== "string" || !/^0x[0-9a-f]{1,16}$/i.test(a.fromBlock) ||
+      (a.transaction !== undefined && !bytes32(a.transaction)) ||
+      (a.status !== undefined && !Number.isInteger(a.status)) ||
+      !deliveries.some(v => v === a.delivery) || !["confirmed", "pending", "unknown"].some(v => v === a.settlement)) throw invalid;
+  return a as Attempt;
+}
+
+export async function previousAttempt(home: string, chainId: number, profile: Address, hash: string) {
+  const nonce = await readJsonStrict<unknown>(join(folder(home, chainId), index(profile, hash)), undefined);
+  if (nonce === undefined) return;
+  const a = await loadAttempt(home, chainId, nonce);
+  if (a.profile !== profile || a.resourceHash !== hash) throw new UpError("POLICY_DENIED", "invalid x402 resource history");
+  if (a.settlement !== "confirmed" || a.delivery !== "delivered") return a.nonce;
+}
+
+// A lost HTTP response can still be reconciled using the indexed nonce. Limit the
+// log query to the authorization window with a generous margin on Base (2 s blocks).
+async function findTransfer(ctx: VerbContext, a: Attempt) {
+  const topics = encodeEventTopics({ abi, eventName: "AuthorizationUsed", args: { authorizer: a.profile, nonce: a.nonce } });
+  const head = BigInt(await ctx.rpc.request<Hex>(a.chainId, "eth_blockNumber", []));
+  const end = BigInt(a.fromBlock) + 600n;
+  const logs = await ctx.rpc.request<{ transactionHash: Hex; removed?: boolean }[]>(a.chainId, "eth_getLogs", [{
+    address: a.asset, fromBlock: a.fromBlock, toBlock: toHex(head < end ? head : end), topics,
+  }]);
+  const match = logs.find(l => !l.removed && bytes32(l.transactionHash));
+  return match?.transactionHash;
+}
+
+export async function status(ctx: VerbContext, args: Record<string, string>) {
+  if (!args.chain) throw new UpError("BAD_ARGS", "select --chain explicitly");
+  const chainId = ctx.chainId(args.chain);
+  usdc(chainId);
+  const nonce = args.nonce ?? await readJsonStrict<unknown>(join(folder(ctx.home, chainId), "latest.json"), null);
+  const a = await loadAttempt(ctx.home, chainId, nonce);
+  await assertRpcChainId(ctx, chainId);
+  let tx = a.transaction;
+  const check = (hash: Hex) => confirmed(ctx, a, a.profile, a.nonce, hash).catch(() => false);
+  let settled = tx ? await check(tx) : false;
+  if (!settled) {
+    const recovered = await findTransfer(ctx, a).catch(() => undefined);
+    if (recovered && await check(recovered)) { tx = recovered; settled = true; }
+  }
+  // authorizationState is also true for cancellations. It cannot prove a transfer.
+  const usedOrCanceled = settled || await read<boolean>(ctx, chainId, a.asset, abi, "authorizationState", [a.profile, a.nonce]).catch(() => null);
+  return {
+    data: { chainId, profile: a.profile, nonce: a.nonce, asset: a.asset, payTo: a.payTo, amount: a.amount,
+      validBefore: a.validBefore, transaction: tx ?? null, status: a.status, delivery: a.delivery,
+      usedOrCanceled, settlement: settled ? "confirmed" : a.settlement === "pending" ? "pending" : "unknown" },
+    warnings: settled && a.delivery === "delivered" ? [] : ["Do not retry automatically. Check payment and delivery separately."],
+  };
+}

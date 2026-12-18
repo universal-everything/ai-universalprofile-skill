@@ -7,12 +7,13 @@ All notable changes to the Universal Profile Agent Skill. Versions follow Semant
 ### Added
 - **`x402 pay`** (MCP `up_x402_pay`): pays for one public HTTPS GET with x402 v2 (exact scheme, EIP-3009) from the Universal Profile, in native USDC on Base or, on explicit request, Base Sepolia. The skill builds the authorization itself and never signs server-supplied typed data, checks the profile's ERC-1271 signature before sending it, and reports success only when the USDC receipt shows this authorization and transfer. Contributed by @Prozqa ([#5](https://github.com/universal-everything/ai-universalprofile-skill/pull/5)).
 - **x402 budget in the policy**: `x402MaxPerPaymentUSDC` (highest price of one payment) and `x402MonthlyUSDC` (total per UTC month and chain), decimal USDC strings, both zero by default. Inside both the agent pays on its own with `--yes`; above either, one payment needs the matching `--quote` from a `--dry-run` preview and the human's `--approval`, and the limits stay unchanged (only `policy set` changes them). Autonomous payments count toward `maxTxPerDay`.
-- x402 output: `settled: "unconfirmed"` with `reconcile` details when the seller delivered but the transfer is not (yet) visible on chain; `withinLimits`, `maxPerPaymentUSDC` and `redactedQueryParameters` in the preview and confirmation.
+- `x402 status` (MCP `up_x402_status`) checks the latest authorization or a specific nonce, including when a transaction hash was lost.
+- The x402 client supports payment identifiers and declines unsupported extensions before signing.
 
 ### Changed
-- `x402 pay` waits up to about 20 seconds for the USDC receipt after a delivery and then returns the paid body flagged `settled: "unconfirmed"` instead of discarding it. It never pays again on its own.
-- The x402 confirmation shows the full resource URL including the query (it defines what is bought); values of parameters whose names look like credentials are shown as `[redacted]`. A challenge for a different `resource.url` names the URL the seller declared (sanitized).
-- `references/protocols.md` says which facilitators are known to accept a profile's ERC-1271 signature (the reference implementations; hosted facilitators unverified), that `HTTPS_PROXY` is ignored and IPv6-only hosts are unsupported. Tests settle a profile-signed authorization on Circle's real FiatToken v2.2 bytecode.
+- Separate settlement and delivery outcomes. Keep delivered bodies private by default and report `X402_DELIVERY_FAILED` even if settlement succeeded. Check the nonce before authorizing a new purchase.
+- Verify x402 budget grants, one-off approvals and generic EIP-3009 authorizations through a terminal or MCP confirmation. Reject credential-like URLs before contacting the merchant.
+- Verified one deployed profile payment on Base Sepolia through the public x402 test facilitator with a local HTTPS merchant.
 - `build/publish-main.mjs` signs the publish commit (`git commit-tree -S`) when the git config has `commit.gpgsign`, and replaces an unsigned `publish/vX.Y.Z` commit instead of reusing it.
 
 ### Security

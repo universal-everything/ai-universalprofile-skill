@@ -255,7 +255,7 @@ const READ_ONLY = new Set([
   "exec call", "exec receipt", "exec simulate", "followers", "funding suggest", "identicon", "is-following", "key address", "key backend", "nonce", "nonce channel",
   "onboarding options", "permissions check-grant", "permissions decode", "permissions encode", "permissions list", "permissions presets", "permissions recommend", "permissions show",
   "policy show", "profile identity", "profile metadata show", "profile status", "profile url", "protocols list", "protocols verify", "qr", "relayer list", "standards list",
-  "token balance", "token list", "token metadata", "token operators", "verify-1271",
+  "token balance", "token list", "token metadata", "token operators", "verify-1271", "x402 status",
 ]);
 // State-changing verbs that neither send nor sign nor change control, keys or trusted endpoints (readOnlyHint false, destructiveHint false).
 const WRITES_NOT_DESTRUCTIVE = new Set(["account manifest export", "backup list", "chains add", "chains refresh", "chains rpc find", "nonce channel create", "permissions authorize-link", "profile join", "start"]);

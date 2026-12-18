@@ -39,7 +39,7 @@ describe("x402 v2 exact", () => {
     expect(err("https://api.example.org/report")).toMatchObject({ code: "BAD_ARGS", details: { declaredUrl: "https://api.example.org/report" } });
     expect(err("https://api.example.org/report/?day=1").message).toContain("https://api.example.org/report/?day=1");
     expect(err("https://u:p@api.example.org/r?sig=abc#frag").details.declaredUrl).toBe("https://api.example.org/r?sig=[redacted]");
-    expect(err("https://api.example.org/r?x=" + "ab".repeat(40)).details.declaredUrl).toBe("https://api.example.org/r?x=<hidden>");
+    expect(err("https://api.example.org/r?x=" + "ab".repeat(40)).details.declaredUrl).toBe("https://api.example.org/r?x=[redacted]");
     for (const bad of [undefined, 42, "javascript:alert(1)", "not a url", "https://x.org/" + "a".repeat(5000)]) {
       expect(err(bad).details.declaredUrl).toBe("<missing or invalid URL>");
     }
@@ -92,4 +92,21 @@ describe("public HTTPS transport", () => {
       "2606:4700:4700::1111", "not-an-ip"]) expect(publicIPv4(ip)).toBe(false);
     expect(publicIPv4("1.1.1.1")).toBe(true);
   });
+});
+
+it("rejects credential-like query and path values before the network and masks seller paths", () => {
+  for (const suffix of ["?code=example", "?sid=example", "?sig=value", "?session_id=x", "?%74icket=value",
+    "/auth/example", "/%73ecret/value", "/" + "a".repeat(40), "?x=" + "a".repeat(40)]) {
+    expect(() => resourceUrl("https://api.example.org/report" + suffix)).toThrow();
+  }
+  expect(displayUrl("https://api.example.org/session/value").text).not.toContain("value");
+  const profile = "https://api.example.org/profile/" + payTo;
+  expect(resourceUrl(profile)).toBe(profile);
+});
+
+it("rejects malformed or preassigned payment identifiers", () => {
+  for (const info of [{}, { required: "true" }, { required: true, id: "seller-selected" }]) {
+    const header = encode({ x402Version: 2, resource: { url }, accepts: [req], extensions: { "payment-identifier": { info } } });
+    expect(() => selectOffer(header, url, 8453)).toThrow(/payment-identifier/);
+  }
 });

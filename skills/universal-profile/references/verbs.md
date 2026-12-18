@@ -21,7 +21,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
-- **x402**: [`x402 pay`](#x402-pay)
+- **x402**: [`x402 pay`](#x402-pay), [`x402 status`](#x402-status)
 
 ## abi
 
@@ -1970,7 +1970,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview and pay with its --quote and the human's --approval (this one payment only; the limits stay). A failed paid request may still settle. Never retry automatically.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. For exceptions, use --dry-run, --quote and --approval with interactive host confirmation. Check x402 status after a failure. Never retry automatically. Responses are saved privately by default.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**
@@ -1980,3 +1980,16 @@ Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, b
 | `--url` | string | yes | Public HTTPS resource on port 443, without credentials or a fragment. |
 | `--max-usdc` | string | yes | Maximum price in USDC, e.g. 0.05 (at most six decimal places). |
 | `--quote` | string |  | Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval. |
+
+### x402 status
+
+Check a local x402 authorization against USDC logs without signing, contacting the seller or making another payment.
+
+Specify --chain. Defaults to the latest authorization on this chain. A used or canceled nonce alone cannot prove payment.
+
+- CLI: `up x402 status [nonce] [options]`
+- MCP tool: `up_x402_status` · risk: **read**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--nonce` | string |  | Optional 32-byte authorization nonce from x402 pay. |

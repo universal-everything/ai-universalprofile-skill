@@ -81,6 +81,7 @@ export function applyChangedFields(latest: UpConfig, base: UpConfig, next: UpCon
 export interface ContextOptions {
   home?: string;
   flags: Flags;
+  confirm?: VerbContext["confirm"];
   /** stderr logger (CLI) or no-op (MCP) */
   log?: (m: string) => void;
 }
@@ -136,6 +137,7 @@ export function createContext(opts: ContextOptions): VerbContext {
       const cfg = await config();
       return loadSignerFromConfig(cfg, chainId ?? verbChain());
     },
+    confirm: opts.confirm,
     async consent(req) {
       // Autonomous writes (--yes, no human approval) must not touch token contracts outside the
       // delegation, whatever function or wrapper is used (allowlist; see token-guard.ts).
@@ -144,7 +146,7 @@ export function createContext(opts: ContextOptions): VerbContext {
         const { guardTokenMoves } = await import("./token-guard.ts");
         await guardTokenMoves(ctx, await loadPolicy(home), req);
       }
-      return requireConsent(home, opts.flags, req);
+      return requireConsent(home, opts.flags, req, ctx.confirm);
     },
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
