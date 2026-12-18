@@ -2,7 +2,7 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
-## [1.1.1] — Unreleased
+## [1.1.1] — 2026-12-18
 
 ### Fixed
 - **x402 paid content that shows the agent's own key** (verbatim or spread over separators) no longer reaches the model or the disk, with or without `--save`: whenever it trips the private-key guard at all, the whole content is withheld as a failed delivery (`X402_DELIVERY_FAILED`, `delivery: "storage-error"`, the value 1.1.0 already reads). The payment and its settlement are reported as before and nothing is paid again. Before, such content came back inline unchanged, silently without `--save`.
