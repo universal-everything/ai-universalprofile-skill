@@ -174,3 +174,14 @@ export async function requireConsent(home: string, flags: Flags, req: ConsentReq
   (await import("./secret-guard.ts")).assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths.audit(home), line, { mode: 0o600 });
 }
+
+/**
+ * Appends a security event to the local audit log after a consented action (e.g. x402 pay found the agent's own key
+ * in paid content). The entry holds only fixed codes and public identifiers, never content; the guard checks it too.
+ */
+export async function auditEvent(home: string, event: { action: string; event: string; code: string; chainId?: number; [k: string]: unknown }): Promise<void> {
+  await ensureDir(home);
+  const line = toJson({ at: new Date().toISOString(), ...event }, false) + "\n";
+  (await import("./secret-guard.ts")).assertNothingSecretToWrite(line, "the audit log");
+  await appendFile(paths.audit(home), line, { mode: 0o600 });
+}

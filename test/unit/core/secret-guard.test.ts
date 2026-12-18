@@ -3,7 +3,7 @@ import { generatePrivateKey } from "viem/accounts";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertNotKeyMaterialPath, clearSecretsForTests, containsSecret, guardOutput, registerSecret, safeWords, WITHHELD_MESSAGE } from "../../../src/core/secret-guard.ts";
+import { assertNotKeyMaterialPath, assertNothingSecretToWrite, clearSecretsForTests, containsSecret, guardOutput, maskSecrets, registerSecret, safeWords, WITHHELD_MESSAGE } from "../../../src/core/secret-guard.ts";
 import { parseAbiInput } from "../../../src/abi/codec.ts";
 import { createLocalSigner, generateKey } from "../../../src/signer/local-signer.ts";
 import { renderError, renderResult } from "../../../src/core/output.ts";
@@ -40,6 +40,38 @@ describe("secret guard: key material never reaches stdout/stderr (the AI provide
     expect(guardOutput("the passphrase is Correct Horse Battery Staple", false)).toContain(WITHHELD_MESSAGE);
     registerSecret("short"); // too short to be a secret worth matching: ignored
     expect(guardOutput("a short note", false)).toBe("a short note");
+  });
+});
+
+describe("maskSecrets: what the state-file guard matches is masked, the rest kept", () => {
+  it("masks a key spread over separators, in any case, every time, and leaves the text around it", () => {
+    const key = generatePrivateKey();
+    registerSecret(key);
+    const hex = key.slice(2);
+    const text = `a ${hex.slice(0, 32)}\n${hex.slice(32).toUpperCase()} b ${hex.split("").join(".")} c ${hex.slice(0, 20)}`;
+    expect(() => assertNothingSecretToWrite(text)).toThrow();
+    const masked = maskSecrets(text, "[x]");
+    expect(masked).toBe(`a [x] b [x] c ${hex.slice(0, 20)}`);
+    expect(() => assertNothingSecretToWrite(masked!)).not.toThrow();
+  });
+
+  it("masks verbatim and overlapping matches, and passes text without a match unchanged", () => {
+    registerSecret("abcabcabcabc");
+    expect(maskSecrets("x abcabcabcabcabc y", "#")).toBe("x # y");
+    expect(maskSecrets("x 0xABCABCABCABC y", "#")).toBe("x 0x# y");
+    expect(maskSecrets("nothing here", "#")).toBe("nothing here");
+  });
+
+  it("gives nothing back when the mask itself would complete a match (fail closed)", () => {
+    registerSecret("agentsecretwithheld1");
+    expect(maskSecrets("agent secret withheld1 1")).toBeUndefined(); // "[agent secret withheld] 1" still matches
+  });
+
+  it("gives nothing back when lowercasing moves the positions of a verbatim match", () => {
+    registerSecret("passwörd-ünïcode");
+    expect(containsSecret("İ PASSWÖRD-ÜNÏCODE")).toBe(true);
+    expect(maskSecrets("İ PASSWÖRD-ÜNÏCODE")).toBeUndefined();
+    expect(maskSecrets("x PASSWÖRD-ÜNÏCODE y", "#")).toBe("x # y");
   });
 });
 

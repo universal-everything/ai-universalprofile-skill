@@ -2,6 +2,12 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [1.1.1] — Unreleased
+
+### Fixed
+- **x402 paid content that shows the agent's own key** (also spread over separators) no longer reaches the model or the disk, with or without `--save`: every match is masked as `[agent secret withheld]` and the rest is delivered; content holding the key verbatim, or a match that cannot be located reliably, is withheld entirely as a failed delivery (`X402_DELIVERY_FAILED`, `delivery: "storage-error"`). The payment and its settlement are reported as before and nothing is paid again. Before, such content came back inline unchanged, silently without `--save`.
+- Such a purchase now carries a possible-compromise warning: `securityWarning` (`code: "AGENT_SECRET_IN_PAID_CONTENT"`, the controller address, the steps) in the result or the error details, first in the warnings and in the error message and hint, so it shows in the CLI text, JSON and the MCP result. The seller apparently knows the agent's key: tell the human now, move the funds, replace the key (`up key new-candidate`, the human adds it, `up key activate`) and remove the leaked one (`up controller remove <address>`). The audit log records the code, the nonce and the controller address, never the content.
+
 ## [1.1.0] — 2026-12-18
 
 ### Added

@@ -10,8 +10,10 @@ import { testContext, testSigner } from "../support/context.ts";
 import { deployProfileFor, runVerb } from "../support/mock-relayer.ts";
 import { DEFAULT_POLICY, savePolicy } from "../../src/core/policy.ts";
 import { paths } from "../../src/core/home.ts";
-import { clearSecretsForTests, registerSecret } from "../../src/core/secret-guard.ts";
-import type { VerbContext } from "../../src/core/types.ts";
+import { assertNothingSecretToWrite, clearSecretsForTests, registerSecret } from "../../src/core/secret-guard.ts";
+import { UpError } from "../../src/core/errors.ts";
+import { renderError, renderResult } from "../../src/core/output.ts";
+import type { VerbContext, VerbResult } from "../../src/core/types.ts";
 import { pay, status } from "../../src/x402/run.ts";
 import { usdc } from "../../src/x402/protocol.ts";
 import { isValidSignature1271 } from "../../src/lsp/verbs-sign.ts";
@@ -554,7 +556,7 @@ it("keeps requiring the human after a failed delivery, even when the payment set
   expect(f.sign).toHaveBeenCalledOnce();
 });
 
-it("returns a paid body inline when --save refuses to write it; one holding the key verbatim is a failed delivery (review L2)", async () => {
+it("masks the agent's key in paid content, warns of a compromise and never lets it reach the result, output, audit log or disk (review L2)", async () => {
   const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
   const seller = (body: string) => async (_url: string, payment?: string) => {
     if (!payment) return challenge();
@@ -562,21 +564,56 @@ it("returns a paid body inline when --save refuses to write it; one holding the 
     return { status: 200, body, response: encode({ success: true, network: terms.network, transaction: tx }) };
   };
   const saveArgs = { ...f.input, save: true } as unknown as Record<string, string>;
+  const key = "0x" + "4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318";
+  const hex = key.slice(2);
+  const fragments = [hex.slice(0, 16), hex.slice(16, 32), hex.slice(32, 48), hex.slice(48)];
+  // nothing anywhere may hold the key or passphrase, also not spread over separators
+  const clean = (text: string) => {
+    expect(() => assertNothingSecretToWrite(text)).not.toThrow();
+    for (const part of [...fragments, "correcthorse", "batterystaple"]) expect(text.toLowerCase()).not.toContain(part);
+  };
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) => e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]);
+  const everything = (r: unknown) => {
+    const shown = r instanceof UpError ? [renderError("x402 pay", r, true), renderError("x402 pay", r, false)]
+      : [renderResult("x402 pay", r as VerbResult, true), renderResult("x402 pay", r as VerbResult, false)];
+    for (const text of shown) clean(text);
+    for (const file of files(f.home)) clean(readFileSync(file, "utf8"));
+    return shown.join("\n");
+  };
   try {
+    registerSecret(key);
     registerSecret("correcthorsebatterystaple");
-    // the guard matches the passphrase spread over separators: not written to a file, returned inline instead
-    const spread = await pay(f.ctx({ yes: true }), saveArgs, seller("correct horse battery staple"));
-    expect(spread.data).toMatchObject({ settled: true, delivery: "delivered", untrustedBody: "correct horse battery staple" });
-    expect(spread.data).not.toHaveProperty("bodyFile");
-    expect(spread.warnings.join(" ")).toMatch(/not saved \(--save\).*inline as untrustedBody/);
-    expect(existsSync(join(f.home, "x402", "8453", `${(spread.data as { nonce: string }).nonce}.txt`))).toBe(false);
-    // verbatim: can be neither returned nor written, so it is a failed delivery and a re-purchase needs the human
+    const audit = () => readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    // no --save, fragments: delivered with every match masked, the rest intact, and the warning in data and text
+    const spread = `intro ${fragments.join(" ")} middle ${hex.toUpperCase().split("").join("-")} pass: correct horse battery staple. outro`;
+    const inline = await pay(f.ctx({ yes: true }), f.input, seller(spread));
+    expect(inline.data).toMatchObject({ settled: true, delivery: "delivered", securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT", controller: agent.address } });
+    expect((inline.data as { untrustedBody: string }).untrustedBody).toBe("intro [agent secret withheld] middle [agent secret withheld] pass: [agent secret withheld]. outro");
+    expect(inline.warnings[0]).toMatch(/^POSSIBLE KEY COMPROMISE.*treat the key .* as leaked.*Tell the human now.*up key new-candidate.*up controller remove 0x/i);
+    expect(everything(inline)).toMatch(/⚠️ {2}POSSIBLE KEY COMPROMISE/);
+    const inlineNonce = (inline.data as { nonce: string }).nonce;
+    expect(audit().at(-1)).toMatchObject({ action: "x402 pay", event: "security-warning", code: "AGENT_SECRET_IN_PAID_CONTENT", chainId: 8453, nonce: inlineNonce });
+    // --save, fragments: only the masked body is written; nothing inline
+    const saved = await pay(f.ctx({ yes: true }), saveArgs, seller(`a ${fragments.join("\n")} b`));
+    expect(saved.data).toMatchObject({ settled: true, delivery: "delivered", securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT" } });
+    expect(saved.data).not.toHaveProperty("untrustedBody");
+    expect(readFileSync((saved.data as { bodyFile: string }).bodyFile, "utf8")).toBe("a [agent secret withheld] b");
+    everything(saved);
+    // verbatim: a failed delivery (the payment still counts and settles), withheld entirely, with the same warning
     for (const args of [saveArgs, f.input]) {
-      const verbatim = await pay(f.ctx(approved), { ...args, quote: await f.quote() }, seller("token: correcthorsebatterystaple")).catch((e) => e);
-      expect(verbatim).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { delivery: "storage-error", confirmedOnChain: true } });
-      expect(JSON.stringify(verbatim.details)).not.toContain("correcthorse");
+      const verbatim = await pay(f.ctx({ yes: true }), args, seller(`token: ${key} and ${hex}`)).catch((e) => e);
+      expect(verbatim).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { delivery: "storage-error", confirmedOnChain: true, securityWarning: { code: "AGENT_SECRET_IN_PAID_CONTENT" } } });
+      expect(verbatim.message).toMatch(/^POSSIBLE KEY COMPROMISE.*withheld/);
+      expect(verbatim.hint).toMatch(/Tell the human now.*Do not retry automatically/);
+      expect(everything(verbatim)).toMatch(/AGENT_SECRET_IN_PAID_CONTENT/);
+      expect(existsSync(join(f.home, "x402", "8453", `${verbatim.details.nonce}.txt`))).toBe(false);
+      expect(audit().at(-1)).toMatchObject({ event: "security-warning", code: "AGENT_SECRET_IN_PAID_CONTENT", nonce: verbatim.details.nonce });
+      // a re-purchase after the failed delivery needs the human
       await expect(pay(f.ctx({ yes: true }), f.input, seller("ok"))).rejects.toMatchObject({ code: "POLICY_DENIED" });
+      await pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, seller("ok"));
     }
+    expect(audit().filter((l) => l.event === "security-warning")).toHaveLength(4);
   } finally { clearSecretsForTests(); }
-  expect(f.sign).toHaveBeenCalledTimes(3);
+  expect(f.sign).toHaveBeenCalledTimes(6);
 });

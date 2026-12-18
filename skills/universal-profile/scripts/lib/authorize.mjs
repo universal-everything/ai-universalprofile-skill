@@ -1,7 +1,7 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 55396451fd01 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s11, $s12, $s15, $s16, $s17, $s19, $s20, $s21, $s22, $s25, $s26, $s27, $s28, $s33, $s35 } from "./app.mjs";
+// Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 621a882e078d (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s11, $s13, $s16, $s17, $s18, $s20, $s21, $s22, $s23, $s26, $s27, $s28, $s29, $s34, $s36 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -9,23 +9,23 @@ const require = __upCreateRequire(import.meta.url);
 // src/lsp/authorize-run.ts
 const { UpError: UpError2 } = $s9;
 const { releaseKeys } = $s11;
-const { readProfileRecord } = $s12;
-const { controllerFor, localControllers } = $s33;
-const { qrMatrix, qrPng } = $s17;
-const { writeMedia } = $s16;
-const { blockiePng } = $s15;
-const { describeAllowedCall: describeAllowedCall2 } = $s19;
-const { decodePermissions: decodePermissions2, explainPermissions } = $s25;
-const { ADMIN_PERMISSIONS } = $s22;
-const { readControllerPermissions, resolveKeyManager } = $s26;
-const { hasCode } = $s27;
-const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s21;
-const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s20;
+const { readProfileRecord } = $s13;
+const { controllerFor, localControllers } = $s34;
+const { qrMatrix, qrPng } = $s18;
+const { writeMedia } = $s17;
+const { blockiePng } = $s16;
+const { describeAllowedCall: describeAllowedCall2 } = $s20;
+const { decodePermissions: decodePermissions2, explainPermissions } = $s26;
+const { ADMIN_PERMISSIONS } = $s23;
+const { readControllerPermissions, resolveKeyManager } = $s27;
+const { hasCode } = $s28;
+const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s22;
+const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s21;
 
 // src/lsp/authorize-link.ts
 import { getAddress, isAddress } from "./vendor-viem.mjs";
 const { UpError } = $s9;
-const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s22;
+const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s23;
 const {
   decodeAllowedCalls,
   decodeAllowedDataKeys,
@@ -34,11 +34,11 @@ const {
   encodeAllowedDataKeys,
   normaliseAllowedCall,
   validateAllowedCall
-} = $s19;
-const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s25;
-const { allowedKeyFor } = $s28;
-const { lsp26Registry } = $s35;
-const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s20;
+} = $s20;
+const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s26;
+const { allowedKeyFor } = $s29;
+const { lsp26Registry } = $s36;
+const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s21;
 var AUTHORIZE_PATH = "/authorize";
 var LINK_LIMITS = { maxNameLength: 48, maxPurposeLength: 200, maxAllowedCalls: 16, maxAllowedDataKeys: 16, maxUrlLength: 4096 };
 var CAPABILITY_TEXT = {

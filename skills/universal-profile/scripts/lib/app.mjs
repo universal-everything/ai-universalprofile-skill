@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 55396451fd01 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 621a882e078d (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -378,6 +378,7 @@ __export(secret_guard_exports, {
   clearSecretsForTests: () => clearSecretsForTests,
   containsSecret: () => containsSecret,
   guardOutput: () => guardOutput,
+  maskSecrets: () => maskSecrets,
   registerSecret: () => registerSecret,
   safeWords: () => safeWords
 });
@@ -399,6 +400,39 @@ function containsSecret(text) {
 }
 function assertNothingSecretToWrite(text, what = "a state file") {
   if (containsSecret(text) || containsSecret(text.replace(/[^0-9a-z]/gi, ""))) throw new UpError("INTERNAL", `refusing to write ${what}: it would contain the agent's private key; nothing was written. This is a bug in the skill`);
+}
+function maskSecrets(text, mask = "[agent secret withheld]") {
+  const spans = [];
+  const find2 = (hay, at) => {
+    for (const s of secrets) for (let i = hay.indexOf(s); i !== -1; i = hay.indexOf(s, i + 1)) spans.push(at(i, i + s.length));
+  };
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) find2(lower, (a, b) => [a, b]);
+  else if (containsSecret(text)) return void 0;
+  const index = [];
+  let letters = "";
+  for (let i = 0; i < text.length; i++) if (/[0-9a-z]/i.test(text[i])) {
+    index.push(i);
+    letters += text[i].toLowerCase();
+  }
+  find2(letters, (a, b) => [index[a], index[b - 1] + 1]);
+  spans.sort((x, y) => x[0] - y[0]);
+  let out = "";
+  let pos = 0;
+  for (const [a, b] of spans) {
+    if (b <= pos) continue;
+    if (a >= pos) {
+      out += text.slice(pos, a) + mask;
+      pos = b;
+    } else pos = b;
+  }
+  out += text.slice(pos);
+  try {
+    assertNothingSecretToWrite(out);
+  } catch {
+    return void 0;
+  }
+  return out;
 }
 function guardOutput(text, json2) {
   if (!containsSecret(text)) return text;
@@ -685,6 +719,7 @@ __export(policy_exports, {
   DEFAULT_POLICY: () => DEFAULT_POLICY,
   VALUE_MOVING_SELECTORS: () => VALUE_MOVING_SELECTORS,
   VALUE_MOVING_SIGNATURES: () => VALUE_MOVING_SIGNATURES,
+  auditEvent: () => auditEvent,
   loadPolicy: () => loadPolicy,
   policyAllows: () => policyAllows,
   requireConsent: () => requireConsent,
@@ -748,6 +783,12 @@ async function requireConsent(home, flags, req) {
   }
   await ensureDir(home);
   const line = toJson(req.auditSummary ? { at: (/* @__PURE__ */ new Date()).toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary } : { at: (/* @__PURE__ */ new Date()).toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
+  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
+  await appendFile2(paths.audit(home), line, { mode: 384 });
+}
+async function auditEvent(home, event) {
+  await ensureDir(home);
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...event }, false) + "\n";
   (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
   await appendFile2(paths.audit(home), line, { mode: 384 });
 }
@@ -8033,8 +8074,8 @@ import { createHash } from "node:crypto";
 import { join as join7 } from "node:path";
 
 // src/version.ts
-var VERSION = true ? "1.1.0" : "0.0.0-dev";
-var SOURCE = true ? "55396451fd01" : "source";
+var VERSION = true ? "1.1.1" : "0.0.0-dev";
+var SOURCE = true ? "621a882e078d" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -13806,7 +13847,7 @@ defineVerb({
   group: "x402",
   risk: "write",
   summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
-  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase is masked (or withheld as a failed delivery) and the result carries securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.",
   params: [
     { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
     { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
@@ -19141,6 +19182,7 @@ init_assets();
 init_errors();
 init_home();
 init_json();
+init_policy();
 init_profile_record();
 init_secret_guard();
 init_blockies();
@@ -19164,34 +19206,35 @@ export {
   detect_exports as $s1,
   home_exports as $s10,
   json_exports as $s11,
-  profile_record_exports as $s12,
-  safe_text_exports as $s13,
-  secret_guard_exports as $s14,
-  blockies_exports as $s15,
-  media_exports as $s16,
-  qr_exports as $s17,
-  abis_exports as $s18,
-  allowed_exports as $s19,
+  policy_exports as $s12,
+  profile_record_exports as $s13,
+  safe_text_exports as $s14,
+  secret_guard_exports as $s15,
+  blockies_exports as $s16,
+  media_exports as $s17,
+  qr_exports as $s18,
+  abis_exports as $s19,
   http_exports as $s2,
-  authorize_site_exports as $s20,
-  authorize_store_exports as $s21,
-  constants_exports as $s22,
-  lsp23_exports as $s23,
-  multichain_exports as $s24,
-  permissions_exports as $s25,
-  profile_exports as $s26,
-  read_exports2 as $s27,
-  schemas_exports as $s28,
-  verbs_sign_exports as $s29,
+  allowed_exports as $s20,
+  authorize_site_exports as $s21,
+  authorize_store_exports as $s22,
+  constants_exports as $s23,
+  lsp23_exports as $s24,
+  multichain_exports as $s25,
+  permissions_exports as $s26,
+  profile_exports as $s27,
+  read_exports2 as $s28,
+  schemas_exports as $s29,
   proxy_exports as $s3,
-  signer_exports as $s30,
-  inventory_exports as $s31,
-  local_signer_exports as $s32,
-  select_exports as $s33,
-  verbs_exports2 as $s34,
-  lsp26_exports as $s35,
-  assets_exports2 as $s36,
-  safe_fetch_exports as $s37,
+  verbs_sign_exports as $s30,
+  signer_exports as $s31,
+  inventory_exports as $s32,
+  local_signer_exports as $s33,
+  select_exports as $s34,
+  verbs_exports2 as $s35,
+  lsp26_exports as $s36,
+  assets_exports2 as $s37,
+  safe_fetch_exports as $s38,
   read_exports as $s4,
   signature_exports as $s5,
   password_exports as $s6,

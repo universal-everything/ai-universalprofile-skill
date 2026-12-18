@@ -42,7 +42,37 @@ export function assertNothingSecretToWrite(text: string, what = "a state file"):
   if (containsSecret(text) || containsSecret(text.replace(/[^0-9a-z]/gi, ""))) throw new UpError("INTERNAL", `refusing to write ${what}: it would contain the agent's private key; nothing was written. This is a bug in the skill`);
 }
 
-export const WITHHELD_MESSAGE = "output withheld: it contained the agent's private key or a passphrase, which must never be sent to the AI provider. This is a bug in the skill; nothing was revealed.";
+/**
+ * `text` with every match of the state-file guard (a registered key or passphrase, also spread over separators)
+ * replaced by `mask`, or undefined when the matches cannot be located reliably. Matches are found on the letters
+ * and digits alone (as the guard sees them) and mapped back to their first and last character; the result must
+ * pass the guard itself, otherwise nothing is returned (fail closed).
+ */
+export function maskSecrets(text: string, mask = "[agent secret withheld]"): string | undefined {
+  const spans: [number, number][] = [];
+  const find = (hay: string, at: (start: number, end: number) => [number, number]) => {
+    for (const s of secrets) for (let i = hay.indexOf(s); i !== -1; i = hay.indexOf(s, i + 1)) spans.push(at(i, i + s.length));
+  };
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) find(lower, (a, b) => [a, b]); // verbatim (also non-ASCII passphrases)
+  else if (containsSecret(text)) return undefined; // lowercasing moved the indices: cannot locate it
+  const index: number[] = [];
+  let letters = "";
+  for (let i = 0; i < text.length; i++) if (/[0-9a-z]/i.test(text[i])) { index.push(i); letters += text[i].toLowerCase(); }
+  find(letters, (a, b) => [index[a], index[b - 1] + 1]); // spread over separators
+  spans.sort((x, y) => x[0] - y[0]);
+  let out = "";
+  let pos = 0;
+  for (const [a, b] of spans) {
+    if (b <= pos) continue;
+    if (a >= pos) { out += text.slice(pos, a) + mask; pos = b; } else pos = b; // overlapping: extend the masked span
+  }
+  out += text.slice(pos);
+  try { assertNothingSecretToWrite(out); } catch { return undefined; }
+  return out;
+}
+
+export const WITHHELD_MESSAGE ="output withheld: it contained the agent's private key or a passphrase, which must never be sent to the AI provider. This is a bug in the skill; nothing was revealed.";
 
 /** `text` unchanged, or a key-free replacement when it contains a registered secret. */
 export function guardOutput(text: string, json: boolean): string {

@@ -1,7 +1,7 @@
 // Universal Profile skill — token transfer planning and holdings discovery (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 55396451fd01 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s0, $s1, $s2, $s3, $s4, $s5, $s8, $s9, $s36 } from "./app.mjs";
+// Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 621a882e078d (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s0, $s1, $s2, $s3, $s4, $s5, $s8, $s9, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -13,8 +13,8 @@ const { detectStandards, supportsLsp1 } = $s1;
 const { lsp17Extensions } = $s3;
 const { read, tryRead } = $s4;
 const { describeCall } = $s0;
-const { ERC1155_ABI, ERC20_ABI, ERC721_ABI, LSP7_ABI, LSP8_ABI, assetLabel, formatAmount, formatLsp8TokenId, parseAmount, parseLsp8TokenId, parseUintTokenId } = $s36;
-const { APPROVE_MODES } = $s36;
+const { ERC1155_ABI, ERC20_ABI, ERC721_ABI, LSP7_ABI, LSP8_ABI, assetLabel, formatAmount, formatLsp8TokenId, parseAmount, parseLsp8TokenId, parseUintTokenId } = $s37;
+const { APPROVE_MODES } = $s37;
 function call(to, abi, functionName, args, value = 0n) {
   const data = encodeFunctionData({ abi, functionName, args });
   const fn = abi.find((x) => x.type === "function" && x.name === functionName && x.inputs.length === args.length);
@@ -247,7 +247,7 @@ const { httpJson } = $s2;
 const { readMany, tryRead: tryRead2 } = $s4;
 const { ERC725Y_GETDATA_ABI, INTERFACE_IDS } = $s1;
 const { topicOf } = $s5;
-const { ERC20_ABI: ERC20_ABI2, ERC721_ABI: ERC721_ABI2, LSP7_ABI: LSP7_ABI2, LSP8_ABI: LSP8_ABI2, formatAmount: formatAmount2 } = $s36;
+const { ERC20_ABI: ERC20_ABI2, ERC721_ABI: ERC721_ABI2, LSP7_ABI: LSP7_ABI2, LSP8_ABI: LSP8_ABI2, formatAmount: formatAmount2 } = $s37;
 var LSP5_ARRAY_KEY = "0x6460ee3c0aac563ccbf76d6e1d07bada78e3a9514e6382b736ed3f478ab7b90b";
 var LSP5_MAP_PREFIX = "0x812c4334633eb816c80d0000";
 var STD_BY_INTERFACE = /* @__PURE__ */ new Map();
