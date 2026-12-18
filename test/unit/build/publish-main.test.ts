@@ -239,6 +239,30 @@ describe.skipIf(!TOOLS)("publish-main.mjs: main's tree is the skill plus its tes
   });
 });
 
+const SSH_KEYGEN = TOOLS && !spawnSync("ssh-keygen", ["-?"], { stdio: "ignore" }).error;
+describe.skipIf(!SSH_KEYGEN)("publish-main.mjs: the publish commit is signed when the git config signs commits", () => {
+  const gpgsig = (r: Repo, ref: string) => r.origin("cat-file", "commit", r.origin("rev-parse", ref)).split("\n\n")[0].includes("\ngpgsig ");
+  it("signs with commit.gpgsign (SSH key), stays unsigned without it, and never reuses an unsigned commit when signing", () => {
+    const r = repo();
+    const unsigned = publish(r, "--push");
+    expect(unsigned.status, unsigned.stderr).toBe(0);
+    expect(gpgsig(r, "publish/v9.8.7")).toBe(false);
+    const key = join(r.base, "signing-key");
+    execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", key], { env: r.env });
+    r.git("config", "gpg.format", "ssh");
+    r.git("config", "user.signingkey", key);
+    r.git("config", "commit.gpgsign", "true");
+    const p = publish(r, "--push");
+    expect(p.status, p.stderr).toBe(0);
+    expect(p.stdout).not.toMatch(/already holds this tree/);
+    expect(p.stdout).toMatch(/signed the publish commit/);
+    expect(gpgsig(r, "publish/v9.8.7")).toBe(true);
+    const again = publish(r, "--push");
+    expect(again.status, again.stderr).toBe(0);
+    expect(again.stdout).toMatch(/already holds this tree/);
+  });
+});
+
 /** A stand-in for the GitHub CLI: logs every call, answers `pr list` with `prs`, `pr create` with a URL (or fails). */
 const GH_STUB = `import { appendFileSync, readFileSync } from "node:fs";
 const args = process.argv.slice(2);

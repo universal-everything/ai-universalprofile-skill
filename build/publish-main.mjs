@@ -169,9 +169,14 @@ if (!push) {
 }
 
 // 5) Push to publish/v<version> (the only branch this script force-updates); reuse it when it already holds this tree.
+//    The publish commit is signed (commit-tree -S) when the git config signs commits (commit.gpgsign), as a
+//    maintainer's does: rules on the repository may require signed commits. In GitHub Actions no key is configured,
+//    so the commit stays unsigned there. A signing setup never reuses an unsigned commit.
+const sign = tryGit("config", "--bool", "commit.gpgsign") === "true";
+const signed = (c) => /^gpgsig(-sha256)? /m.test(git("cat-file", "commit", c).split("\n\n")[0]);
 const existing = tryGit("rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`);
 let commit;
-if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-parse", "--verify", "--quiet", `${existing}^`) === parent) {
+if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-parse", "--verify", "--quiet", `${existing}^`) === parent && (!sign || signed(existing))) {
   commit = existing;
   console.log(`✓ ${branch} already holds this tree on top of main: ${commit.slice(0, 7)}`);
 } else {
@@ -179,7 +184,9 @@ if (existing && git("rev-parse", `${existing}^{tree}`) === tree && tryGit("rev-p
     console.log(`::error title=publish main by hand before tagging::The publish commit adds or changes ${workflowChanges.join(", ")} on main, which GITHUB_TOKEN may not push: ${byHand}.`);
     fail(`not pushed: the publish commit changes ${workflowChanges.join(", ")}; ${byHand}`);
   }
-  commit = execFileSync("git", ["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
+  commit = execFileSync("git", ["commit-tree", ...(sign ? ["-S"] : []), tree, ...(parent ? ["-p", parent] : []), "-m", message], { cwd: root, encoding: "utf8" }).trim();
+  if (sign && !signed(commit)) fail("commit.gpgsign is set but the publish commit is not signed; check the signing key");
+  if (sign) console.log(`✓ signed the publish commit ${commit.slice(0, 7)}`);
   execFileSync("git", ["push", "origin", `+${commit}:refs/heads/${branch}`], { cwd: root, stdio: "inherit" });
   console.log(`✓ pushed ${commit.slice(0, 7)} to ${branch}`);
 }
