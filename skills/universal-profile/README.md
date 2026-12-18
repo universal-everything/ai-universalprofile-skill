@@ -236,7 +236,7 @@ The skill follows [Semantic Versioning](https://semver.org): a **patch** version
 
 Release history (details in [`CHANGELOG.md`](CHANGELOG.md)):
 
-- **1.1.0** (unreleased): your agent can pay for web data with x402 in USDC on Base from its profile, on its own inside a monthly budget and a per-payment maximum you set, and asks you before anything above them.
+- **1.1.0** (unreleased): your agent can pay for web data with x402 in USDC on Base from its profile, on its own inside a monthly budget and a per-payment maximum you set, and asks you in chat before anything above them; a read-only `x402 status` checks a payment without paying again.
 - **1.0.2** (2026-12-16): security fixes: changing a relayer, RPC, bundler, the default profile or an alias now needs your approval, exported files never overwrite anything, and the skill refuses unknown look-alike commands and reports edited scripts.
 - **1.0.1** (2026-12-04): publishing to `main` now goes through a reviewed pull request with a test check; nothing changes in how the skill works.
 - **1.0.0** (2026-12-03): new profiles are created with the safer LSP23 factory V2, so nobody can take your profile's address on another network; profiles you already have keep their address and keep working (networks the skill never recorded are confirmed once before writing). Older versions of the skill cannot add a new (V2) profile to another network, so update everywhere you use it.
