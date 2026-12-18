@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Entry point: up-mcp.mjs
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint a2d902af9a0b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint b57bd6f14361 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 import { runMcpServer } from "./lib/app.mjs";

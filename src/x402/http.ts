@@ -1,8 +1,10 @@
-// One HTTPS GET. No proxy, redirects, cookies, user headers, fallback transports or automatic retries.
+// One HTTPS GET. No proxy (HTTPS_PROXY is ignored: the socket connects to the checked address itself),
+// redirects, cookies, user headers, fallback transports or automatic retries.
 import { lookup } from "node:dns";
 import { get } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { UpError } from "../core/errors.ts";
+import { isBlockedAddress } from "../tokens/safe-fetch.ts";
 
 export function resourceUrl(raw: string): string {
   const invalid = new UpError("BAD_ARGS", "use a public HTTPS URL with a DNS name, no credentials or fragment, on port 443");
@@ -33,16 +35,9 @@ export function displayUrl(url: string): { text: string; redacted: string[] } {
   return { text: `${u.protocol}//${u.host}${u.pathname}${query.length ? `?${query.join("&")}` : ""}`, redacted };
 }
 
-const excluded = new BlockList();
-for (const subnet of ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16/32", "169.254.0.0/16", "172.16.0.0/12",
-  "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
-  "203.0.113.0/24", "224.0.0.0/3"]) {
-  const [ip, bits] = subnet.split("/");
-  excluded.addSubnet(ip, Number(bits));
-}
-
+// IPv4 only (IPv6-only hosts are unsupported), checked against the shared blocklist of safe-fetch.ts.
 export function publicIPv4(ip: string) {
-  return isIP(ip) === 4 && !excluded.check(ip);
+  return isIP(ip) === 4 && !isBlockedAddress(ip);
 }
 
 export interface Reply {

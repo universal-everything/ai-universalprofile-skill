@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint a2d902af9a0b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint b57bd6f14361 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -1487,6 +1487,13 @@ var init_LSP8IdentifiableDigitalAsset = __esm({
 });
 
 // src/tokens/safe-fetch.ts
+var safe_fetch_exports = {};
+__export(safe_fetch_exports, {
+  BlockedUrlError: () => BlockedUrlError,
+  assertPublicHttpsUrl: () => assertPublicHttpsUrl,
+  isBlockedAddress: () => isBlockedAddress,
+  safeFetchBytes: () => safeFetchBytes
+});
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 function ipv4Blocked(ip) {
@@ -1501,6 +1508,8 @@ function ipv4Blocked(ip) {
   a === 172 && b >= 16 && b <= 31 || // private
   a === 192 && b === 168 || // private
   a === 192 && b === 0 && (p[2] === 0 || p[2] === 2) || // IETF protocol assignments / TEST-NET-1
+  a === 192 && b === 88 && p[2] === 99 || // 6to4 relay anycast (deprecated)
+  a === 168 && b === 63 && p[2] === 129 && p[3] === 16 || // Azure host endpoint (metadata, DNS, health)
   a === 198 && (b === 18 || b === 19) || // benchmarking
   a === 198 && b === 51 && p[2] === 100 || // TEST-NET-2
   a === 203 && b === 0 && p[2] === 113 || // TEST-NET-3
@@ -8025,7 +8034,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "a2d902af9a0b" : "source";
+var SOURCE = true ? "b57bd6f14361" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -19121,6 +19130,7 @@ init_signer();
 init_local_signer();
 init_select();
 init_assets2();
+init_safe_fetch();
 export {
   codec_exports as $s0,
   detect_exports as $s1,
@@ -19153,6 +19163,7 @@ export {
   verbs_exports2 as $s34,
   lsp26_exports as $s35,
   assets_exports2 as $s36,
+  safe_fetch_exports as $s37,
   read_exports as $s4,
   signature_exports as $s5,
   password_exports as $s6,

@@ -37,6 +37,8 @@ function ipv4Blocked(ip: string): boolean {
     (a === 172 && b >= 16 && b <= 31) || // private
     (a === 192 && b === 168) || // private
     (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2)) || // IETF protocol assignments / TEST-NET-1
+    (a === 192 && b === 88 && p[2] === 99) || // 6to4 relay anycast (deprecated)
+    (a === 168 && b === 63 && p[2] === 129 && p[3] === 16) || // Azure host endpoint (metadata, DNS, health)
     (a === 198 && (b === 18 || b === 19)) || // benchmarking
     (a === 198 && b === 51 && p[2] === 100) || // TEST-NET-2
     (a === 203 && b === 0 && p[2] === 113) || // TEST-NET-3
@@ -67,7 +69,7 @@ function ipv6Blocked(ip: string): boolean {
   );
 }
 
-/** True when the address must not be contacted. */
+/** True when the address must not be contacted. The one blocklist for every outbound fetch (also x402/http.ts). */
 export function isBlockedAddress(ip: string): boolean {
   const v = isIP(ip.replace(/^\[|\]$/g, "").split("%")[0]);
   if (v === 4) return ipv4Blocked(ip);

@@ -129,7 +129,7 @@ The counter covers authorizations made through this command across all profiles 
 - *The reference facilitators accept it.* The x402 Foundation's TypeScript, Go and Python facilitators (commit `b2028c6`) verify with ERC-1271 whenever the payer has code, and settle 65-byte signatures through the `(v,r,s)` overload, which USDC v2.2 accepts from a profile.
 - *Hosted facilitators are unverified.* No live payment from a profile has been made with the x402.org testnet facilitator, Coinbase CDP or any other hosted facilitator. Which code they run is not known. Try one small payment on Base Sepolia first. If a facilitator refuses the signature, the payment fails before settlement, but the authorization still counts toward the budget.
 
-Only public DNS names resolving to public IPv4 over HTTPS port 443 are supported. Expect a UTF-8 response up to 256 KiB. No automatic discovery of credentials, redirects, POSTs, Permit2 approvals, AP2 mandates or native LUKSO settlement. An LSP7 transfer on LUKSO does not implement EIP-3009. Never substitute a different token or chain, or fall back to `sign typed-data` for a refused purchase.
+Only public DNS names resolving to public IPv4 over HTTPS port 443 are supported. IPv6-only hosts are not. The command ignores `HTTPS_PROXY` and connects directly (it checks the address it connects to), so an agent sandbox that reaches the internet only through a proxy cannot use it. Expect a UTF-8 response up to 256 KiB. No automatic discovery of credentials, redirects, POSTs, Permit2 approvals, AP2 mandates or native LUKSO settlement. An LSP7 transfer on LUKSO does not implement EIP-3009. Never substitute a different token or chain, or fall back to `sign typed-data` for a refused purchase.
 
 ## Other references
 

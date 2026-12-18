@@ -4,6 +4,17 @@ import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, maxUint256, zeroAddress, type Address, type Hex } from "viem";
 import { UpError } from "../core/errors.ts";
 import { isJsonObject } from "../core/home.ts";
+import { safeEcho } from "../core/safe-text.ts";
+import { displayUrl } from "./http.ts";
+
+/** The resource URL a seller declared, safe to repeat: parsed, credentials and long hex runs hidden, length capped. */
+function declared(value: unknown): string {
+  if (typeof value !== "string" || value.length > 4096 || !URL.canParse(value)) return "<missing or invalid URL>";
+  const u = new URL(value);
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "<missing or invalid URL>";
+  u.username = u.password = u.hash = "";
+  return safeEcho(displayUrl(u.href).text, 300);
+}
 
 // Circle native deployments and x402 defaultAssets.ts. The domain names differ.
 export function usdc(chainId: number) {
@@ -36,9 +47,16 @@ function decode(header: string | undefined) {
 export function selectOffer(header: string | undefined, url: string, chainId: number) {
   const { asset, name } = usdc(chainId);
   const challenge = decode(header);
-  if (challenge.x402Version !== 2 || !Array.isArray(challenge.accepts) ||
-      !isJsonObject(challenge.resource) || challenge.resource.url !== url) {
+  if (challenge.x402Version !== 2 || !Array.isArray(challenge.accepts) || !isJsonObject(challenge.resource)) {
     throw new UpError("BAD_ARGS", "expected an x402 v2 challenge for this exact URL");
+  }
+  // Stricter than the spec on purpose: the signature must pay for the URL that was requested.
+  if (challenge.resource.url !== url) {
+    const theirs = declared(challenge.resource.url);
+    throw new UpError("BAD_ARGS", `the seller's challenge is for a different resource URL: ${theirs}`, {
+      hint: "if that is the same resource, run the command again with exactly that URL (and a new preview if it needs the human)",
+      details: { declaredUrl: theirs },
+    });
   }
   for (const offer of challenge.accepts) {
     if (!isJsonObject(offer) || offer.scheme !== "exact" || offer.network !== `eip155:${chainId}` ||

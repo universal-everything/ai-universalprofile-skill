@@ -43,7 +43,8 @@ beforeAll(async () => {
   unsigned = (await deployProfileFor(c, agent, h.chainId, { permissions: 16n })).profile;
 });
 
-async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC?: string } = { x402MonthlyUSDC: "0.10" }) {
+async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC?: string } = { x402MonthlyUSDC: "0.10" }, chainId = 8453) {
+  const token = usdc(chainId).asset;
   const home = h.newHome();
   await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true, allowTokenMoves: true, ...limits });
   let logs: unknown[] = [];
@@ -54,10 +55,10 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
   const ctx = (flags = {}) => {
     const c = testContext(home, { ...agent, signTypedData: sign }, flags);
     const request = async (id: number, method: string, params: any[] = []) => {
-      expect(id).toBe(8453);
-      if (method === "eth_chainId") return "0x2105";
+      expect(id).toBe(chainId);
+      if (method === "eth_chainId") return toHex(chainId);
       if (method === "eth_getTransactionReceipt") return missingReceipts-- > 0 ? null : { status: "0x1", transactionHash: tx, logs };
-      if (method === "eth_call" && params[0].to === asset) return toHex(balance, { size: 32 });
+      if (method === "eth_call" && params[0].to === token) return toHex(balance, { size: 32 });
       if (method !== "eth_call" && method !== "eth_getCode") throw new Error("unexpected RPC");
       return h.request(method, params);
     };
@@ -73,8 +74,8 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
   };
   return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
     logs = [
-      { address: asset, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
-      { address: asset, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
+      { address: token, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
+      { address: token, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
     ];
   } };
 }
@@ -308,4 +309,37 @@ it("shows the human the full URL with its query, secret-looking values redacted,
   const audit = readFileSync(paths.audit(f.home), "utf8");
   expect(audit).toContain(shown);
   expect(audit).not.toContain("s3cr3t");
+});
+
+it("pays end to end on Base Sepolia with its own USDC and EIP-712 domain", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" }, 84532);
+  const sepolia = { ...terms, network: "eip155:84532", asset: usdc(84532).asset, extra: { name: "USDC", version: "2" } };
+  const required = encode({ x402Version: 2, resource: { url: args.url }, accepts: [terms, sepolia] });
+  const get = async (_url: string, payment?: string) => {
+    if (!payment) return { status: 402, body: "", required };
+    const wire = JSON.parse(Buffer.from(payment, "base64").toString());
+    expect(wire.accepted).toEqual(sepolia);
+    f.receipt(wire.payload.authorization.nonce);
+    return { status: 200, body: "testnet", response: encode({ success: true, network: "eip155:84532", transaction: tx }) };
+  };
+  const result = await pay(f.ctx({ yes: true }), { ...f.input, chain: "base-sepolia" }, get);
+  expect(result.data).toMatchObject({ settled: true, chainId: 84532, asset: sepolia.asset, untrustedBody: "testnet" });
+  expect(f.sign.mock.calls[0][0].domain).toEqual({ name: "USDC", version: "2", chainId: 84532, verifyingContract: sepolia.asset });
+  const month = new Date().toISOString().slice(0, 7);
+  expect(JSON.parse(readFileSync(join(f.home, "x402", `84532-${month}.json`), "utf8"))).toEqual({ authorized: "50000" });
+  expect(existsSync(join(f.home, "x402", `8453-${month}.json`))).toBe(false);
+});
+
+it("refuses to sign when the UTC month changes between the budget check and the signature", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2031-01-31T23:59:59.500Z"));
+    const c = f.ctx({ yes: true });
+    const consent = c.consent.bind(c);
+    c.consent = async (req) => { await consent(req); vi.setSystemTime(new Date("2031-02-01T00:00:00.100Z")); };
+    await expect(pay(c, f.input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED", message: /month changed/ });
+    expect(f.sign).not.toHaveBeenCalled();
+    expect(existsSync(join(f.home, "x402"))).toBe(false);
+  } finally { vi.useRealTimers(); }
 });

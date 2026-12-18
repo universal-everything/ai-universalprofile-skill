@@ -33,6 +33,18 @@ describe("x402 v2 exact", () => {
     expect(() => selectOffer(challenge(change), url, 8453)).toThrow();
   });
 
+  it("names the resource URL the seller declared, sanitized, when it differs", () => {
+    const other = (u: unknown) => encode({ x402Version: 2, resource: { url: u }, accepts: [req] });
+    const err = (u: unknown) => { try { selectOffer(other(u), url, 8453); } catch (e) { return e as { code: string; message: string; details: { declaredUrl: string } }; } throw new Error("accepted"); };
+    expect(err("https://api.example.org/report")).toMatchObject({ code: "BAD_ARGS", details: { declaredUrl: "https://api.example.org/report" } });
+    expect(err("https://api.example.org/report/?day=1").message).toContain("https://api.example.org/report/?day=1");
+    expect(err("https://u:p@api.example.org/r?sig=abc#frag").details.declaredUrl).toBe("https://api.example.org/r?sig=[redacted]");
+    expect(err("https://api.example.org/r?x=" + "ab".repeat(40)).details.declaredUrl).toBe("https://api.example.org/r?x=<hidden>");
+    for (const bad of [undefined, 42, "javascript:alert(1)", "not a url", "https://x.org/" + "a".repeat(5000)]) {
+      expect(err(bad).details.declaredUrl).toBe("<missing or invalid URL>");
+    }
+  });
+
   it("rejects v1, a different resource, unsupported chains, duplicate and oversized headers", () => {
     expect(() => selectOffer(challenge(), url + "0", 8453)).toThrow();
     expect(() => selectOffer(challenge(), url, 42)).toThrow();
@@ -76,7 +88,8 @@ describe("public HTTPS transport", () => {
   });
   it("checks the socket target including private, metadata, reserved and IPv4-mapped addresses", () => {
     for (const ip of ["10.1.1.1", "127.0.0.1", "100.64.5.1", "169.254.169.254", "172.20.1.2", "192.168.10.1",
-      "192.0.2.1", "198.18.0.1", "224.1.2.3", "255.255.255.255", "::ffff:127.0.0.1"]) expect(publicIPv4(ip)).toBe(false);
+      "192.0.2.1", "198.18.0.1", "224.1.2.3", "255.255.255.255", "::ffff:127.0.0.1", "192.88.99.1", "168.63.129.16",
+      "2606:4700:4700::1111", "not-an-ip"]) expect(publicIPv4(ip)).toBe(false);
     expect(publicIPv4("1.1.1.1")).toBe(true);
   });
 });

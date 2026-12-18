@@ -1,7 +1,7 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint a2d902af9a0b (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s24, $s25, $s27, $s29 } from "./app.mjs";
+// Built from source fingerprint b57bd6f14361 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s10, $s11, $s13, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -21,8 +21,9 @@ const { isValidSignature1271 } = $s29;
 // src/x402/http.ts
 import { lookup } from "node:dns";
 import { get } from "node:https";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 const { UpError } = $s9;
+const { isBlockedAddress } = $s37;
 function resourceUrl(raw) {
   const invalid = new UpError("BAD_ARGS", "use a public HTTPS URL with a DNS name, no credentials or fragment, on port 443");
   if (!URL.canParse(raw) || raw.length > 4096 || raw.includes("#") || /[\s\\]/.test(raw)) throw invalid;
@@ -45,29 +46,8 @@ function displayUrl(url) {
   });
   return { text: `${u.protocol}//${u.host}${u.pathname}${query.length ? `?${query.join("&")}` : ""}`, redacted };
 }
-var excluded = new BlockList();
-for (const subnet of [
-  "0.0.0.0/8",
-  "10.0.0.0/8",
-  "100.64.0.0/10",
-  "127.0.0.0/8",
-  "168.63.129.16/32",
-  "169.254.0.0/16",
-  "172.16.0.0/12",
-  "192.0.0.0/24",
-  "192.0.2.0/24",
-  "192.88.99.0/24",
-  "192.168.0.0/16",
-  "198.18.0.0/15",
-  "198.51.100.0/24",
-  "203.0.113.0/24",
-  "224.0.0.0/3"
-]) {
-  const [ip, bits] = subnet.split("/");
-  excluded.addSubnet(ip, Number(bits));
-}
 function publicIPv4(ip) {
-  return isIP(ip) === 4 && !excluded.check(ip);
+  return isIP(ip) === 4 && !isBlockedAddress(ip);
 }
 async function request(url, payment) {
   const failure = new UpError("NETWORK_ERROR", "x402 HTTPS request failed or exceeded its limits");
@@ -123,6 +103,14 @@ import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, maxUint256, zeroAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s9;
 const { isJsonObject } = $s10;
+const { safeEcho } = $s13;
+function declared(value) {
+  if (typeof value !== "string" || value.length > 4096 || !URL.canParse(value)) return "<missing or invalid URL>";
+  const u = new URL(value);
+  if (u.protocol !== "https:" && u.protocol !== "http:") return "<missing or invalid URL>";
+  u.username = u.password = u.hash = "";
+  return safeEcho(displayUrl(u.href).text, 300);
+}
 function usdc(chainId) {
   if (chainId === 8453) return { asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", name: "USD Coin" };
   if (chainId === 84532) return { asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", name: "USDC" };
@@ -151,8 +139,15 @@ function decode(header) {
 function selectOffer(header, url, chainId) {
   const { asset, name } = usdc(chainId);
   const challenge = decode(header);
-  if (challenge.x402Version !== 2 || !Array.isArray(challenge.accepts) || !isJsonObject(challenge.resource) || challenge.resource.url !== url) {
+  if (challenge.x402Version !== 2 || !Array.isArray(challenge.accepts) || !isJsonObject(challenge.resource)) {
     throw new UpError2("BAD_ARGS", "expected an x402 v2 challenge for this exact URL");
+  }
+  if (challenge.resource.url !== url) {
+    const theirs = declared(challenge.resource.url);
+    throw new UpError2("BAD_ARGS", `the seller's challenge is for a different resource URL: ${theirs}`, {
+      hint: "if that is the same resource, run the command again with exactly that URL (and a new preview if it needs the human)",
+      details: { declaredUrl: theirs }
+    });
   }
   for (const offer of challenge.accepts) {
     if (!isJsonObject(offer) || offer.scheme !== "exact" || offer.network !== `eip155:${chainId}` || typeof offer.asset !== "string" || offer.asset.toLowerCase() !== asset.toLowerCase()) continue;
