@@ -21,6 +21,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
+- **x402**: [`x402 pay`](#x402-pay), [`x402 status`](#x402-status)
 
 ## abi
 
@@ -1065,7 +1066,7 @@ Same inputs as exec send: --to --value --data | --fn --args, or --calls JSON, or
 | `--operation` | string (CALL\|STATICCALL\|CREATE\|CREATE2) |  | ERC725X operation (default CALL). |
 | `--calls` | json |  | Batch: [{"to":"0x…","value":"0","data":"0x…","operation":"CALL"}] → UP.executeBatch. |
 | `--payload` | string |  | Raw UP calldata (e.g. setDataBatch) instead of calls. |
-| `--bundler` | string |  | Bundler URL override for this call, or "none" to self-bundle. |
+| `--bundler` | string |  | Bundler URL override for this call, or "none" to self-bundle. A bundler other than the configured one needs the human approval that bundler set needs. |
 | `--self-bundle` | boolean |  | Ignore the configured bundler and self-bundle. |
 | `--paymaster-and-data` | string |  | paymasterAndData bytes from a paymaster service (default 0x = profile deposit pays). |
 | `--call-gas-limit` | string |  | Override callGasLimit. |
@@ -1693,7 +1694,7 @@ up onboarding options
 
 Replace the delegated-autonomy policy with a JSON document (human approval required).
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin. The policy limits what the agent may do with --yes; anything else needs --approval.
+Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
@@ -1751,7 +1752,7 @@ Use for logins and off-chain authorisations. Every use needs consent; the conten
 
 Sign EIP-712 typed data as the profile (ERC-1271 via the Key Manager, SIGN permission; verified on chain) or as the controller EOA.
 
-For CoW/Permit2/x402-style off-chain orders. Typed data that can move assets is flagged; consent is required for each use.
+For CoW and Permit2 orders. Use x402 pay for supported HTTP payments. Typed data that can move assets is flagged; consent is required for each use.
 
 - CLI: `up sign typed-data <typed-data> [options]`
 - MCP tool: `up_sign_typed_data` · risk: **write**
@@ -1962,3 +1963,34 @@ up token transfer 0xToken… --to 0xFriend… --amount 12.5 --dry-run
 up token transfer --native --to 0x… --amount 0.1
 up token transfer 0xNft… --to 0x… --token-id 42
 ```
+
+## x402
+
+### x402 pay
+
+Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
+
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.
+
+- CLI: `up x402 pay <url> [options]`
+- MCP tool: `up_x402_pay` · risk: **write**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--url` | string | yes | Public HTTPS resource on port 443, without credentials or a fragment. |
+| `--max-usdc` | string | yes | Maximum price in USDC, e.g. 0.05 (at most six decimal places). |
+| `--quote` | string |  | Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval. |
+| `--save` | boolean |  | Write the paid body to a private file ($UP_HOME/x402/<chainId>/<nonce>.txt, mode 0600) and return its path as bodyFile instead of the body inline. |
+
+### x402 status
+
+Check a local x402 authorization against USDC logs without signing, contacting the seller or making another payment.
+
+Specify --chain. Defaults to the latest authorization on this chain. A used or canceled nonce alone cannot prove payment.
+
+- CLI: `up x402 status [nonce] [options]`
+- MCP tool: `up_x402_status` · risk: **read**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--nonce` | string |  | Optional 32-byte authorization nonce from x402 pay. |

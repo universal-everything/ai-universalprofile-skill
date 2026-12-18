@@ -2,6 +2,29 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [1.1.0] — 2026-12-18
+
+### Added
+- **`x402 pay`** (MCP `up_x402_pay`): pays for one public HTTPS GET with x402 v2 (exact scheme, EIP-3009) from the Universal Profile, in native USDC on Base or, on explicit request, Base Sepolia. The skill builds the authorization itself and never signs server-supplied typed data, checks the profile's ERC-1271 signature before sending it, and reports success only when the USDC receipt shows this authorization and transfer. Contributed by @Prozqa ([#5](https://github.com/universal-everything/ai-universalprofile-skill/pull/5)).
+- **x402 budget in the policy**: `x402MaxPerPaymentUSDC` (highest price of one payment) and `x402MonthlyUSDC` (total per UTC month and chain), decimal USDC strings, both zero by default. Inside both the agent pays on its own with `--yes`; above either, one payment needs the matching `--quote` from a `--dry-run` preview and the human's `--approval`, and the limits stay unchanged (only `policy set` changes them). Autonomous payments count toward `maxTxPerDay`.
+- **Payment recovery and `x402 status`** (MCP `up_x402_status`): the amount is reserved and the nonce and transfer terms are recorded locally before signing, the settlement hash is saved as soon as the seller's headers arrive, and a purchase of the same URL with an unresolved outcome needs a fresh decision. `x402 status [nonce] --chain <chain>` checks the latest authorization or a specific nonce read-only (it never signs, resends or contacts the seller), also when the transaction hash was lost. Contributed by @Prozqa ([#7](https://github.com/universal-everything/ai-universalprofile-skill/pull/7)).
+- The x402 client supports payment identifiers and declines unsupported extensions before signing.
+- `x402 pay --save` writes the paid body to a private file (`bodyFile`) instead of returning it inline.
+- **Live testnet payment verified:** a deployed profile with a SIGN-only controller paid 0.000001 test USDC on Base Sepolia through the public x402 test facilitator (verification and settlement), with a local HTTPS merchant; receipt events and balance changes matched exactly, and `x402 status` confirmed it after the signer exited. Run and verified by @Prozqa ([#7](https://github.com/universal-everything/ai-universalprofile-skill/pull/7)). No mainnet payment was made.
+
+### Changed
+- Settlement and delivery are separate outcomes: a failed delivery reports `X402_DELIVERY_FAILED` (new error code) even when settlement succeeded; check the nonce with `x402 status` before authorizing a new purchase. A delivered purchase whose settlement was unconfirmed no longer needs the human for the next purchase of the same URL once the chain shows its transfer (`x402 pay` re-runs the read-only status check). With `--save`, a paid body the private-key guard refuses to write comes back inline with a warning instead of being lost. The paid body comes back inline as `untrustedBody` (untrusted third-party data, at most 256 KiB of UTF-8).
+- **Chat approval:** x402 approvals stay in chat, like every other verb: a purchase above the limits needs the human's `--approval` for that one payment, and an x402 budget is set with `up policy set` and their approval. No terminal or MCP prompt is required, so chat-only hosts work. Inside its limits `x402 pay` is gated by the x402 limits, `policy.chains` and `maxTxPerDay` only, not by `policy.targets`, `allowTokenMoves` or `tokenTargets`.
+- `build/publish-main.mjs` signs the publish commit (`git commit-tree -S`) when the git config has `commit.gpgsign`, and replaces an unsigned `publish/vX.Y.Z` commit instead of reusing it. With signing set but no usable key it stops with a clear message and pushes nothing; it says when a pushed publish commit is unsigned. The release checklist requires the signed manual publish before tagging.
+
+### Security
+- `exec userop --bundler <url>` with a bundler other than the configured one needs the human's approval, like `bundler set`.
+- x402 declines credential-like URLs before the unpaid probe: query names made of credential words (`api_key`, `accessToken`, `X-Amz-Signature`, `session_id`, …, matched as whole words, allowed for a plain `0x` address value) and opaque 32+ character tokens in the query or path. Ordinary paid resources pass: token and transaction lookups (`/tokens/0x…/price`, `?tokenAddress=0x…`, `/tx/0x…`), UUIDs, IPFS CIDs, lowercase slugs and path words such as `/authors/` or `/sessions/`; the error names the rule and the part, never the value. The preview hides passphrase, code, hmac, sid, ticket, auth- and session-like names and random-looking tokens in the query and path. The audit entry holds no resource URL, no hash of it and no free-form approval text; the local resource index uses a keyed HMAC.
+- One SSRF blocklist for all outbound fetches: x402 uses the token metadata fetch's list, which gains 192.88.99.0/24 and the Azure host endpoint 168.63.129.16.
+
+### Fixed
+- The vanity-address choice replaced only the first `..` in a short address (CodeQL `js/incomplete-sanitization`).
+
 ## [1.0.2] — 2026-12-16
 
 Security patch. Several calls that passed before are now refused or need the human's approval; none of them was documented as supported behaviour. Agents and scripts that relied on them must pass the human's `--approval "<their words>"` (or, for writing a file, `--yes`).
