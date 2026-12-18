@@ -49,13 +49,14 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
   let logs: unknown[] = [];
   let balance = 50000n;
   let receiptValue = 50000n;
+  let missingReceipts = 0;
   const sign = vi.fn(agent.signTypedData);
   const ctx = (flags = {}) => {
     const c = testContext(home, { ...agent, signTypedData: sign }, flags);
     const request = async (id: number, method: string, params: any[] = []) => {
       expect(id).toBe(8453);
       if (method === "eth_chainId") return "0x2105";
-      if (method === "eth_getTransactionReceipt") return { status: "0x1", transactionHash: tx, logs };
+      if (method === "eth_getTransactionReceipt") return missingReceipts-- > 0 ? null : { status: "0x1", transactionHash: tx, logs };
       if (method === "eth_call" && params[0].to === asset) return toHex(balance, { size: 32 });
       if (method !== "eth_call" && method !== "eth_getCode") throw new Error("unexpected RPC");
       return h.request(method, params);
@@ -70,7 +71,7 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
     if (!("quote" in data)) throw new Error("expected a preview");
     return data.quote;
   };
-  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receipt(nonce: Hex) {
+  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
     logs = [
       { address: asset, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
       { address: asset, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
@@ -234,4 +235,54 @@ it("rejects a stale quote without issuing a signature", async () => {
     await expect(pay(f.ctx(approved), { ...f.input, quote }, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
     expect(f.sign).not.toHaveBeenCalled();
   } finally { time.mockRestore(); }
+});
+
+it("waits a bounded time for a lagging receipt and keeps paid content whose settlement stays unconfirmed", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const sleeps: number[] = [];
+  const poll = { everyMs: 2000, forMs: 20000, sleep: async (ms: number) => { sleeps.push(ms); } };
+  let paidGets = 0;
+  const seller = (response?: (nonce: Hex) => string | undefined) => async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    paidGets++;
+    const nonce = JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce;
+    f.receipt(nonce);
+    return { status: 200, body: "paid content", response: response ? response(nonce) : encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  // the RPC is three polls behind the facilitator: still settled
+  f.receiptMissing(3);
+  const late = await pay(f.ctx({ yes: true }), f.input, seller(), poll);
+  expect(late.data).toMatchObject({ settled: true, untrustedBody: "paid content" });
+  expect(sleeps).toEqual([2000, 2000, 2000]);
+  // never visible within the bound: the paid body comes back, flagged, with reconciliation details, and nothing is paid twice
+  sleeps.length = 0;
+  f.receiptMissing(1000);
+  const lost = await pay(f.ctx({ yes: true }), f.input, seller(), poll);
+  expect(sleeps).toHaveLength(10);
+  expect(lost.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "paid content", transaction: tx, status: 200,
+    reconcile: { asset, authorizer: profile, transaction: tx, chainId: 8453 } });
+  expect((lost.data as { reconcile: { nonce: string } }).reconcile.nonce).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(lost.warnings[1]).toMatch(/unconfirmed after 20 s.*Do not pay for this resource again/);
+  // settlement_pending on a delivery, and a delivery without a usable PAYMENT-RESPONSE: also kept, flagged
+  f.receiptMissing(1000);
+  const pending = await pay(f.ctx({ yes: true }), f.input, seller(() => encode({ success: false, errorReason: "settlement_pending", network: terms.network, transaction: tx })), poll);
+  expect(pending.data).toMatchObject({ settled: "unconfirmed", transaction: tx });
+  sleeps.length = 0;
+  const bare = await pay(f.ctx({ yes: true }), f.input, seller(() => undefined), poll);
+  expect(bare.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "paid content", reconcile: { transaction: null } });
+  expect(bare.warnings[1]).toMatch(/no valid PAYMENT-RESPONSE/);
+  expect(sleeps).toHaveLength(0);
+  expect(paidGets).toBe(4);
+  expect(f.sign).toHaveBeenCalledTimes(4);
+  const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
+  expect(counter).toEqual({ authorized: "200000" });
+});
+
+it("treats a second 402 to the paid request as a failure that still counts", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const get = vi.fn(async (_url: string, payment?: string) => payment ? { ...challenge(), status: 402 } : challenge());
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { status: 402, confirmedOnChain: false } });
+  expect(get).toHaveBeenCalledTimes(2);
+  const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
+  expect(counter).toEqual({ authorized: "50000" });
 });
