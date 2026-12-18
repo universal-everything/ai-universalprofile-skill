@@ -86,12 +86,13 @@ async function loadAttempt(home: string, chainId: number, nonce: unknown): Promi
   return a as Attempt;
 }
 
-export async function previousAttempt(home: string, chainId: number, profile: Address, hash: string) {
+/** The last attempt for this resource unless it was both delivered and confirmed on chain. */
+export async function previousAttempt(home: string, chainId: number, profile: Address, hash: string): Promise<Attempt | undefined> {
   const nonce = await readJsonStrict<unknown>(join(folder(home, chainId), index(profile, hash)), undefined);
   if (nonce === undefined) return;
   const a = await loadAttempt(home, chainId, nonce);
   if (a.profile !== profile || a.resourceKey !== hash) throw new UpError("POLICY_DENIED", "invalid x402 resource history");
-  if (a.settlement !== "confirmed" || a.delivery !== "delivered") return a.nonce;
+  if (a.settlement !== "confirmed" || a.delivery !== "delivered") return a;
 }
 
 // A lost HTTP response can still be reconciled using the indexed nonce. Limit the
@@ -107,6 +108,18 @@ async function findTransfer(ctx: VerbContext, a: Attempt) {
   return match?.transactionHash;
 }
 
+/**
+ * The read-only on-chain check behind x402 status (also used by pay for an earlier delivered purchase): the
+ * transaction that carried exactly this authorization and transfer, found by the saved hash or by the nonce in
+ * a bounded log search, or undefined. It never signs, never contacts the seller and never writes.
+ */
+export async function settledTransaction(ctx: VerbContext, a: Attempt): Promise<Hex | undefined> {
+  const check = (hash: Hex) => confirmed(ctx, a, a.profile, a.nonce, hash).catch(() => false);
+  if (a.transaction && await check(a.transaction)) return a.transaction;
+  const recovered = await findTransfer(ctx, a).catch(() => undefined);
+  return recovered && await check(recovered) ? recovered : undefined;
+}
+
 export async function status(ctx: VerbContext, args: Record<string, string>) {
   if (!args.chain) throw new UpError("BAD_ARGS", "select --chain explicitly");
   const chainId = ctx.chainId(args.chain);
@@ -114,13 +127,9 @@ export async function status(ctx: VerbContext, args: Record<string, string>) {
   const nonce = args.nonce ?? await readJsonStrict<unknown>(join(folder(ctx.home, chainId), "latest.json"), null);
   const a = await loadAttempt(ctx.home, chainId, nonce);
   await assertRpcChainId(ctx, chainId);
-  let tx = a.transaction;
-  const check = (hash: Hex) => confirmed(ctx, a, a.profile, a.nonce, hash).catch(() => false);
-  let settled = tx ? await check(tx) : false;
-  if (!settled) {
-    const recovered = await findTransfer(ctx, a).catch(() => undefined);
-    if (recovered && await check(recovered)) { tx = recovered; settled = true; }
-  }
+  const found = await settledTransaction(ctx, a);
+  const settled = !!found;
+  const tx = found ?? a.transaction;
   // authorizationState is also true for cancellations. It cannot prove a transfer.
   const usedOrCanceled = settled || await read<boolean>(ctx, chainId, a.asset, abi, "authorizationState", [a.profile, a.nonce]).catch(() => null);
   return {

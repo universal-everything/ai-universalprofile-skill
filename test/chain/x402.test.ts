@@ -10,6 +10,7 @@ import { testContext, testSigner } from "../support/context.ts";
 import { deployProfileFor, runVerb } from "../support/mock-relayer.ts";
 import { DEFAULT_POLICY, savePolicy } from "../../src/core/policy.ts";
 import { paths } from "../../src/core/home.ts";
+import { clearSecretsForTests, registerSecret } from "../../src/core/secret-guard.ts";
 import type { VerbContext } from "../../src/core/types.ts";
 import { pay, status } from "../../src/x402/run.ts";
 import { usdc } from "../../src/x402/protocol.ts";
@@ -493,4 +494,89 @@ it("inside its limits is gated only by the x402 limits, policy.chains and maxTxP
   await savePolicy(f.home, { ...DEFAULT_POLICY, ...x402, maxTxPerDay: 0 });
   await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /daily limit/ });
   expect(f.sign).toHaveBeenCalledOnce();
+});
+
+it("clears an earlier unconfirmed delivery once the chain shows it, read-only, so the next in-limit purchase needs no approval (review L1)", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const poll = { everyMs: 2000, forMs: 20000, sleep: async () => {} };
+  let paidGets = 0;
+  const seller = (response: () => string | undefined) => async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    paidGets++;
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "fresh", response: response() };
+  };
+  const ok = () => encode({ success: true, network: terms.network, transaction: tx });
+  // delivered, but the receipt stays invisible for the whole poll: unconfirmed
+  f.receiptMissing(1000);
+  const first = await pay(f.ctx({ yes: true }), f.input, seller(ok), poll);
+  expect(first.data).toMatchObject({ settled: "unconfirmed", delivery: "delivered" });
+  const { nonce } = first.data as { nonce: Hex };
+  // still not visible: the next autonomous purchase of the same URL needs the human, nothing is signed
+  await expect(pay(f.ctx({ yes: true }), f.input, seller(ok), poll)).rejects.toMatchObject({ code: "POLICY_DENIED", details: { previous: nonce } });
+  // the chain shows a transfer of another amount for this nonce: not a match, still the human
+  f.receiptMissing(0);
+  f.receiptAmount(49999n);
+  f.receipt(nonce);
+  await expect(pay(f.ctx({ yes: true }), f.input, seller(ok), poll)).rejects.toMatchObject({ code: "POLICY_DENIED", details: { previous: nonce } });
+  f.receiptAmount(50000n);
+  f.receipt(nonce);
+  expect(f.sign).toHaveBeenCalledOnce();
+  // the chain now shows the transfer: a preview reads it without writing, then --yes pays alone and records it
+  const journal = join(f.home, "x402", "8453", nonce + ".json");
+  const before = readFileSync(journal, "utf8");
+  const preview = await pay(f.ctx(preview_), f.input, f.probe);
+  expect(preview.data).toMatchObject({ withinLimits: true });
+  expect((preview.data as { previous?: string }).previous).toBeUndefined();
+  expect(readFileSync(journal, "utf8")).toBe(before);
+  const sellerCalls = paidGets;
+  const second = await pay(f.ctx({ yes: true }), f.input, seller(ok), poll);
+  expect(second.data).toMatchObject({ settled: true, withinLimits: true, untrustedBody: "fresh" });
+  expect(paidGets).toBe(sellerCalls + 1);
+  expect(JSON.parse(readFileSync(journal, "utf8"))).toMatchObject({ settlement: "confirmed", transaction: tx, delivery: "delivered" });
+  expect(f.sign).toHaveBeenCalledTimes(2);
+  // no PAYMENT-RESPONSE at all: the nonce is found by the bounded log search instead
+  const bare = await pay(f.ctx({ yes: true }), f.input, seller(() => undefined), poll);
+  expect(bare.data).toMatchObject({ settled: "unconfirmed", reconcile: { transaction: null } });
+  expect((await pay(f.ctx({ yes: true }), f.input, seller(ok), poll)).data).toMatchObject({ settled: true });
+  expect(f.sign).toHaveBeenCalledTimes(4);
+});
+
+it("keeps requiring the human after a failed delivery, even when the payment settled", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const failed = await pay(f.ctx({ yes: true }), f.input, async (_url, header) => {
+    if (!header) return challenge();
+    f.receipt(JSON.parse(Buffer.from(header, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body: "", bodyError: "oversize", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  }).catch((e) => e);
+  expect(failed).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { confirmedOnChain: true, delivery: "oversize" } });
+  await expect(pay(f.ctx({ yes: true }), f.input, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED", details: { previous: failed.details.nonce } });
+  expect(f.sign).toHaveBeenCalledOnce();
+});
+
+it("returns a paid body inline when --save refuses to write it; one holding the key verbatim is a failed delivery (review L2)", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const seller = (body: string) => async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body, response: encode({ success: true, network: terms.network, transaction: tx }) };
+  };
+  const saveArgs = { ...f.input, save: true } as unknown as Record<string, string>;
+  try {
+    registerSecret("correcthorsebatterystaple");
+    // the guard matches the passphrase spread over separators: not written to a file, returned inline instead
+    const spread = await pay(f.ctx({ yes: true }), saveArgs, seller("correct horse battery staple"));
+    expect(spread.data).toMatchObject({ settled: true, delivery: "delivered", untrustedBody: "correct horse battery staple" });
+    expect(spread.data).not.toHaveProperty("bodyFile");
+    expect(spread.warnings.join(" ")).toMatch(/not saved \(--save\).*inline as untrustedBody/);
+    expect(existsSync(join(f.home, "x402", "8453", `${(spread.data as { nonce: string }).nonce}.txt`))).toBe(false);
+    // verbatim: can be neither returned nor written, so it is a failed delivery and a re-purchase needs the human
+    for (const args of [saveArgs, f.input]) {
+      const verbatim = await pay(f.ctx(approved), { ...args, quote: await f.quote() }, seller("token: correcthorsebatterystaple")).catch((e) => e);
+      expect(verbatim).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { delivery: "storage-error", confirmedOnChain: true } });
+      expect(JSON.stringify(verbatim.details)).not.toContain("correcthorse");
+      await expect(pay(f.ctx({ yes: true }), f.input, seller("ok"))).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    }
+  } finally { clearSecretsForTests(); }
+  expect(f.sign).toHaveBeenCalledTimes(3);
 });
