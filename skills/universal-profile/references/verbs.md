@@ -1694,7 +1694,7 @@ up onboarding options
 
 Replace the delegated-autonomy policy with a JSON document (human approval required).
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC (decimal string, default zero, also enforced with approval). The policy limits what the agent may do with --yes; anything else needs --approval.
+Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
@@ -1970,7 +1970,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Use --chain and --dry-run first. Paying requires the returned quote and the human's fresh --approval. A failed paid request may still settle. Never retry automatically.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview and pay with its --quote and the human's --approval (this one payment only; the limits stay). A failed paid request may still settle. Never retry automatically.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**
@@ -1979,4 +1979,4 @@ Use --chain and --dry-run first. Paying requires the returned quote and the huma
 | --- | --- | --- | --- |
 | `--url` | string | yes | Public HTTPS resource on port 443, without credentials or a fragment. |
 | `--max-usdc` | string | yes | Maximum price in USDC, e.g. 0.05 (at most six decimal places). |
-| `--quote` | string |  | Single-use confirmation from the preview of this exact request, valid for five minutes. |
+| `--quote` | string |  | Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval. |

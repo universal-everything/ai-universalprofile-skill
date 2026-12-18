@@ -59,6 +59,6 @@ The on-demand chunks bundle only the modules app.mjs does not contain and read e
 
 ## x402 verification
 
-The CLI and MCP write lock serializes the authorization counter in `$UP_HOME/x402/<chain>-<YYYY-MM>.json`. A changed counter invalidates outstanding quotes. Policy changes require human approval. A corrupt file stops the command. An uncertain payment remains counted. This applies only to the dedicated verb.
+The CLI and MCP write lock serializes the authorization counter in `$UP_HOME/x402/<chain>-<YYYY-MM>.json`. A changed counter invalidates outstanding quotes. Inside `x402MaxPerPaymentUSDC` and the remaining `x402MonthlyUSDC` a payment passes `requireConsent` with `--yes` (policy path, counted in `maxTxPerDay`); above them `run.ts` sets `ConsentRequest.outside`, so `--yes` is refused and only an approval passes, for that payment only. `run.ts` never reads `--approval` itself. Policy changes require human approval. A corrupt file stops the command. An uncertain payment remains counted. This applies only to the dedicated verb.
 
 The source change based on `2bedf9a` includes the generated client. Run `npm test -- test/unit/x402 test/chain/x402.test.ts` for [protocol cases](../test/unit/x402/protocol.test.ts) and [local contract checks](../test/chain/x402.test.ts). These passed locally with a real UP and Key Manager, simulated USDC, HTTPS and receipts. A live Base Sepolia facilitator, hosted agent environments and release verification remain separate checks.

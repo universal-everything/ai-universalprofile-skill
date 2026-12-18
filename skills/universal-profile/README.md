@@ -35,7 +35,7 @@ All of this happens on-chain, as your profile: no logins or sign-ups at each app
 **Communities and work**
 - "Join the communities I care about, read along, and tell me weekly what was decided and what's coming up."
 - "Sign in to apps and forums as your profile, so you can take part for me without passwords."
-- "Use my profile on Base for supported x402 data requests. Show me each price for approval and limit this skill to 10 USDC a month."
+- "Use my profile on Base for supported x402 data requests. You can pay up to 0.10 USDC per request and 10 USDC a month on your own; ask me before anything above that."
 - "Run a small paid service: answer questions for my community and accept tips to your profile; send me a monthly summary."
 
 **Creators and culture**
@@ -65,7 +65,7 @@ All of this happens on-chain, as your profile: no logins or sign-ups at each app
 
 **Social and identity**
 - "Follow these five creators on LUKSO, and every week follow back new followers who have a profile picture."
-- "Check whether this API accepts x402 from my profile on Base. Show me the quote before paying, with a 5 USDC monthly limit."
+- "Check whether this API accepts x402 from my profile on Base. Here is a 5 USDC monthly budget with at most 0.05 USDC per request; pay on your own inside it."
 
 **Research and safety**
 - "Before we touch this contract or token, find out what it does, who deployed it and whether it's verified, and explain it in plain words."
@@ -115,7 +115,7 @@ Anything that spends or changes permissions follows the limits you set; outside 
 - **Be social:** follow and unfollow profiles, and read followers ([LSP26](https://github.com/lukso-network/LIPs/blob/main/LSPs/LSP-26-FollowerSystem.md)).
 - **Choose how to execute:** directly through the Key Manager, directly on the account, via relayers (gasless), or via ERC-4337.
 
-**Paying an API with x402** requires a deployed, funded profile, a controller with `SIGN` and a facilitator that accepts ERC-1271. The [payment guide](references/protocols.md#x402-http-payments) covers public HTTPS GETs priced in native USDC on Base or Base Sepolia, individual approvals and the local limit. The limit starts at zero and applies only to `x402 pay`. LUKSO settlement and automatic purchases are outside this command.
+**Paying an API with x402** requires a deployed, funded profile, a controller with `SIGN` and a facilitator that accepts ERC-1271. The [payment guide](references/protocols.md#x402-http-payments) covers public HTTPS GETs priced in native USDC on Base or Base Sepolia. Set a monthly budget and a per-payment maximum, and the agent pays on its own inside them; anything above needs your approval for that one payment. Both limits start at zero and apply only to `x402 pay`. LUKSO settlement is outside this command.
 
 The skill has 118 commands in total. Each is both a CLI command and an MCP tool. Full reference: [`references/verbs.md`](references/verbs.md).
 

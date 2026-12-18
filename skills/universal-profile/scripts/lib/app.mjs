@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7ac70bb3a677 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint af020a1efd23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -702,6 +702,7 @@ function today() {
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
 }
 function policyAllows(p, req) {
+  if (req.outside) return { ok: false, reason: req.outside };
   if (req.chainId !== void 0 && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
   if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
   if (req.selector !== void 0 && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
@@ -8024,7 +8025,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "7ac70bb3a677" : "source";
+var SOURCE = true ? "af020a1efd23" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8433,12 +8434,15 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC (decimal string, default zero, also enforced with approval). The policy limits what the agent may do with --yes; anything else needs --approval.',
+  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.',
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
     const p = { ...DEFAULT_POLICY, ...typeof a.policy === "object" ? a.policy : {} };
-    if (p.x402MonthlyUSDC !== void 0 && (typeof p.x402MonthlyUSDC !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(p.x402MonthlyUSDC))) throw new UpError("BAD_ARGS", "x402MonthlyUSDC must be a non-negative decimal string with at most six fractional digits");
+    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]) {
+      const v = p[field];
+      if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
+    }
     await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
@@ -13793,11 +13797,11 @@ defineVerb({
   group: "x402",
   risk: "write",
   summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
-  description: "Use --chain and --dry-run first. Paying requires the returned quote and the human's fresh --approval. A failed paid request may still settle. Never retry automatically.",
+  description: "Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Above either limit, preview with --dry-run, show the preview and pay with its --quote and the human's --approval (this one payment only; the limits stay). A failed paid request may still settle. Never retry automatically.",
   params: [
     { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
     { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
-    { name: "quote", type: "string", description: "Single-use confirmation from the preview of this exact request, valid for five minutes." }
+    { name: "quote", type: "string", description: "Single-use confirmation from the --dry-run preview of this exact request, valid for five minutes. Required when the payment needs the human's approval." }
   ],
   async run(ctx, args) {
     return (await import("./x402.mjs")).pay(ctx, args);

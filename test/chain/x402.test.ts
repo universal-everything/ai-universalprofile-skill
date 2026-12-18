@@ -31,6 +31,7 @@ const challenge = (change = {}) => ({ status: 402, body: "", required: encode({
 }) });
 const approved = { approval: "I approve one test request" };
 const preview = { dryRun: true };
+const preview_ = preview;
 const topic = (sig: string) => keccak256(stringToHex(sig));
 const addressTopic = (a: Address) => pad(a.toLowerCase() as Hex);
 
@@ -42,11 +43,12 @@ beforeAll(async () => {
   unsigned = (await deployProfileFor(c, agent, h.chainId, { permissions: 16n })).profile;
 });
 
-async function fixture() {
+async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC?: string } = { x402MonthlyUSDC: "0.10" }) {
   const home = h.newHome();
-  await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true, allowTokenMoves: true, x402MonthlyUSDC: "0.10" });
+  await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true, allowTokenMoves: true, ...limits });
   let logs: unknown[] = [];
   let balance = 50000n;
+  let receiptValue = 50000n;
   const sign = vi.fn(agent.signTypedData);
   const ctx = (flags = {}) => {
     const c = testContext(home, { ...agent, signTypedData: sign }, flags);
@@ -68,10 +70,10 @@ async function fixture() {
     if (!("quote" in data)) throw new Error("expected a preview");
     return data.quote;
   };
-  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receipt(nonce: Hex) {
+  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receipt(nonce: Hex) {
     logs = [
       { address: asset, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
-      { address: asset, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(50000, { size: 32 }) },
+      { address: asset, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
     ];
   } };
 }
@@ -82,7 +84,9 @@ it("registers the command, requires an explicit supported chain and previews wit
   const quote = await f.quote();
   expect(f.sign).not.toHaveBeenCalled();
   expect(existsSync(join(f.home, "x402"))).toBe(false);
-  await expect(pay(f.ctx({ yes: true }), { ...f.input, quote }, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  // above the per-payment limit (zero here): --yes is refused, only the human's approval passes
+  await expect(pay(f.ctx({ yes: true }), { ...f.input, quote }, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  await expect(pay(f.ctx(approved), f.input, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /x402MaxPerPaymentUSDC/ });
   await expect(pay(f.ctx(approved), { ...f.input, quote }, async () => challenge({ payTo: agent.address }))).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
   await expect(pay(f.ctx(approved), { ...f.input, quote }, async () => challenge({ amount: "49999" }))).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
   await expect(pay(f.ctx(approved), { ...f.input, quote }, async () => challenge({ amount: "50001" }))).rejects.toMatchObject({ code: "POLICY_DENIED" });
@@ -123,28 +127,77 @@ it("pays once as the UP, verifies ERC-1271 and checks the exact receipt without 
 });
 
 it("never resends on timeout, keeps the reservation and rejects an unrelated receipt and a third charge", async () => {
-  const f = await fixture();
+  const f = await fixture({ x402MonthlyUSDC: "0.10", x402MaxPerPaymentUSDC: "0.05" });
   let paid = 0;
-  const c = f.ctx(approved);
+  const c = f.ctx({ yes: true });
   const get = async (_url: string, payment?: string) => {
     if (!payment) return challenge();
     if (++paid === 1) throw new Error(payment);
     f.receipt(toHex(1, { size: 32 }));
-    return { status: 200, body: "", response: encode({ success: true, transaction: tx, network: terms.network }) };
+    return { status: 500, body: "", response: encode({ success: true, transaction: tx, network: terms.network }) };
   };
   for (let i = 0; i < 2; i++) {
-    await expect(pay(c, { ...f.input, quote: await f.quote() }, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { profile } });
+    await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { profile } });
     expect(paid).toBe(i + 1);
   }
-  await expect(pay(c, { ...f.input, quote: await f.quote() }, get)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /remaining monthly/ });
   expect(f.sign).toHaveBeenCalledTimes(2);
 });
 
-it("fails closed with an unset cap or corrupt counter", async () => {
+it("pays alone inside the human-set limits and needs the human above them, without changing the limits", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "0.10", x402MaxPerPaymentUSDC: "0.05" });
+  const paidGet = (body: string) => vi.fn(async (_url: string, payment?: string) => {
+    if (!payment) return challenge();
+    f.receipt(JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization.nonce);
+    return { status: 200, body, response: encode({ success: true, network: terms.network, payer: profile, transaction: tx }) };
+  });
+  // inside both limits: --yes, no preview, quote or approval
+  const preview = await pay(f.ctx(preview_), f.input, f.probe);
+  expect(preview).toMatchObject({ data: { withinLimits: true, maxPerPaymentUSDC: "0.05", monthlyUSDC: "0.1" }, warnings: [] });
+  expect((await pay(f.ctx({ yes: true }), f.input, paidGet("one"))).data).toMatchObject({ settled: true, untrustedBody: "one", withinLimits: true });
+  const audit = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  expect(audit.at(-1)).toMatchObject({ action: "x402 pay", decision: "policy" });
+  expect(audit.at(-1).approval).toBeUndefined();
+  // without --yes or --approval nothing is signed
+  await expect(pay(f.ctx({ yes: false }), f.input, paidGet("x"))).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  // above the per-payment limit: refused with --yes, one payment with the human's approval and the preview's quote
+  const policyBefore = readFileSync(paths.policy(f.home), "utf8");
+  const pricey = async () => challenge({ amount: "60000" });
+  f.setBalance(10n ** 9n);
+  const input = { ...f.input, "max-usdc": "1" };
+  await expect(pay(f.ctx({ yes: true }), input, pricey)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /x402MaxPerPaymentUSDC/ });
+  const over = await pay(f.ctx(preview_), input, pricey);
+  expect(over.data).toMatchObject({ withinLimits: false });
+  expect(over.warnings[0]).toMatch(/human's approval.*does not change the limits/);
+  const get = vi.fn(async (_url: string, payment?: string) => {
+    if (!payment) return challenge({ amount: "60000" });
+    const a = JSON.parse(Buffer.from(payment, "base64").toString()).payload.authorization;
+    f.receipt(a.nonce);
+    return { status: 200, body: "two", response: encode({ success: true, network: terms.network, transaction: tx }) };
+  });
+  f.receiptAmount(60000n);
+  const result = await pay(f.ctx({ ...approved, yes: true }), { ...input, quote: (over.data as { quote: string }).quote }, get);
+  expect(result.data).toMatchObject({ settled: true, untrustedBody: "two" });
+  expect(readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ decision: "approval", approval: approved.approval });
+  expect(readFileSync(paths.policy(f.home), "utf8")).toBe(policyBefore);
+  // the approved payment counted (0.05 + 0.06 > 0.10): the next autonomous one is outside the monthly budget
+  f.receiptAmount(50000n);
+  await expect(pay(f.ctx({ yes: true }), f.input, paidGet("three"))).rejects.toMatchObject({ code: "POLICY_DENIED", message: /remaining monthly/ });
+  expect(f.sign).toHaveBeenCalledTimes(2);
+});
+
+it("needs the human with unset limits and fails closed with a corrupt counter or policy value", async () => {
   const f = await fixture();
-  const quote = await f.quote();
   await savePolicy(f.home, DEFAULT_POLICY);
-  await expect(pay(f.ctx(approved), { ...f.input, quote }, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  const { data, warnings } = await pay(f.ctx(preview), f.input, f.probe);
+  expect(data).toMatchObject({ withinLimits: false, monthlyUSDC: "0", maxPerPaymentUSDC: "0" });
+  expect(warnings[0]).toMatch(/x402MaxPerPaymentUSDC/);
+  await expect(pay(f.ctx({ yes: true }), f.input, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  await expect(pay(f.ctx({ yes: true }), { ...f.input, quote: (data as { quote: string }).quote }, f.probe)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+  for (const bad of [0.1, "1e3", "-1", "0.0000001"]) {
+    writeFileSync(paths.policy(f.home), JSON.stringify({ ...DEFAULT_POLICY, x402MonthlyUSDC: bad }));
+    await expect(f.quote()).rejects.toMatchObject({ code: "POLICY_DENIED", message: /x402MonthlyUSDC/ });
+  }
   await savePolicy(f.home, { ...DEFAULT_POLICY, x402MonthlyUSDC: "1" });
   mkdirSync(join(f.home, "x402"));
   writeFileSync(join(f.home, "x402", "8453-" + new Date().toISOString().slice(0, 7) + ".json"), '{"authorized":-1}');

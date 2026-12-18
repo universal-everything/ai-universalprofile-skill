@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7ac70bb3a677 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint af020a1efd23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s24, $s25, $s27, $s29 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -185,13 +185,19 @@ var abi = parseAbi([
 async function budget(home, chainId, month) {
   const policy = await readJsonStrict(paths.policy(home), {});
   if (!isJsonObject2(policy)) throw new UpError3("POLICY_DENIED", "cannot read x402 policy");
-  const limit = units(policy.x402MonthlyUSDC === void 0 ? "0" : policy.x402MonthlyUSDC);
+  const limit = (field) => {
+    try {
+      return units(policy[field] === void 0 ? "0" : policy[field]);
+    } catch {
+      throw new UpError3("POLICY_DENIED", `invalid ${field} in the policy, ask the human to correct it with up policy set`);
+    }
+  };
   const file = join(home, "x402", `${chainId}-${month}.json`);
   const ledger = await readJsonStrict(file, { authorized: "0" });
   if (!isJsonObject2(ledger) || typeof ledger.authorized !== "string" || !/^(0|[1-9][0-9]{0,77})$/.test(ledger.authorized)) {
     throw new UpError3("POLICY_DENIED", "invalid x402 usage counter, check the local payment history");
   }
-  return { file, limit, spent: BigInt(ledger.authorized) };
+  return { file, monthly: limit("x402MonthlyUSDC"), perPayment: limit("x402MaxPerPaymentUSDC"), spent: BigInt(ledger.authorized) };
 }
 var now = () => Math.floor(Date.now() / 1e3);
 var monthUTC = () => (/* @__PURE__ */ new Date()).toISOString().slice(0, 7);
@@ -214,12 +220,9 @@ async function pay(ctx, args, get2 = request) {
   const amount = BigInt(offer.amount);
   if (amount > max) throw new UpError3("POLICY_DENIED", "the quoted price exceeds --max-usdc");
   const month = monthUTC();
-  const { file, limit, spent } = await budget(ctx.home, chainId, month);
-  if (!ctx.flags.dryRun && spent + amount > limit) {
-    throw new UpError3("POLICY_DENIED", "x402 monthly limit missing or exceeded", {
-      hint: "check up policy show and the human-approved x402MonthlyUSDC limit"
-    });
-  }
+  const { file, monthly, perPayment, spent } = await budget(ctx.home, chainId, month);
+  const usd = (n) => formatUnits(n, 6);
+  const outside = amount > perPayment ? `the price ${usd(amount)} USDC exceeds the per-payment limit x402MaxPerPaymentUSDC (${usd(perPayment)} USDC)` : spent + amount > monthly ? `the price ${usd(amount)} USDC exceeds the remaining monthly x402 budget (${usd(monthly > spent ? monthly - spent : 0n)} of x402MonthlyUSDC ${usd(monthly)} USDC)` : void 0;
   await ctx.config();
   const profile = await ctx.profile(args.profile, chainId);
   const signer = await ctx.signer(chainId);
@@ -237,35 +240,39 @@ async function pay(ctx, args, get2 = request) {
     controller: signer.address,
     asset: offer.asset,
     payTo: offer.payTo,
-    usdc: formatUnits(amount, 6),
-    maxUSDC: formatUnits(max, 6),
+    usdc: usd(amount),
+    maxUSDC: usd(max),
     timeoutSeconds: offer.timeout,
     month,
-    authorizedUSDC: formatUnits(spent, 6),
-    monthlyUSDC: formatUnits(limit, 6)
+    authorizedUSDC: usd(spent),
+    monthlyUSDC: usd(monthly),
+    maxPerPaymentUSDC: usd(perPayment),
+    withinLimits: !outside
   };
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
   const quote = `${issued}.${digest({ issued, summary })}`;
   if (ctx.flags.dryRun) return {
-    data: { ...summary, url, dryRun: true, quote },
-    warnings: spent + amount > limit ? ["Payment blocked until the human sets a sufficient x402MonthlyUSDC in the policy. Preview again after any change."] : []
+    data: { ...summary, dryRun: true, quote },
+    warnings: outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : []
   };
-  if (!Number.isSafeInteger(issued) || issued > at || at - issued > 300 || args.quote !== quote) {
-    throw new UpError3("CONSENT_REQUIRED", "missing, expired, changed or already used quote", { hint: "preview with --dry-run and request fresh approval" });
+  if (outside && args.quote === void 0) {
+    throw new UpError3("POLICY_DENIED", `outside the human-set x402 limits: ${outside}`, {
+      hint: 'preview with --dry-run, show the preview to the human and pay with its --quote and --approval "<their exact words>"; this does not change the limits'
+    });
   }
-  if (!ctx.flags.approval || ctx.flags.approval.trim().length < 3 || /^(true|false|null|undefined|\[object Object\])$/i.test(ctx.flags.approval.trim())) {
-    throw new UpError3("CONSENT_REQUIRED", "each x402 payment requires the human's own words in --approval");
+  if (args.quote !== void 0 && (!Number.isSafeInteger(issued) || issued > at || at - issued > 300 || args.quote !== quote)) {
+    throw new UpError3("CONSENT_REQUIRED", outside ? `this payment needs the human's approval (${outside}) and a matching quote: missing, expired, changed or already used quote` : "expired, changed or already used quote", { hint: "preview with --dry-run again" });
   }
   const typed = authorization(offer, profile, at);
   const hash = hashTypedData(typed);
   const { nonce, validBefore } = typed.message;
   const record = { ...summary, nonce, validBefore: String(validBefore), hash };
-  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, target: offer.asset, summary: record });
+  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, ...outside ? { outside } : {} });
   if (monthUTC() !== month) throw new UpError3("CONSENT_REQUIRED", "the UTC month changed, preview again");
   const signature = await signer.signTypedData(typed);
   await writeJson(file, { authorized: String(spent + amount) });
-  const uncertain = "The authorization counts toward the limit. Check the USDC nonce and transaction before approving another payment.";
+  const uncertain = "The authorization counts toward the limit. Check the USDC nonce and transaction before paying for this resource again.";
   const verification = await isValidSignature1271(ctx, chainId, profile, hash, signature);
   if (!verification.valid || BigInt(now() + 6) >= validBefore) {
     throw new UpError3("NOT_AUTHORISED", "ERC-1271 verification failed or authorization too close to expiry, no paid GET sent", { hint: uncertain, details: record });

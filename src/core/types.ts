@@ -229,6 +229,9 @@ export interface ConsentRequest {
   selector?: Hex;
   /** Every call of a batch (target + inner selector), so guards can check all of them. */
   calls?: { target: Address; selector?: Hex; value?: bigint }[];
+  /** Set when the action exceeds a limit the human set for this verb (e.g. the x402 budget): --yes is then
+   *  refused with this reason and only the human's --approval lets this one action through. */
+  outside?: string;
 }
 
 export interface Flags {

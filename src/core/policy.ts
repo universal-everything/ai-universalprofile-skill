@@ -28,8 +28,11 @@ export interface DelegationPolicy {
   maxValuePerTx: Record<string, string>;
   /** Max number of write actions per UTC day (all chains). */
   maxTxPerDay: number;
-  /** Dedicated x402 command only. Human-approved decimal USDC per UTC month per chain, absent means zero. */
+  /** x402 pay only. Decimal USDC per UTC month per chain that the agent may pay with --yes; absent means zero. */
   x402MonthlyUSDC?: string;
+  /** x402 pay only. Highest price in decimal USDC of one payment the agent may make with --yes; absent means zero.
+   *  A payment above either x402 limit needs the human's --approval for that one payment; the limits never change. */
+  x402MaxPerPaymentUSDC?: string;
   /** Allow admin actions (permissions/controllers/ownership/extensions) without a human approval string.
    *  Never covers key-lifecycle ("secret") verbs or changes to this policy itself — those always need a human. */
   allowAdmin: boolean;
@@ -113,6 +116,7 @@ function today(): string {
 }
 
 export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: boolean; reason?: string } {
+  if (req.outside) return { ok: false, reason: req.outside };
   if (req.chainId !== undefined && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
   if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
   if (req.selector !== undefined && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };

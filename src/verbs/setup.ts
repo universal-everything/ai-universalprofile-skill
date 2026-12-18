@@ -293,12 +293,15 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC (decimal string, default zero, also enforced with approval). The policy limits what the agent may do with --yes; anything else needs --approval.",
+  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.",
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
     const p = { ...DEFAULT_POLICY, ...(typeof a.policy === "object" ? a.policy : {}) };
-    if (p.x402MonthlyUSDC !== undefined && (typeof p.x402MonthlyUSDC !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(p.x402MonthlyUSDC))) throw new UpError("BAD_ARGS", "x402MonthlyUSDC must be a non-negative decimal string with at most six fractional digits");
+    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
+      const v = p[field];
+      if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
+    }
     await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
