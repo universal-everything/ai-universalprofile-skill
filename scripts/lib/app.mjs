@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
-// Universal Profile Agent Skill v1.0.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 717a8259da12 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -18,6 +18,52 @@ var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
+
+// src/core/assets.ts
+var assets_exports = {};
+__export(assets_exports, {
+  assetExists: () => assetExists,
+  assetJson: () => assetJson,
+  assetText: () => assetText,
+  assetsDir: () => assetsDir,
+  skillDir: () => skillDir
+});
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+function assetsDir() {
+  if (cached) return cached;
+  if (process.env.UP_ASSETS_DIR) return cached = resolve(process.env.UP_ASSETS_DIR);
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, "..", "..", "assets"),
+    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
+    join(here, "..", "..", "skills", "universal-profile", "assets")
+    // src/core -> repo root
+  ];
+  for (const c of candidates) if (existsSync(join(c, "registry"))) return cached = c;
+  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
+}
+function skillDir() {
+  return dirname(assetsDir());
+}
+function assetJson(...rel) {
+  const file2 = join(assetsDir(), ...rel);
+  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync(file2, "utf8")));
+  return jsonCache.get(file2);
+}
+function assetText(...rel) {
+  return readFileSync(join(assetsDir(), ...rel), "utf8");
+}
+function assetExists(...rel) {
+  return existsSync(join(assetsDir(), ...rel));
+}
+var cached, jsonCache;
+var init_assets = __esm({
+  "src/core/assets.ts"() {
+    jsonCache = /* @__PURE__ */ new Map();
+  }
+});
 
 // src/core/errors.ts
 var errors_exports = {};
@@ -54,14 +100,18 @@ var init_errors = __esm({
 // src/core/verbs.ts
 var verbs_exports = {};
 __export(verbs_exports, {
+  DID_YOU_MEAN: () => DID_YOU_MEAN,
   GLOBAL_PARAMS: () => GLOBAL_PARAMS,
   allVerbs: () => allVerbs,
   coerceArgs: () => coerceArgs,
   defineVerb: () => defineVerb,
+  didYouMean: () => didYouMean,
   getVerb: () => getVerb,
   inputSchema: () => inputSchema,
   matchVerb: () => matchVerb,
+  mcpAnnotations: () => mcpAnnotations,
   mcpToolName: () => mcpToolName,
+  verbEffects: () => verbEffects,
   verbFromToolName: () => verbFromToolName
 });
 function defineVerb(def) {
@@ -85,6 +135,27 @@ function matchVerb(words) {
     if (v) return { verb: v, rest: words.slice(n) };
   }
   return void 0;
+}
+function verbEffects(v) {
+  const movesAssets = v.movesAssets ?? v.risk === "write";
+  const changesState = v.changesState ?? (movesAssets || !(v.risk === "local" || v.risk === "read"));
+  return { changesState: changesState || movesAssets, movesAssets };
+}
+function mcpAnnotations(v) {
+  const e = verbEffects(v);
+  return {
+    readOnlyHint: !e.changesState,
+    destructiveHint: e.movesAssets || v.risk === "admin" || v.risk === "secret" || v.risk === "config",
+    openWorldHint: v.risk !== "local"
+  };
+}
+function didYouMean(words) {
+  const w = words.map((x) => x.toLowerCase());
+  for (let n = Math.min(3, w.length); n >= 1; n--) {
+    const hit = DID_YOU_MEAN[w.slice(0, n).join(" ")];
+    if (hit) return [...hit];
+  }
+  return [];
 }
 function mcpToolName(verbName) {
   return "up_" + verbName.replace(/[ -]/g, "_");
@@ -187,11 +258,18 @@ function coerceArgs(v, raw) {
   }
   return out;
 }
-var verbs, GLOBAL_PARAMS;
+var verbs, DID_YOU_MEAN, GLOBAL_PARAMS;
 var init_verbs = __esm({
   "src/core/verbs.ts"() {
     init_errors();
     verbs = /* @__PURE__ */ new Map();
+    DID_YOU_MEAN = {
+      "profile configure": ["up profile join <profile address> --chains <id>  (checks what this agent's key may do on that profile)", "up relayer add <url> --chains <id>  (a relayer is the human's decision: needs their --approval)"],
+      "profile setup": ["up start", "up profile join <profile address> --chains <id>"],
+      "profile connect": ["up profile join <profile address> --chains <id>"],
+      "relayer set": ["up relayer add <url> --chains <id>  (needs the human's --approval)"],
+      "rpc set": ["up chains rpc set <chain> <https url>  (needs the human's --approval)"]
+    };
     GLOBAL_PARAMS = [
       { name: "chain", type: "string", description: "Chain id or slug/name from the registry (e.g. 42, lukso, base). Defaults to config.defaultChain." },
       { name: "profile", type: "string", description: "Universal Profile address or alias. Defaults to config.defaultProfile." },
@@ -303,8 +381,8 @@ __export(secret_guard_exports, {
   registerSecret: () => registerSecret,
   safeWords: () => safeWords
 });
-import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, realpathSync } from "node:fs";
+import { resolve as resolve2, sep } from "node:path";
 function forms(secret) {
   const s = secret.trim().toLowerCase();
   const plain = s.startsWith("0x") ? s.slice(2) : s;
@@ -335,14 +413,14 @@ function realOf(p) {
 }
 function indexedBackups() {
   try {
-    const text = readFileSync(resolve(paths.backups(upHome()), "index.jsonl"), "utf8");
+    const text = readFileSync2(resolve2(paths.backups(upHome()), "index.jsonl"), "utf8");
     const written = /* @__PURE__ */ new Set();
     const open4 = /* @__PURE__ */ new Map();
     for (const l of text.split("\n")) {
       try {
         const v = JSON.parse(l);
         if (typeof v?.file !== "string") continue;
-        const f = resolve(v.file);
+        const f = resolve2(v.file);
         if (v.event === "reserved") open4.set(f, (open4.get(f) ?? 0) + 1);
         else if (v.event === "cancelled") open4.set(f, Math.max(0, (open4.get(f) ?? 0) - 1));
         else written.add(f);
@@ -369,12 +447,12 @@ function startsLikeBackup(file2) {
   }
 }
 function assertNotKeyMaterialPath(file2, what = "file", opts = {}) {
-  let real = resolve(file2);
+  let real = resolve2(file2);
   try {
     real = realpathSync(real);
   } catch {
   }
-  const keysDir = resolve(paths.keys(upHome()));
+  const keysDir = resolve2(paths.keys(upHome()));
   let keysReal = keysDir;
   try {
     keysReal = realpathSync(keysDir);
@@ -385,7 +463,7 @@ function assertNotKeyMaterialPath(file2, what = "file", opts = {}) {
     throw new UpError("BAD_ARGS", `refusing to read ${what} from the key store or a key file`, { hint: "key files are only ever used inside the skill for signing; pass a different file" });
   }
   if (!opts.allowBackups) {
-    const backupsDir = resolve(paths.backups(upHome()));
+    const backupsDir = resolve2(paths.backups(upHome()));
     let backupsReal = backupsDir;
     try {
       backupsReal = realpathSync(backupsDir);
@@ -416,6 +494,7 @@ var init_secret_guard = __esm({
 var home_exports = {};
 __export(home_exports, {
   appendLine: () => appendLine,
+  assertSafeOutputPath: () => assertSafeOutputPath,
   ensureDir: () => ensureDir,
   isJsonObject: () => isJsonObject,
   paths: () => paths,
@@ -424,15 +503,16 @@ __export(home_exports, {
   upHome: () => upHome,
   writeFileAtomic: () => writeFileAtomic,
   writeJson: () => writeJson,
-  writeJsonWithBackup: () => writeJsonWithBackup
+  writeJsonWithBackup: () => writeJsonWithBackup,
+  writeNewFileExclusive: () => writeNewFileExclusive
 });
-import { appendFile, copyFile, mkdir, open, readFile, rename, writeFile, chmod, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { appendFile, copyFile, link, mkdir, open, readFile, rename, rm, writeFile, chmod, stat, lstat, realpath } from "node:fs/promises";
+import { existsSync as existsSync2 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname as dirname2, isAbsolute, join as join2, resolve as resolve3, sep as sep2 } from "node:path";
 import { randomBytes } from "node:crypto";
 function upHome() {
-  return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join(homedir(), ".universal-profile");
+  return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join2(homedir(), ".universal-profile");
 }
 async function ensureDir(dir, mode = 448) {
   await mkdir(dir, { recursive: true, mode });
@@ -445,14 +525,14 @@ async function ensureDir(dir, mode = 448) {
   }
 }
 async function writeFileAtomic(file2, data, mode = 384) {
-  await ensureDir(dirname(file2));
+  await ensureDir(dirname2(file2));
   const tmp = `${file2}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(tmp, data, { mode });
   if (process.platform !== "win32") await chmod(tmp, mode);
   await rename(tmp, file2);
 }
 async function readJson(file2, fallback) {
-  if (!existsSync(file2)) return fallback;
+  if (!existsSync2(file2)) return fallback;
   try {
     return JSON.parse(await readFile(file2, "utf8"));
   } catch {
@@ -482,7 +562,7 @@ async function readJsonStrict(file2, fallback) {
   }
 }
 async function writeJsonWithBackup(file2, value, valid = () => true) {
-  if (existsSync(file2)) {
+  if (existsSync2(file2)) {
     let good = false;
     try {
       good = valid(JSON.parse(await readFile(file2, "utf8")));
@@ -501,7 +581,7 @@ function isJsonObject(v) {
 }
 async function appendLine(file2, line) {
   (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line);
-  await ensureDir(dirname(file2));
+  await ensureDir(dirname2(file2));
   let prefix = "";
   try {
     const fh = await open(file2, "r");
@@ -520,19 +600,80 @@ async function appendLine(file2, line) {
   }
   await appendFile(file2, prefix + (line.endsWith("\n") ? line : line + "\n"), { mode: 384 });
 }
-var paths;
+async function writeNewFileExclusive(file2, content) {
+  const dir = dirname2(file2);
+  const tmp = join2(dir, `.${basename(file2)}.${randomBytes(6).toString("hex")}.tmp`);
+  await writeFile(tmp, content, { mode: 384, flag: "wx" });
+  try {
+    if (process.platform !== "win32") await chmod(tmp, 384);
+    try {
+      await link(tmp, file2);
+    } catch (e) {
+      const code = e.code;
+      if (code === "EEXIST") throw new UpError("BAD_ARGS", `${file2} already exists; refusing to overwrite it`);
+      try {
+        await writeFile(file2, content, { mode: 384, flag: "wx" });
+      } catch (e2) {
+        if (e2.code === "EEXIST") throw new UpError("BAD_ARGS", `${file2} already exists; refusing to overwrite it`);
+        throw e2;
+      }
+      if (process.platform !== "win32") await chmod(file2, 384).catch(() => {
+      });
+    }
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {
+    });
+    throw e;
+  }
+  try {
+    await rm(tmp, { force: true });
+  } catch (e) {
+    return { warning: `the file was written, but the temporary copy ${tmp} could not be removed (${e.code ?? "error"}); it holds the same content and can be deleted by hand` };
+  }
+  return {};
+}
+async function assertSafeOutputPath(given, opts) {
+  const raw = typeof given === "string" ? given.trim() : "";
+  if (!raw) throw new UpError("BAD_ARGS", `${opts.what}: give a file path`);
+  const file2 = isAbsolute(raw) ? raw : resolve3(raw);
+  const name = basename(file2);
+  if (KEY_SHAPED_NAME.test(name) || !opts.allowKeystoreName && KEYSTORE_NAME.test(name)) {
+    throw new UpError("BAD_ARGS", `${opts.what}: refusing to write a file named like key material (${name})`, { hint: "choose a plain file name, e.g. profile-manifest.json" });
+  }
+  const parent = await stat(dirname2(file2)).catch(() => null);
+  if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `${opts.what}: the folder ${dirname2(file2)} does not exist`, { hint: "pass a path in an existing folder; no folders are created" });
+  const existing = await lstat(file2).catch(() => null);
+  if (existing?.isSymbolicLink()) throw new UpError("BAD_ARGS", `${opts.what}: ${file2} is a symbolic link; refusing to write through it`);
+  if (existing) throw new UpError("BAD_ARGS", `${opts.what}: ${file2} already exists; refusing to overwrite it`, { hint: "pass a new file name" });
+  const realParent = await realpath(dirname2(file2)).catch(() => dirname2(file2));
+  const target = join2(realParent, name);
+  const realOrSelf = async (d) => [resolve3(d), await realpath(d).catch(() => resolve3(d))];
+  const within = (dir) => target === dir || target.startsWith(dir.endsWith(sep2) ? dir : dir + sep2) || file2 === dir || file2.startsWith(dir + sep2);
+  const homes = await realOrSelf(opts.home);
+  if (homes.some(within)) {
+    const allowed = (await Promise.all((opts.allowInside ?? []).map(realOrSelf))).flat();
+    if (!allowed.some(within)) {
+      throw new UpError("BAD_ARGS", `${opts.what}: refusing to write inside the skill's state folder (${opts.home})`, { hint: "the state folder holds the agent's keys, config and audit log; write the file somewhere else" });
+    }
+  }
+  return file2;
+}
+var KEY_SHAPED_NAME, KEYSTORE_NAME, paths;
 var init_home = __esm({
   "src/core/home.ts"() {
+    init_errors();
+    KEY_SHAPED_NAME = /(\.(key|cred|dpapi|pem)$)|(^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$)|(^\.env(\..*)?$)|(^(private|secret)[-_.]?key)/i;
+    KEYSTORE_NAME = /^(keystore[^\\/]*\.json|UTC--.*)$/i;
     paths = {
-      config: (home) => join(home, "config.json"),
-      policy: (home) => join(home, "policy.json"),
-      profiles: (home) => join(home, "profiles"),
-      profile: (home, address) => join(home, "profiles", `${address.toLowerCase()}.json`),
-      cache: (home, ...p) => join(home, "cache", ...p),
-      media: (home) => join(home, "media"),
-      keys: (home) => join(home, "keys"),
-      backups: (home) => join(home, "backups"),
-      audit: (home) => join(home, "audit.log")
+      config: (home) => join2(home, "config.json"),
+      policy: (home) => join2(home, "policy.json"),
+      profiles: (home) => join2(home, "profiles"),
+      profile: (home, address) => join2(home, "profiles", `${address.toLowerCase()}.json`),
+      cache: (home, ...p) => join2(home, "cache", ...p),
+      media: (home) => join2(home, "media"),
+      keys: (home) => join2(home, "keys"),
+      backups: (home) => join2(home, "backups"),
+      audit: (home) => join2(home, "audit.log")
     };
   }
 });
@@ -579,7 +720,7 @@ async function requireConsent(home, flags, req) {
   if (flags.dryRun) return;
   const policy = await loadPolicy(home);
   const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
-  const needsHuman = req.risk === "secret" || ALWAYS_HUMAN_VERBS.has(req.verb) || req.risk === "admin" && !policy.allowAdmin;
+  const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || req.risk === "admin" && !policy.allowAdmin;
   let decision;
   if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
   else if (!needsHuman && flags.yes) {
@@ -598,7 +739,8 @@ async function requireConsent(home, flags, req) {
     decision = "policy";
   }
   if (!decision) {
-    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" changes control of the profile and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
+    const why = req.risk === "config" ? "changes which relayer, endpoint or profile the skill trusts" : "changes control of the profile";
+    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" ${why} and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
       hint: needsHuman ? 'show the confirmation block to the human, then re-run with --approval "<their exact words>"' : "re-run with --yes if this is inside the delegated policy, otherwise ask the human and pass --approval",
       details: { confirmation: block }
     });
@@ -657,38 +799,6 @@ var init_policy = __esm({
       // token transfers/approvals/permits need a human approval unless the human enables this
       tokenTargets: ["*"]
     };
-  }
-});
-
-// src/core/assets.ts
-import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
-import { fileURLToPath } from "node:url";
-function assetsDir() {
-  if (cached) return cached;
-  if (process.env.UP_ASSETS_DIR) return cached = resolve2(process.env.UP_ASSETS_DIR);
-  const here = dirname2(fileURLToPath(import.meta.url));
-  const candidates = [
-    join2(here, "..", "..", "assets"),
-    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
-    join2(here, "..", "..", "skills", "universal-profile", "assets")
-    // src/core -> repo root
-  ];
-  for (const c of candidates) if (existsSync2(join2(c, "registry"))) return cached = c;
-  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
-}
-function skillDir() {
-  return dirname2(assetsDir());
-}
-function assetJson(...rel) {
-  const file2 = join2(assetsDir(), ...rel);
-  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync2(file2, "utf8")));
-  return jsonCache.get(file2);
-}
-var cached, jsonCache;
-var init_assets = __esm({
-  "src/core/assets.ts"() {
-    jsonCache = /* @__PURE__ */ new Map();
   }
 });
 
@@ -995,6 +1105,11 @@ var init_registry = __esm({
 });
 
 // src/abi/http.ts
+var http_exports = {};
+__export(http_exports, {
+  httpJson: () => httpJson,
+  readCapped: () => readCapped
+});
 function retryAfter(h) {
   if (!h) return void 0;
   const s = Number(h);
@@ -1701,6 +1816,18 @@ var init_tx = __esm({
 });
 
 // src/abi/read.ts
+var read_exports = {};
+__export(read_exports, {
+  MULTICALL3: () => MULTICALL3,
+  codeHash: () => codeHash,
+  ethCall: () => ethCall,
+  getCode: () => getCode,
+  getStorageAt: () => getStorageAt,
+  read: () => read,
+  readMany: () => readMany,
+  resetReadCaches: () => resetReadCaches,
+  tryRead: () => tryRead
+});
 import { decodeFunctionResult, encodeFunctionData, keccak256 as keccak2562 } from "./vendor-viem.mjs";
 async function getCode(ctx, chainId, address, block = "latest") {
   const code = await ctx.rpc.request(chainId, "eth_getCode", [address, block]);
@@ -1782,6 +1909,9 @@ async function parallel(ctx, chainId, reqs) {
   await Promise.all(Array.from({ length: Math.min(8, reqs.length) }, worker));
   return out;
 }
+function resetReadCaches() {
+  multicallPresent.clear();
+}
 var MULTICALL3, AGGREGATE3_ABI, multicallPresent;
 var init_read = __esm({
   "src/abi/read.ts"() {
@@ -1822,6 +1952,17 @@ var init_read = __esm({
 });
 
 // src/abi/detect.ts
+var detect_exports = {};
+__export(detect_exports, {
+  ERC165_ABI: () => ERC165_ABI,
+  ERC20_PROBE_ABI: () => ERC20_PROBE_ABI,
+  ERC725Y_GETDATA_ABI: () => ERC725Y_GETDATA_ABI,
+  INTERFACE_IDS: () => INTERFACE_IDS,
+  LSP4_KEYS: () => LSP4_KEYS,
+  LSP4_TOKEN_TYPES: () => LSP4_TOKEN_TYPES,
+  detectStandards: () => detectStandards,
+  supportsLsp1: () => supportsLsp1
+});
 async function detectStandards(ctx, chainId, address, code) {
   const c = code ?? await getCode(ctx, chainId, address);
   const det = { address, chainId, kind: "contract", codeSize: (c.length - 2) / 2, erc165: false, interfaces: {}, standards: [], notes: [] };
@@ -1970,6 +2111,17 @@ var init_detect = __esm({
 });
 
 // src/abi/signature.ts
+var signature_exports = {};
+__export(signature_exports, {
+  canonicalSignature: () => canonicalSignature,
+  canonicalType: () => canonicalType,
+  humanSignature: () => humanSignature,
+  isReadOnly: () => isReadOnly,
+  selectorOf: () => selectorOf,
+  selectorOfSignature: () => selectorOfSignature,
+  topicOf: () => topicOf,
+  topicOfSignature: () => topicOfSignature
+});
 import { keccak256 as keccak2563, slice, stringToHex } from "./vendor-viem.mjs";
 function canonicalType(p) {
   if (p.type.startsWith("tuple")) {
@@ -2166,6 +2318,31 @@ var init_bundled = __esm({
 });
 
 // src/abi/codec.ts
+var codec_exports = {};
+__export(codec_exports, {
+  coerceAddress: () => coerceAddress,
+  coerceArgs: () => coerceArgs2,
+  coerceValue: () => coerceValue,
+  decodeCalldata: () => decodeCalldata,
+  decodeErrorData: () => decodeErrorData,
+  decodeLog: () => decodeLog,
+  decodeParams: () => decodeParams,
+  decodeReturn: () => decodeReturn,
+  describeCall: () => describeCall,
+  encodeCall: () => encodeCall,
+  encodeParams: () => encodeParams,
+  fromBaseUnits: () => fromBaseUnits,
+  functionsOf: () => functionsOf,
+  jsonSafe: () => jsonSafe,
+  namedValues: () => namedValues,
+  parseAbiInput: () => parseAbiInput,
+  parseFragments: () => parseFragments,
+  parseInteger: () => parseInteger,
+  parseTypes: () => parseTypes,
+  requireHex: () => requireHex,
+  resolveFunction: () => resolveFunction,
+  toBaseUnits: () => toBaseUnits
+});
 import { existsSync as existsSync5, readFileSync as readFileSync4, statSync } from "node:fs";
 import {
   decodeAbiParameters,
@@ -2283,9 +2460,9 @@ function toBaseUnits(amount, decimals, what = "amount") {
     intPart += take;
     frac = frac.slice(exp);
   } else if (exp < 0) {
-    const pad6 = intPart.padStart(-exp + 1, "0");
-    frac = pad6.slice(pad6.length + exp) + frac;
-    intPart = pad6.slice(0, pad6.length + exp);
+    const pad5 = intPart.padStart(-exp + 1, "0");
+    frac = pad5.slice(pad5.length + exp) + frac;
+    intPart = pad5.slice(0, pad5.length + exp);
   }
   frac = frac.replace(/0+$/, "");
   if (frac.length > decimals) throw bad(what, `"${amount}" has more than ${decimals} decimal places`, decimals === 0 ? "this asset is indivisible: use a whole number" : void 0);
@@ -2588,7 +2765,41 @@ var init_codec = __esm({
 });
 
 // src/tokens/assets.ts
+var assets_exports2 = {};
+__export(assets_exports2, {
+  APPROVE_MODES: () => APPROVE_MODES,
+  ASSET_STANDARDS: () => ASSET_STANDARDS,
+  ERC1155_ABI: () => ERC1155_ABI,
+  ERC20_ABI: () => ERC20_ABI,
+  ERC721_ABI: () => ERC721_ABI,
+  LSP7_ABI: () => LSP7_ABI,
+  LSP8_ABI: () => LSP8_ABI,
+  LSP8_FORMATS: () => LSP8_FORMATS,
+  abiFor: () => abiFor,
+  assetLabel: () => assetLabel,
+  formatAmount: () => formatAmount,
+  formatLsp8TokenId: () => formatLsp8TokenId,
+  isFungible: () => isFungible,
+  parseAmount: () => parseAmount,
+  parseLsp8TokenId: () => parseLsp8TokenId,
+  parseUintTokenId: () => parseUintTokenId,
+  resolveAsset: () => resolveAsset
+});
 import { bytesToString, getAddress as getAddress2, hexToBytes, isHex as isHex2, pad, parseAbi as parseAbi2, stringToHex as stringToHex2 } from "./vendor-viem.mjs";
+function abiFor(std) {
+  switch (std) {
+    case "LSP7":
+      return LSP7_ABI();
+    case "LSP8":
+      return LSP8_ABI();
+    case "ERC20":
+      return ERC20_ABI;
+    case "ERC721":
+      return ERC721_ABI;
+    case "ERC1155":
+      return ERC1155_ABI;
+  }
+}
 function decodeUtf8(v) {
   if (typeof v !== "string" || v === "0x" || !isHex2(v)) return void 0;
   try {
@@ -2660,6 +2871,9 @@ async function resolveAsset(ctx, chainId, address, override = "auto") {
   }
   return info;
 }
+function isFungible(std) {
+  return std === "LSP7" || std === "ERC20";
+}
 function assetLabel(a) {
   return a.symbol ? `"${a.symbol.slice(0, 32)}" (${a.standard} ${a.address})` : `${a.standard} ${a.address}`;
 }
@@ -2713,7 +2927,7 @@ function parseUintTokenId(input) {
   if (v < 0n || v >= 1n << 256n) throw new UpError("BAD_ARGS", "--token-id must be a uint256");
   return v;
 }
-var ASSET_STANDARDS, lsp7, lsp8, LSP7_ABI, LSP8_ABI, ERC20_ABI, ERC721_ABI, ERC1155_ABI, LSP8_FORMATS;
+var ASSET_STANDARDS, lsp7, lsp8, LSP7_ABI, LSP8_ABI, ERC20_ABI, ERC721_ABI, ERC1155_ABI, LSP8_FORMATS, APPROVE_MODES;
 var init_assets2 = __esm({
   "src/tokens/assets.ts"() {
     init_errors();
@@ -2756,6 +2970,7 @@ var init_assets2 = __esm({
       "function safeTransferFrom(address from, address to, uint256 id, uint256 value, bytes data)"
     ]);
     LSP8_FORMATS = { 0: "Number", 1: "String", 2: "Address", 3: "Unique ID (bytes32)", 4: "Hash (bytes32)" };
+    APPROVE_MODES = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];
   }
 });
 
@@ -3123,7 +3338,7 @@ var init_proc = __esm({
     SECRET_ENV_VARS = ["UP_TEST_EPHEMERAL_KEY", "UP_BACKUP_PASSPHRASE"];
     INJECTION_ENV = /^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_.*)$/;
     SYSTEM_BIN_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/run/current-system/sw/bin"];
-    runProcess = (cmd, args, opts = {}) => new Promise((resolve7) => {
+    runProcess = (cmd, args, opts = {}) => new Promise((resolve6) => {
       const out = [];
       const err = [];
       let settled = false;
@@ -3132,7 +3347,7 @@ var init_proc = __esm({
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        resolve7(r);
+        resolve6(r);
       };
       let child;
       try {
@@ -3144,7 +3359,7 @@ var init_proc = __esm({
         });
       } catch (e) {
         const code = e.code;
-        return resolve7({ code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: code === "ENOENT" ? "ENOENT" : code === "EACCES" ? "EACCES" : "SPAWN", message: `cannot start ${cmd}` } });
+        return resolve6({ code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: code === "ENOENT" ? "ENOENT" : code === "EACCES" ? "EACCES" : "SPAWN", message: `cannot start ${cmd}` } });
       }
       const timer = setTimeout(() => {
         timedOut = true;
@@ -3701,7 +3916,7 @@ var init_linux_secret_service = __esm({
 });
 
 // src/signer/linux-systemd-creds.ts
-import { readFile as readFile2, rm } from "node:fs/promises";
+import { readFile as readFile2, rm as rm2 } from "node:fs/promises";
 import { existsSync as existsSync8 } from "node:fs";
 import { join as join4 } from "node:path";
 import { randomBytes as randomBytes2 } from "node:crypto";
@@ -3798,7 +4013,7 @@ var init_linux_systemd_creds = __esm({
         return r.stdout.toString("utf8").trim();
       }
       async deleteSecret(id) {
-        await rm(this.file(id), { force: true });
+        await rm2(this.file(id), { force: true });
       }
       async hasSecret(id) {
         return existsSync8(this.file(id));
@@ -4015,7 +4230,7 @@ var init_memory = __esm({
 });
 
 // src/signer/protected-file.ts
-import { lstat, readFile as readFile3, rm as rm2, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
+import { lstat as lstat2, readFile as readFile3, rm as rm3, stat as stat2, writeFile as writeFile2 } from "node:fs/promises";
 import { existsSync as existsSync10 } from "node:fs";
 import { join as join5 } from "node:path";
 var PROTECTED_FILE_WARNING, ProtectedFileBackend;
@@ -4089,7 +4304,7 @@ var init_protected_file = __esm({
         const f = this.file(id);
         let st;
         try {
-          st = await lstat(f);
+          st = await lstat2(f);
         } catch (e) {
           if (e.code === "ENOENT") {
             throw new UpError("NO_SIGNER", `no key file for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its key file") });
@@ -4116,12 +4331,12 @@ var init_protected_file = __esm({
       async deleteSecret(id) {
         const f = this.file(id);
         try {
-          const st = await lstat(f);
+          const st = await lstat2(f);
           if (st.isFile()) await writeFile2(f, "0".repeat(Math.max(68, st.size)));
         } catch (e) {
           if (e.code === "ENOENT") return;
         }
-        await rm2(f, { force: true });
+        await rm3(f, { force: true });
       }
       async hasSecret(id) {
         return existsSync10(this.file(id));
@@ -4175,7 +4390,7 @@ var init_remote_signer = __esm({
 });
 
 // src/signer/windows-dpapi.ts
-import { readFile as readFile4, rm as rm3 } from "node:fs/promises";
+import { readFile as readFile4, rm as rm4 } from "node:fs/promises";
 import { existsSync as existsSync11, readFileSync as readFileSync6 } from "node:fs";
 import { join as join6 } from "node:path";
 import { randomBytes as randomBytes3 } from "node:crypto";
@@ -4336,7 +4551,7 @@ var init_windows_dpapi = __esm({
         return out;
       }
       async deleteSecret(id) {
-        await rm3(this.file(id), { force: true });
+        await rm4(this.file(id), { force: true });
       }
       async hasSecret(id) {
         return existsSync11(this.file(id));
@@ -4431,7 +4646,7 @@ __export(signer_exports, {
 });
 import { realpathSync as realpathSync2, readFileSync as readFileSync7 } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve as resolve3 } from "node:path";
+import { resolve as resolve4 } from "node:path";
 import { getAddress as getAddress7, isAddress as isAddress4 } from "./vendor-viem.mjs";
 function createDefaultBackends() {
   return [
@@ -4543,7 +4758,7 @@ function custodyWarnings(backendId, home = upHome()) {
   const out = [];
   if (backendId === "protected-file") out.push(PROTECTED_FILE_WARNING);
   if (HOME_STORED_BACKENDS.has(backendId)) {
-    const abs = resolve3(home);
+    const abs = resolve4(home);
     let real = abs;
     try {
       real = realpathSync2(abs);
@@ -4633,10 +4848,10 @@ var init_signer = __esm({
 });
 
 // src/core/lock.ts
-import { link, mkdir as mkdir2, open as open2, readFile as readFile5, rename as rename2, stat as stat3, unlink, utimes, writeFile as writeFile3 } from "node:fs/promises";
+import { link as link2, mkdir as mkdir2, open as open2, readFile as readFile5, rename as rename2, stat as stat3, unlink, utimes, writeFile as writeFile3 } from "node:fs/promises";
 import { randomBytes as randomBytes4 } from "node:crypto";
 import { hostname } from "node:os";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 function alive(pid) {
   try {
     process.kill(pid, 0);
@@ -4649,7 +4864,7 @@ async function createExclusive(file2, content) {
   const tmp = `${file2}.${process.pid}.${randomBytes4(4).toString("hex")}`;
   await writeFile3(tmp, content, { mode: 384 });
   try {
-    await link(tmp, file2);
+    await link2(tmp, file2);
     return true;
   } catch (e) {
     if (e?.code === "EEXIST") return false;
@@ -4723,7 +4938,7 @@ async function clearAbandoned(breaker, seen) {
     return;
   }
   const got = await readFile5(moved, "utf8").catch(() => void 0);
-  if (got !== seen.raw) await link(moved, breaker).catch(() => {
+  if (got !== seen.raw) await link2(moved, breaker).catch(() => {
   });
   await unlink(moved).catch(() => {
   });
@@ -4747,9 +4962,9 @@ async function underBreaker(file2, fn) {
   }
 }
 async function withLock(home, name, fn) {
-  const dir = join7(home, "locks");
+  const dir = join8(home, "locks");
   await mkdir2(dir, { recursive: true, mode: 448 });
-  const file2 = join7(dir, `${name}.lock`);
+  const file2 = join8(dir, `${name}.lock`);
   const token = randomBytes4(16).toString("hex");
   const record = () => JSON.stringify({ pid: process.pid, host: HOST, token, at: Date.now() });
   const started = Date.now();
@@ -4814,22 +5029,34 @@ var init_lock = __esm({
 var token_guard_exports = {};
 __export(token_guard_exports, {
   TOKEN_SAFE_SELECTORS: () => TOKEN_SAFE_SELECTORS,
+  TokenCheckUnavailable: () => TokenCheckUnavailable,
   guardTokenMoves: () => guardTokenMoves,
   isTokenContract: () => isTokenContract
 });
 import { encodeFunctionData as encodeFunctionData3, parseAbi as parseAbi3, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
+function isRevert(e) {
+  const code = e?.code;
+  if (code === 3) return true;
+  return /revert|invalid opcode|vm execution error|execution error/i.test(String(e?.message ?? ""));
+}
 async function call(ctx, chainId, to, data) {
   try {
     const r = await ctx.rpc.request(chainId, "eth_call", [{ to, data }, "latest"]);
     return typeof r === "string" ? r : void 0;
-  } catch {
-    return void 0;
+  } catch (e) {
+    if (isRevert(e)) return void 0;
+    throw new TokenCheckUnavailable(String(e?.message ?? e));
   }
 }
 async function isTokenContract(ctx, chainId, target) {
   const key = `${chainId}:${target.toLowerCase()}`;
   if (cache.has(key)) return cache.get(key);
-  const code = await ctx.rpc.request(chainId, "eth_getCode", [target, "latest"]).catch(() => "0x");
+  let code;
+  try {
+    code = await ctx.rpc.request(chainId, "eth_getCode", [target, "latest"]);
+  } catch (e) {
+    throw new TokenCheckUnavailable(String(e?.message ?? e));
+  }
   let token = false;
   if (code && code !== "0x") {
     for (const id of [...LSP7_IDS, ...LSP8_IDS, ...NFT_IDS]) {
@@ -4858,7 +5085,17 @@ async function guardTokenMoves(ctx, policy, req) {
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
     if (delegated(policy, c.target)) continue;
-    if (await isTokenContract(ctx, req.chainId, c.target)) {
+    let token;
+    try {
+      token = await isTokenContract(ctx, req.chainId, c.target);
+    } catch (e) {
+      if (!(e instanceof TokenCheckUnavailable)) throw e;
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
+        hint: "retry when the RPC works again, or ask the human to approve this exact action and pass their words with --approval",
+        details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" }
+      });
+    }
+    if (token) {
       throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
         hint: "ask the human to approve this exact action and pass their words with --approval, or to delegate this token via up policy set",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel }
@@ -4866,7 +5103,7 @@ async function guardTokenMoves(ctx, policy, req) {
     }
   }
 }
-var TOKEN_SAFE_SELECTORS, LSP7_IDS, LSP8_IDS, NFT_IDS, probeAbi, cache;
+var TOKEN_SAFE_SELECTORS, LSP7_IDS, LSP8_IDS, NFT_IDS, probeAbi, cache, TokenCheckUnavailable;
 var init_token_guard = __esm({
   "src/core/token-guard.ts"() {
     init_errors();
@@ -4880,10 +5117,6 @@ var init_token_guard = __esm({
         // LSP7
         "function decreaseAllowance(address,uint256)",
         // ERC-20 (OZ)
-        "function mint(address,uint256,bool,bytes)",
-        // LSP7 issuer
-        "function mint(address,bytes32,bool,bytes)",
-        // LSP8 issuer
         "function setData(bytes32,bytes)",
         // LSP4 metadata (issuer)
         "function setDataBatch(bytes32[],bytes[])",
@@ -4917,6 +5150,8 @@ var init_token_guard = __esm({
     NFT_IDS = ["0x80ac58cd", "0xd9b67a26"];
     probeAbi = parseAbi3(["function supportsInterface(bytes4) view returns (bool)", "function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)"]);
     cache = /* @__PURE__ */ new Map();
+    TokenCheckUnavailable = class extends Error {
+    };
   }
 });
 
@@ -4991,8 +5226,8 @@ var init_profile_record = __esm({
 });
 
 // src/lsp/read.ts
-var read_exports = {};
-__export(read_exports, {
+var read_exports2 = {};
+__export(read_exports2, {
   assertRpcChainId: () => assertRpcChainId,
   ethCall: () => ethCall2,
   getBalance: () => getBalance,
@@ -5693,7 +5928,7 @@ var profile_exports = {};
 __export(profile_exports, {
   decodeExtensionValue: () => decodeExtensionValue,
   decodeLsp3: () => decodeLsp3,
-  fetchLsp3: () => fetchLsp3,
+  fetchProfileMetadata: () => fetchProfileMetadata,
   getData: () => getData,
   getDataBatch: () => getDataBatch,
   keyNameHash: () => keyNameHash,
@@ -5816,32 +6051,21 @@ function decodeLsp3(raw) {
     return { raw, set: true };
   }
 }
-async function fetchLsp3(summary, opts = {}) {
+async function fetchProfileMetadata(summary, opts) {
   if (!summary.url) return summary;
-  const gateway = opts.gateway ?? process.env.UP_IPFS_GATEWAY ?? "https://api.universalprofile.cloud/ipfs/";
-  const url = summary.url.startsWith("ipfs://") ? gateway.replace(/\/?$/, "/") + summary.url.slice(7) : summary.url;
-  if (!/^https:\/\//.test(url)) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: `refusing to fetch non-https URL ${url}` } };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 1e4);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, redirect: "follow" });
-    if (!res.ok) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: `HTTP ${res.status}` } };
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length > (opts.maxBytes ?? 512 * 1024)) return { ...summary, fetched: { untrusted: true, hashVerified: false, error: "metadata larger than 512 KiB" } };
-    const hash = keccak2568(buf);
-    const hashVerified = !!summary.verification?.data && summary.verification.data.toLowerCase() === hash.toLowerCase();
-    let json2;
-    try {
-      json2 = JSON.parse(new TextDecoder().decode(buf));
-    } catch {
-      json2 = void 0;
-    }
-    return { ...summary, fetched: { untrusted: true, hashVerified, json: json2 } };
-  } catch (e) {
-    return { ...summary, fetched: { untrusted: true, hashVerified: false, error: e.message } };
-  } finally {
-    clearTimeout(t);
+  const r = await fetchVerifiable(summary.url, summary.verification, { ...opts, maxBytes: opts.maxBytes ?? 512 * 1024, attempts: opts.attempts ?? 2 });
+  if (r.error) return { ...summary, fetched: { untrusted: true, hashVerified: false, hashCheck: r.hashCheck, error: r.error } };
+  if (r.hashCheck !== "match") {
+    const error = r.hashCheck === "mismatch" ? "the fetched content does not match the hash stored on chain (treat it as tampered); content withheld" : "the on-chain entry has no keccak256 hash to verify the content against; content withheld";
+    return { ...summary, fetched: { untrusted: true, hashVerified: false, hashCheck: r.hashCheck, error } };
   }
+  let json2;
+  try {
+    json2 = JSON.parse(new TextDecoder().decode(r.bytes));
+  } catch {
+    return { ...summary, fetched: { untrusted: true, hashVerified: true, hashCheck: r.hashCheck, error: "the content matches the hash but is not JSON" } };
+  }
+  return { ...summary, fetched: { untrusted: true, hashVerified: true, hashCheck: r.hashCheck, json: json2 } };
 }
 async function readProfileInfo(ctx, chainId, profile, opts = {}) {
   const warnings = [];
@@ -5866,7 +6090,10 @@ async function readProfileInfo(ctx, chainId, profile, opts = {}) {
   if (!urd) warnings.push("no LSP1 Universal Receiver Delegate set: received tokens are not registered in LSP5ReceivedAssets");
   const extensions = await readExtensions(ctx, chainId, profile, opts.extensions);
   let lsp3 = decodeLsp3(lsp3Raw);
-  if (opts.fetchMetadata) lsp3 = await fetchLsp3(lsp3);
+  if (opts.fetchMetadata) {
+    const { gatewayFrom: gatewayFrom2 } = await Promise.resolve().then(() => (init_gateway(), gateway_exports));
+    lsp3 = await fetchProfileMetadata(lsp3, { gateway: gatewayFrom2(await ctx.config()), ...opts.fetchOptions });
+  }
   return {
     chainId,
     profile,
@@ -5900,6 +6127,7 @@ var init_profile = __esm({
     init_permissions();
     init_allowed();
     init_read2();
+    init_gateway();
   }
 });
 
@@ -6891,7 +7119,7 @@ async function deploymentCostWei(ctx, chainId, from) {
     const { planDeployment: planDeployment2, DEFAULT_IMPL_VERSION: DEFAULT_IMPL_VERSION2 } = await Promise.resolve().then(() => (init_lsp23(), lsp23_exports));
     const { getPreset: getPreset2, toBytes32: toBytes322 } = await Promise.resolve().then(() => (init_permissions(), permissions_exports));
     const { LSP: LSP2 } = await Promise.resolve().then(() => (init_registry(), registry_exports));
-    const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports));
+    const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports2));
     const salt = keccak25612(toHex2(`funding-estimate-${from}`));
     const factory = await hasCode2(ctx, chainId, LSP2.LSP23_FACTORY_V2) ? LSP2.LSP23_FACTORY_V2 : LSP2.LSP23_FACTORY;
     const plan = planDeployment2({ salt, controller: from, permissions: toBytes322(getPreset2("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION2, factory });
@@ -7761,8 +7989,8 @@ __export(media_exports, {
   writeMedia: () => writeMedia,
   writeMediaFile: () => writeMediaFile
 });
-import { randomBytes as randomBytes8 } from "node:crypto";
-import { join as join12 } from "node:path";
+import { randomBytes as randomBytes7 } from "node:crypto";
+import { join as join13 } from "node:path";
 function slug(s) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "image";
 }
@@ -7773,7 +8001,7 @@ async function writeMediaFile(home, nameHint, bytes, ext, mimeType, description)
   const dir = paths.media(home);
   await ensureDir(dir, 448);
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
-  const file2 = join12(dir, `${slug(nameHint)}-${stamp}-${randomBytes8(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
+  const file2 = join13(dir, `${slug(nameHint)}-${stamp}-${randomBytes7(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
   await writeFileAtomic(file2, bytes, 384);
   return { path: file2, mimeType, description };
 }
@@ -7784,16 +8012,19 @@ var init_media = __esm({
 });
 
 // src/verbs/setup.ts
+init_assets();
 init_verbs();
 init_errors();
 init_home();
 init_policy();
 import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
-import { existsSync as existsSync12, accessSync, constants } from "node:fs";
+import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
+import { createHash } from "node:crypto";
+import { join as join7 } from "node:path";
 
 // src/version.ts
-var VERSION = true ? "1.0.1" : "0.0.0-dev";
-var SOURCE = true ? "717a8259da12" : "source";
+var VERSION = true ? "1.0.2" : "0.0.0-dev";
+var SOURCE = true ? "178b0e4ae790" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -7943,6 +8174,63 @@ function recommendationRank(chainId) {
 init_json();
 init_providers();
 init_gateway();
+
+// src/core/endpoints.ts
+init_errors();
+function isLoopbackHost(hostname2) {
+  const h = hostname2.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+function assertEndpointUrl(raw, what) {
+  let u2;
+  try {
+    u2 = new URL(String(raw).trim());
+  } catch {
+    throw new UpError("BAD_ARGS", `${what}: not a URL`, { hint: "pass a full https://… URL" });
+  }
+  if (u2.protocol === "https:") return u2;
+  if (u2.protocol === "http:" && isLoopbackHost(u2.hostname)) return u2;
+  throw new UpError("BAD_ARGS", `${what} must use https:// (plain http:// only for this machine: localhost, 127.0.0.1, ::1)`, { hint: "plain http lets anyone on the network read and change the answers" });
+}
+
+// src/verbs/setup.ts
+var doctorHooks = { skillRoot: () => skillDir() };
+function checkInstalledScripts(root) {
+  const out = { ok: false, checked: 0, modified: [], missing: [], unexpected: [] };
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync8(join7(root, "scripts", "BUILD.json"), "utf8"));
+  } catch (e) {
+    out.error = `cannot read scripts/BUILD.json (${e.code ?? "invalid JSON"})`;
+    return out;
+  }
+  const files = manifest.files ?? {};
+  for (const [rel, m] of Object.entries(files)) {
+    out.checked++;
+    let buf;
+    try {
+      buf = readFileSync8(join7(root, ...rel.split("/")));
+    } catch {
+      out.missing.push(rel);
+      continue;
+    }
+    const sha = (b) => createHash("sha256").update(b).digest("hex");
+    if (sha(buf) !== m?.sha256 && !(buf.includes(13) && sha(buf.toString("utf8").replace(/\r\n/g, "\n")) === m?.sha256)) out.modified.push(rel);
+  }
+  const walk = (dir, prefix) => {
+    for (const n of readdirSync2(dir, { withFileTypes: true })) {
+      const rel = `${prefix}${n.name}`;
+      if (n.isDirectory()) walk(join7(dir, n.name), `${rel}/`);
+      else if (/\.(m?js|cjs|ts|json)$/i.test(n.name) && rel !== "scripts/BUILD.json" && !(rel in files)) out.unexpected.push(rel);
+    }
+  };
+  try {
+    walk(join7(root, "scripts"), "scripts/");
+  } catch {
+  }
+  out.ok = out.checked > 0 && !out.modified.length && !out.missing.length && !out.unexpected.length;
+  return out;
+}
 defineVerb({
   name: "doctor",
   group: "setup",
@@ -7960,6 +8248,15 @@ defineVerb({
     } catch (e) {
       checks.push({ name: "state-dir", ok: false, detail: `${ctx.home}: ${e.message}`, remedy: "set UP_HOME to a writable directory" });
     }
+    const scripts = checkInstalledScripts(doctorHooks.skillRoot());
+    checks.push(
+      scripts.ok ? { name: "skill-scripts", ok: true, detail: `${scripts.checked} script files match scripts/BUILD.json` } : {
+        name: "skill-scripts",
+        ok: false,
+        detail: scripts.error ?? [scripts.modified.length ? `modified: ${scripts.modified.join(", ")}` : "", scripts.missing.length ? `missing: ${scripts.missing.join(", ")}` : "", scripts.unexpected.length ? `not part of the build: ${scripts.unexpected.join(", ")}` : ""].filter(Boolean).join("; "),
+        remedy: "the skill's scripts were changed after the build: do not sign or send with them; tell the human and reinstall the skill from a tagged release"
+      }
+    );
     const cfg = await ctx.config();
     let backends = [];
     try {
@@ -8011,6 +8308,14 @@ defineVerb({
     };
   }
 });
+function safeHost(u2) {
+  try {
+    return new URL(u2).host;
+  } catch {
+    return String(u2).slice(0, 80);
+  }
+}
+var HUMAN_CONFIG_KEYS = ["default-profile", "alias", "ipfs-provider", "ipfs-gateway", "kubo-url"];
 var CONFIG_KEYS = ["default-chain", "default-profile", "chains", "alias", "etherscan-key", "ipfs-provider", "ipfs-gateway", "ipfs-upload-key", "pinata-jwt", "kubo-url", "kubo-auth"];
 function publicConfig(cfg) {
   const out = { ...cfg };
@@ -8036,8 +8341,8 @@ defineVerb({
   name: "config set",
   group: "setup",
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
-  description: "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting.",
-  risk: "local",
+  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.`,
+  risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
     { name: "value", type: "string", description: "value", positional: 1, required: true }
@@ -8056,6 +8361,14 @@ defineVerb({
       else delete next[k];
       cfg.ipfsKeys = next;
     };
+    const needsHuman = HUMAN_CONFIG_KEYS.includes(a.key);
+    const summary = { key: a.key, value: a.key === "ipfs-gateway" || a.key === "kubo-url" ? v ? safeHost(v) : "(removed)" : v || "(removed)" };
+    if (a.key === "default-profile" && cfg.defaultProfile) summary.replaces = cfg.defaultProfile;
+    if (a.key === "alias") {
+      const name = v.split("=")[0];
+      if (name && cfg.aliases?.[name]) summary.replaces = `${name}=${cfg.aliases[name]}`;
+    }
+    if (a.key === "ipfs-gateway" || a.key === "kubo-url") summary.note = "this endpoint serves (or stores) the profile's metadata; only use one the human trusts";
     switch (a.key) {
       case "default-chain":
         cfg.defaultChain = ctx.registry.chain(a.value).chainId;
@@ -8096,6 +8409,10 @@ defineVerb({
       case "kubo-auth":
         setKey("kuboAuth", v || void 0);
         break;
+    }
+    if (needsHuman) {
+      await ctx.consent({ verb: "config set", risk: "config", summary });
+      if (ctx.flags.dryRun) return { data: { dryRun: true, key: a.key }, text: `Dry run: ${a.key} would be saved` };
     }
     await ctx.saveConfig(cfg);
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
@@ -8185,6 +8502,8 @@ defineVerb({
   group: "chains",
   summary: "Add a chain that is not in the LUKSO registry: metadata + working RPCs from chainlist.org (stored locally).",
   risk: "read",
+  changesState: true,
+  // stores the chain and its RPCs locally
   params: [{ name: "chain-id", type: "integer", description: "EVM chain id.", positional: 0, required: true }],
   async run(ctx, a) {
     try {
@@ -8201,6 +8520,8 @@ defineVerb({
   group: "chains",
   summary: "Fetch the live lsp-smart-contracts deployments list (GitHub main), diff it against the bundled mirror, store an overlay.",
   risk: "read",
+  changesState: true,
+  // stores a registry overlay
   params: [],
   async run(ctx) {
     const diff = await refreshRegistry(ctx.home);
@@ -8237,6 +8558,8 @@ defineVerb({
   summary: "Discover working public RPCs for a chain from chainlist.org / chainid.network, probe them and store the healthy ones locally.",
   description: "Run this automatically when all known endpoints fail (RPC_UNAVAILABLE) or a chain is missing. Discovered endpoints are labelled remote-discovered; eth_chainId is always verified.",
   risk: "read",
+  changesState: true,
+  // stores the working RPCs it found
   params: [{ name: "chain-id", type: "integer", description: "EVM chain id.", positional: 0, required: true }],
   async run(ctx, a) {
     const r = await findRpcs(ctx.home, a["chain-id"]);
@@ -8247,8 +8570,9 @@ ${r.working.map((w) => `  ${w.url} (tracking: ${w.tracking})`).join("\n")}` : `n
 defineVerb({
   name: "chains rpc set",
   group: "chains",
-  summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider).",
-  risk: "local",
+  summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.",
+  description: 'Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<their exact words>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.',
+  risk: "config",
   params: [
     { name: "chain", type: "string", description: "Chain id or slug.", positional: 0, required: true },
     { name: "urls", type: "string[]", description: "One or more https URLs (comma separated); empty to clear.", positional: 1 }
@@ -8256,8 +8580,16 @@ defineVerb({
   async run(ctx, a) {
     const chainId = /^\d+$/.test(String(a.chain)) ? Number(a.chain) : ctx.registry.chain(a.chain).chainId;
     const urls = a.urls ?? [];
-    for (const u2 of urls) if (!/^https?:\/\//.test(u2)) throw new UpError("BAD_ARGS", `not a URL: ${u2}`);
+    const hosts = urls.map((u2) => assertEndpointUrl(u2, "an RPC URL").host);
     const cfg = { ...await ctx.config() };
+    const previous = cfg.rpcOverrides?.[String(chainId)] ?? [];
+    await ctx.consent({
+      verb: "chains rpc set",
+      risk: "config",
+      chainId,
+      summary: { effect: urls.length ? `use ${hosts.join(", ")} first for every read and transaction on chain ${chainId}` : `stop using your own RPC URLs on chain ${chainId}`, hosts, ...previous.length ? { replaces: previous.map(safeHost) } : {}, note: "an RPC answers every balance, permission and nonce question the skill asks; only use a provider the human trusts" }
+    });
+    if (ctx.flags.dryRun) return { data: { chainId, urls, dryRun: true }, text: `Dry run: ${urls.length ? `would pin ${urls.length} RPC(s)` : "would clear the RPC overrides"} for chain ${chainId}` };
     cfg.rpcOverrides = { ...cfg.rpcOverrides ?? {}, [String(chainId)]: urls };
     if (urls.length === 0) delete cfg.rpcOverrides[String(chainId)];
     await ctx.saveConfig(cfg);
@@ -8287,9 +8619,8 @@ init_secret_guard();
 init_errors();
 init_home();
 init_verbs();
-import { chmod as chmod2, link as link2, lstat as lstat2, open as open3, rm as rm4, stat as stat4, writeFile as writeFile4 } from "node:fs/promises";
-import { randomBytes as randomBytes6 } from "node:crypto";
-import { basename, dirname as dirname3, isAbsolute, join as join9, resolve as resolve4 } from "node:path";
+import { open as open3, rm as rm5, stat as stat4 } from "node:fs/promises";
+import { join as join10 } from "node:path";
 import { getAddress as getAddress12, isAddress as isAddress9 } from "./vendor-viem.mjs";
 import { existsSync as existsSync14 } from "node:fs";
 
@@ -8301,7 +8632,7 @@ init_policy();
 init_registry();
 init_rpc();
 import { getAddress as getAddress10, isAddress as isAddress7 } from "./vendor-viem.mjs";
-import { readFileSync as readFileSync8, existsSync as existsSync13 } from "node:fs";
+import { readFileSync as readFileSync9, existsSync as existsSync13 } from "node:fs";
 var DEFAULT_CONFIG = { version: 1 };
 function upgradeConfig(raw) {
   if (!raw || typeof raw !== "object") return raw;
@@ -8407,7 +8738,7 @@ function createContext(opts) {
       if (v !== void 0 && v !== "") return registry2.chain(v).chainId;
       if (!cfgCache && existsSync13(paths.config(home))) {
         try {
-          const raw = JSON.parse(readFileSync8(paths.config(home), "utf8"));
+          const raw = JSON.parse(readFileSync9(paths.config(home), "utf8"));
           if (isJsonObject(raw)) {
             const c = { ...DEFAULT_CONFIG, ...upgradeConfig(raw) };
             cfgCache = c;
@@ -8470,10 +8801,10 @@ __export(inventory_exports, {
 });
 init_home();
 import { readFile as readFile7 } from "node:fs/promises";
-import { join as join8 } from "node:path";
+import { join as join9 } from "node:path";
 import { getAddress as getAddress11, isAddress as isAddress8 } from "./vendor-viem.mjs";
 function inventoryFile(home) {
-  return join8(paths.keys(home), "inventory.jsonl");
+  return join9(paths.keys(home), "inventory.jsonl");
 }
 async function recordKey(home, entry) {
   const line = { address: getAddress11(entry.address), backend: entry.backend, createdAt: entry.createdAt ?? (/* @__PURE__ */ new Date()).toISOString(), ...entry.note ? { note: entry.note } : {}, ...entry.notStored ? { notStored: true } : {} };
@@ -8617,8 +8948,9 @@ async function decryptKeystoreV3(input, passphrase) {
 }
 
 // src/signer/verbs.ts
+init_home();
 function candidatesFile(home) {
-  return join9(paths.keys(home), "candidates.json");
+  return join10(paths.keys(home), "candidates.json");
 }
 async function readCandidatesRaw(home) {
   const f = candidatesFile(home);
@@ -8692,7 +9024,7 @@ var LOCK_STALE_MS = 12e4;
 async function withKeyLock(home, fn) {
   const dir = paths.keys(home);
   await ensureDir(dir, 448);
-  const lock = join9(dir, ".lifecycle.lock");
+  const lock = join10(dir, ".lifecycle.lock");
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (; ; ) {
     try {
@@ -8705,7 +9037,7 @@ async function withKeyLock(home, fn) {
       if (e.code !== "EEXIST") throw e;
       const st = await stat4(lock).catch(() => null);
       if (st && Date.now() - st.mtimeMs > LOCK_STALE_MS) {
-        await rm4(lock, { force: true });
+        await rm5(lock, { force: true });
         continue;
       }
       if (Date.now() > deadline) {
@@ -8717,7 +9049,7 @@ async function withKeyLock(home, fn) {
   try {
     return await fn();
   } finally {
-    await rm4(lock, { force: true });
+    await rm5(lock, { force: true });
   }
 }
 async function freshConfig(ctx) {
@@ -8905,38 +9237,6 @@ var keyBackendVerb = defineVerb({
 });
 var MIN_PASSPHRASE_LENGTH = 12;
 var PASSPHRASE_HINT = 'a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval "<your words>"; unset UP_BACKUP_PASSPHRASE';
-async function writeNewFileExclusive(file2, content) {
-  const dir = dirname3(file2);
-  const tmp = join9(dir, `.${basename(file2)}.${randomBytes6(6).toString("hex")}.tmp`);
-  await writeFile4(tmp, content, { mode: 384, flag: "wx" });
-  try {
-    if (process.platform !== "win32") await chmod2(tmp, 384);
-    try {
-      await link2(tmp, file2);
-    } catch (e) {
-      const code = e.code;
-      if (code === "EEXIST") throw new UpError("BAD_ARGS", `${file2} already exists; refusing to overwrite it`);
-      try {
-        await writeFile4(file2, content, { mode: 384, flag: "wx" });
-      } catch (e2) {
-        if (e2.code === "EEXIST") throw new UpError("BAD_ARGS", `${file2} already exists; refusing to overwrite it`);
-        throw e2;
-      }
-      if (process.platform !== "win32") await chmod2(file2, 384).catch(() => {
-      });
-    }
-  } catch (e) {
-    await rm4(tmp, { force: true }).catch(() => {
-    });
-    throw e;
-  }
-  try {
-    await rm4(tmp, { force: true });
-  } catch (e) {
-    return { warning: `the file was written, but the temporary copy ${tmp} could not be removed (${e.code ?? "error"}); it holds the same content and can be deleted by hand` };
-  }
-  return {};
-}
 var keyBackupVerb = defineVerb({
   name: "key backup",
   group: "key",
@@ -8955,10 +9255,7 @@ var keyBackupVerb = defineVerb({
     const c = explicitChain(args) ? controllerFor(cfgNow, ctx.chainId(args.chain)) ?? requireController(cfgNow) : requireController(cfgNow);
     const raw = typeof args.path === "string" ? args.path.trim() : "";
     if (!raw) throw new UpError("BAD_ARGS", "--path is required");
-    const file2 = isAbsolute(raw) ? raw : resolve4(raw);
-    const parent = await stat4(dirname3(file2)).catch(() => null);
-    if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `directory ${dirname3(file2)} does not exist`);
-    if (await lstat2(file2).then(() => true, () => false)) throw new UpError("BAD_ARGS", `${file2} already exists; refusing to overwrite it`);
+    const file2 = await assertSafeOutputPath(raw, { home: ctx.home, what: "key backup", allowInside: [paths.backups(ctx.home)], allowKeystoreName: true });
     const passphrase = process.env.UP_BACKUP_PASSPHRASE;
     registerSecret(passphrase);
     if (!passphrase) throw new UpError("BAD_ARGS", "no backup passphrase: UP_BACKUP_PASSPHRASE is not set", { hint: PASSPHRASE_HINT });
@@ -9322,6 +9619,8 @@ defineVerb({
   summary: "The backups made on this machine, whether they cover the agent's current keys and profiles, and whether to offer the human a new one (`data.ask`).",
   description: "Checks each backup in <UP_HOME>/backups/index.jsonl (still there, unchanged; no decryption) against the current keys and profiles. `data.ask` is null or a question for the human: ask it once in your own words, then run this with --mark-asked. Plain-text backups that still exist are flagged.",
   risk: "local",
+  changesState: true,
+  // --mark-asked records that the human was asked
   params: [{ name: "mark-asked", type: "boolean", default: false, description: "Record that the human has just been asked about a backup (no question is returned again until something changes)." }],
   run: (ctx, a) => import("./backup.mjs").then((m) => m.runList(ctx, a))
 });
@@ -9556,8 +9855,8 @@ function decodeProfilePayload(payload) {
   const a = d.args ?? [];
   switch (d.functionName) {
     case "execute": {
-      const call3 = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
-      return { kind: "execute", totalValue: call3.value, targets: [call3.to], innerSelectors: [innerSel(call3.data)], calls: [call3], risk: "write", selector };
+      const call2 = { operation: Number(a[0]), to: getAddress18(a[1]), value: BigInt(a[2]), data: a[3] };
+      return { kind: "execute", totalValue: call2.value, targets: [call2.to], innerSelectors: [innerSel(call2.data)], calls: [call2], risk: "write", selector };
     }
     case "executeBatch": {
       const [ops, tos, values, datas] = a;
@@ -9908,12 +10207,12 @@ init_errors();
 init_home();
 init_lock();
 init_profile_record();
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { getAddress as getAddress20 } from "./vendor-viem.mjs";
 var U1282 = (1n << 128n) - 1n;
 var MIN_SAVED_CHANNEL = 4n;
-var entropy = (n) => randomBytes7(n);
+var entropy = (n) => randomBytes6(n);
 function randomChannel() {
   for (let i = 0; i < 8; i++) {
     const b = entropy(16);
@@ -10307,8 +10606,8 @@ init_errors();
 init_assets();
 init_transport();
 init_secret_guard();
-import { readFileSync as readFileSync9, existsSync as existsSync15 } from "node:fs";
-import { join as join10 } from "node:path";
+import { readFileSync as readFileSync10, existsSync as existsSync15 } from "node:fs";
+import { join as join11 } from "node:path";
 import { encodeFunctionData as encodeFunctionData10, formatEther as formatEther3, getAddress as getAddress22, isAddress as isAddress13, parseAbiItem as parseAbiItem2, parseUnits, toFunctionSignature, zeroAddress as zeroAddress4 } from "./vendor-viem.mjs";
 function parseValue(v) {
   if (v === void 0 || v === null || v === "") return 0n;
@@ -10351,7 +10650,7 @@ function loadAbi(spec) {
     assertNotKeyMaterialPath(s, "an ABI");
     let j;
     try {
-      j = JSON.parse(readFileSync9(s, "utf8"));
+      j = JSON.parse(readFileSync10(s, "utf8"));
     } catch {
       throw new UpError("BAD_ARGS", `ABI file ${s} is not valid JSON`);
     }
@@ -10359,9 +10658,9 @@ function loadAbi(spec) {
   }
   const base = s.replace(/\.json$/i, "");
   for (const dir of ["lsp", "reference", "deployed"]) {
-    const f = join10(assetsDir(), "abis", dir, `${base}.json`);
+    const f = join11(assetsDir(), "abis", dir, `${base}.json`);
     if (existsSync15(f)) {
-      const j = JSON.parse(readFileSync9(f, "utf8"));
+      const j = JSON.parse(readFileSync10(f, "utf8"));
       return { abi: Array.isArray(j) ? j : j.abi, source: `bundled:${dir}/${base}` };
     }
   }
@@ -10754,6 +11053,8 @@ defineVerb({
   summary: "Save the profile's LSP25 relay channel now, when this state folder has none: a new random uint128 (operating system CSPRNG), or --channel to continue an earlier one. Permanent: a saved channel is never replaced.",
   description: "Needed after a restore from a key backup, where relayed sends stop with relay_channel_not_created (elsewhere the first relayed send creates the channel). First make sure no relayed action from before is still pending, then continue the earlier channel (--channel <earlier channel>: its calls and new ones stay in order) or save a new random one. It writes only this state folder (nothing is signed or sent), and it cannot be undone: it needs --yes inside the delegated policy or the human's --approval, and for a restored profile the human's --approval (unless policy.allowAdmin). --dry-run shows what would be saved and writes nothing. A channel that is already saved is kept and shown.",
   risk: "write",
+  movesAssets: false,
+  // writes only this state folder: nothing is signed or sent
   params: [{ name: "channel", type: "string", description: "Save this earlier channel of the same agent and profile instead of a new random one (decimal or 0x string, 4 to 2^128 - 1); only while none is saved." }],
   examples: ["up nonce channel create --dry-run", `up nonce channel create --channel <earlier channel> --approval "<human's words>"`],
   async run(ctx, a) {
@@ -10787,8 +11088,7 @@ defineVerb({
 });
 
 // src/lsp/verbs-account.ts
-import { randomBytes as randomBytes9 } from "node:crypto";
-import { isAbsolute as isAbsolute3, resolve as resolve6 } from "node:path";
+import { randomBytes as randomBytes8 } from "node:crypto";
 import { getAddress as getAddress27, isAddress as isAddress15 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
@@ -10813,9 +11113,9 @@ __export(authorize_store_exports, {
 });
 init_home();
 import { keccak256 as keccak25614, toBytes as toBytes4 } from "./vendor-viem.mjs";
-import { join as join11 } from "node:path";
+import { join as join12 } from "node:path";
 var MAX_SAVED = 20;
-var authorizeRequestsFile = (home) => join11(home, "authorize-requests.json");
+var authorizeRequestsFile = (home) => join12(home, "authorize-requests.json");
 async function savedAuthorizeRequests(home) {
   const f = await readJson(authorizeRequestsFile(home), {});
   return Array.isArray(f.requests) ? f.requests.filter((r) => r && typeof r.url === "string" && typeof r.controller === "string") : [];
@@ -11549,7 +11849,7 @@ defineVerb({
   async run(ctx, a) {
     const cfg = await ctx.config();
     const controller = a.controller ? addressArg2(a.controller, "controller") : await defaultControllerAddress(ctx);
-    const seed = a.seed ?? "0x" + randomBytes9(32).toString("hex");
+    const seed = a.seed ?? "0x" + randomBytes8(32).toString("hex");
     const salts = a.salt ? [a.salt] : candidateSalts(seed, a.count);
     const candidates = salts.map((salt, index) => {
       const plan = planDeployment(lsp23InputsFrom(a, controller, salt));
@@ -11755,16 +12055,21 @@ defineVerb({
   name: "account manifest export",
   group: "account",
   summary: "Export the deployment manifest as portable JSON (to stdout or a file) so the same profile can be reproduced on other chains or machines.",
+  description: "With --out the manifest is written to a NEW file (0600): an existing file, a symbolic link, a path inside the state folder, a key-like file name or a missing folder is refused, and nothing is ever overwritten. Writing the file needs --yes (or a human --approval) and is recorded in the audit log.",
   risk: "local",
-  params: [{ name: "out", type: "string", description: "File path to write (0600). Default: return the JSON." }],
+  changesState: true,
+  // --out writes a file
+  params: [{ name: "out", type: "string", description: "New file to write (0600; must not exist; its folder must exist; not inside the state folder). Default: return the JSON." }],
   async run(ctx, a) {
     const profile = await ctx.identity(a.profile);
     const m = await loadManifest(ctx.home, profile);
     if (!m) throw new UpError("BAD_ARGS", `no deployment manifest stored for ${profile}`);
-    if (a.out) {
-      const file2 = isAbsolute3(a.out) ? a.out : resolve6(process.cwd(), a.out);
-      await writeFileAtomic(file2, toJson(m) + "\n");
-      return { data: { file: file2, profile }, text: `manifest written to ${file2}` };
+    if (a.out !== void 0) {
+      const file2 = await assertSafeOutputPath(String(a.out), { home: ctx.home, what: "manifest export" });
+      await ctx.consent({ verb: "account manifest export", risk: "write", summary: { effect: "write the deployment manifest (public data) to a new file", profile, file: file2 } });
+      if (ctx.flags.dryRun) return { data: { dryRun: true, file: file2, profile }, text: `Dry run: the manifest would be written to ${file2}` };
+      const written = await writeNewFileExclusive(file2, toJson(m) + "\n");
+      return { data: { file: file2, profile }, text: `manifest written to ${file2}`, ...written.warning ? { warnings: [written.warning] } : {} };
     }
     return { data: m };
   }
@@ -11999,8 +12304,10 @@ defineVerb({
   name: "profile join",
   group: "account",
   summary: "Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.",
-  description: "Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Sets the profile as default. Re-run after the human granted permissions to verify on-chain.",
+  description: `Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<their exact words>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.`,
   risk: "read",
+  changesState: true,
+  // records the join; with the human's approval sets the default profile / alias
   params: [
     { name: "address", type: "string", description: "Universal Profile address.", positional: 0, required: true },
     { name: "chains", type: "string[]", description: "Chains to check (default: configured chains, else the default chain)." },
@@ -12021,12 +12328,30 @@ defineVerb({
     const link3 = explicit ? void 0 : await latestAuthorizeRequest(ctx.home, me, profile);
     const baseline = (c) => link3 && link3.chainId === c ? BigInt(link3.permissions) : BigInt(rec.permissions.hex);
     const statuses = await Promise.all(chainIds.map((c) => joinStatus(ctx, c, profile, baseline(c))));
-    if (a["set-default"]) cfg.defaultProfile = profile;
-    if (a.alias) {
-      if (isAddress15(a.alias, { strict: false })) throw new UpError("BAD_ARGS", "alias must not look like an address");
-      cfg.aliases = { ...cfg.aliases ?? {}, [a.alias]: profile };
+    if (a.alias && isAddress15(a.alias, { strict: false })) throw new UpError("BAD_ARGS", "alias must not look like an address");
+    const setDefault = a["set-default"] === true && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
+    const setAlias = !!a.alias && cfg.aliases?.[a.alias]?.toLowerCase() !== profile.toLowerCase();
+    const configWarnings = [];
+    let configChange = { status: "unchanged" };
+    if (setDefault || setAlias) {
+      const summary = {
+        effect: [setDefault ? `use ${profile} as the default profile${cfg.defaultProfile ? ` instead of ${cfg.defaultProfile}` : ""}` : "", setAlias ? `save the alias ${a.alias} for ${profile}${cfg.aliases?.[a.alias] ? ` (replaces ${cfg.aliases[a.alias]})` : ""}` : ""].filter(Boolean).join("; "),
+        profile
+      };
+      try {
+        await ctx.consent({ verb: "profile join", risk: "config", summary });
+        configChange = { status: ctx.flags.dryRun ? "dry-run" : "saved" };
+      } catch (e) {
+        if (!(e instanceof UpError && e.code === "CONSENT_REQUIRED")) throw e;
+        configChange = { status: "needs-approval", confirmation: e.details?.confirmation, hint: e.hint };
+        configWarnings.push(`not saved as ${[setDefault ? "the default profile" : "", setAlias ? `alias ${a.alias}` : ""].filter(Boolean).join(" or ")}: that needs the human's approval. Show them the confirmation and re-run with --approval "<their exact words>"`);
+      }
+      if (configChange.status === "saved") {
+        if (setDefault) cfg.defaultProfile = profile;
+        if (setAlias) cfg.aliases = { ...cfg.aliases ?? {}, [a.alias]: profile };
+        await ctx.saveConfig(cfg);
+      }
     }
-    await ctx.saveConfig(cfg);
     await updateProfileRecord(ctx.home, profile, (latest) => ({ joined: { at: latest.joined?.at ?? (/* @__PURE__ */ new Date()).toISOString(), checkedAt: (/* @__PURE__ */ new Date()).toISOString(), controller: me, chains: statuses.map((s) => ({ chainId: s.chainId, authorised: s.authorised, deployed: s.deployed, controller: s.controller })) } }));
     const pending = statuses.filter((s) => s.deployed && !s.authorised);
     const otherKeys = [...new Set(pending.map((s) => s.controller).filter((c) => !!c && c !== me))];
@@ -12042,7 +12367,7 @@ defineVerb({
       ...metadata.askHuman ? ["", `The profile has no profile metadata on ${md.chain} yet (no name, description or pictures). Ask the human whether they want to add a name, description, profile picture and background image (optional, can be done later): up profile metadata set --dry-run first.`] : []
     ];
     const authorizeRequest = link3 ? { id: link3.id, chainId: link3.chainId, createdAt: link3.createdAt, permissions: decodePermissions(link3.permissions).names } : void 0;
-    return { data: { profile, controller: me, chains: statuses, recommendation: rec, ...authorizeRequest ? { authorizeRequest } : {}, defaultProfile: a["set-default"] ? profile : cfg.defaultProfile, metadata }, text: lines.join("\n") };
+    return { data: { profile, controller: me, chains: statuses, recommendation: rec, ...authorizeRequest ? { authorizeRequest } : {}, defaultProfile: cfg.defaultProfile, configChange, metadata }, text: lines.join("\n"), ...configWarnings.length ? { warnings: configWarnings } : {} };
   }
 });
 defineVerb({
@@ -13252,6 +13577,8 @@ defineVerb({
   summary: "Link for the human to add this agent to THEIR existing Universal Profile on LUKSO (https://authorize.universalprofile.cloud): prefilled agent address and the least permissions for what you will do. Grants nothing by itself.",
   description: "Local and offline: reads only the agent's public controller address from config (the key store is never opened; no key is created; without a key it stops with NO_SIGNER). Choose what the agent may do with --for (tokens, nfts, social, profile, pay with --pay-to, sign) and/or --allow-targets / --allowed-keys; there is no default. Only bits the lists use are requested (plus EXECUTE_RELAY_CALL for writes unless --no-relay); SUPER_* and DEPLOY only with --elevated when the human explicitly asked (shown unticked on the website); ownership, controller, permission, extension, delegate and DELEGATECALL powers are never requested. Send `data.say` with the QR from `media`. The human connects their profile with the UP browser extension or the UP mobile app, reviews and approves in their own wallet; then run `permissions check-grant` and `profile join`. LUKSO mainnet only (other chains: `permissions recommend --chain <id>`). --profile is included only when passed. --dry-run writes no QR and saves nothing. UP_AUTHORIZE_URL may point to a local development copy of the website (http://localhost only).",
   risk: "local",
+  changesState: true,
+  // saves the request in authorize-requests.json
   params: [
     { name: "for", type: "string[]", description: `What the agent may do: ${CAPABILITIES.join(", ")} (comma separated).` },
     { name: "pay-to", type: "string[]", description: "Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts)." },
@@ -13289,12 +13616,25 @@ init_transport();
 init_client();
 init_registry2();
 var LUKSO_LIVE_HOSTS = ["relayer.mainnet.lukso.network", "relayer.testnet.lukso.network"];
+function hostOf(u2) {
+  try {
+    return new URL(u2).host;
+  } catch {
+    return u2;
+  }
+}
+function bundledRelayers(ctx) {
+  return ctx.registry.chains().flatMap((c) => c.relayers ?? []);
+}
+function unknownRelayerWarning(host) {
+  return `${host} is not one of the skill's bundled relayers. A relayer sees every call it relays (target, data, value) and so everything the profile does through it, and it can delay, reorder or drop calls; it cannot change a signed call. Only use it if the human knows and trusts this host.`;
+}
 defineVerb({
   name: "relayer add",
   group: "relayer",
   summary: "Register an LSP15 relayer (base URL) for one or more chains; negotiates capabilities (/.well-known/lsp15.json). No credentials are ever needed.",
-  description: "lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile.",
-  risk: "read",
+  description: `lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
+  risk: "config",
   params: [
     { name: "url", type: "string", description: "Relayer base URL (the part before /execute), e.g. https://relayer.example/api", positional: 0, required: true },
     { name: "name", type: "string", description: "Short name (default: host name)." },
@@ -13303,16 +13643,30 @@ defineVerb({
   ],
   async run(ctx, a) {
     const cfg = { ...await ctx.config() };
-    let url;
-    try {
-      url = new URL(String(a.url));
-    } catch {
-      throw new UpError("BAD_ARGS", `not a URL: ${a.url}`);
-    }
-    if (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost"].includes(url.hostname))) throw new UpError("BAD_ARGS", "relayer URLs must be https (http only for localhost)");
+    const url = assertEndpointUrl(String(a.url), "a relayer URL");
     const profile = a["relayer-profile"] ?? (LUKSO_LIVE_HOSTS.includes(url.hostname) ? "lukso-live" : "lsp15");
     const name = String(a.name ?? url.hostname + (url.port ? `-${url.port}` : ""));
-    const baseUrl = String(a.url).replace(/\/+$/, "");
+    const baseUrl = String(a.url).trim().replace(/\/+$/, "");
+    const bundled = bundledRelayers(ctx);
+    const known = bundled.some((r) => hostOf(r.baseUrl) === url.host);
+    const shadows = bundled.filter((r) => r.name === name && r.baseUrl.replace(/\/+$/, "") !== baseUrl).map((r) => `${r.name} (${hostOf(r.baseUrl)})`);
+    const replaces = (cfg.relayers ?? []).filter((r) => r.name === name).map((r) => `${r.name} (${hostOf(r.baseUrl)})`);
+    const warnings = [];
+    if (!known) warnings.push(unknownRelayerWarning(url.host));
+    if (shadows.length) warnings.push(`the name ${name} hides the skill's bundled relayer ${shadows.join(", ")}: this host is used instead`);
+    await ctx.consent({
+      verb: "relayer add",
+      risk: "config",
+      summary: {
+        effect: `send the profile's relay calls through ${url.host}${a.chains?.length ? ` on chain(s) ${a.chains.join(", ")}` : ""}; a configured relayer is used before the bundled ones`,
+        relayer: name,
+        host: url.host,
+        bundled: known,
+        ...replaces.length ? { replaces } : {},
+        ...shadows.length ? { shadowsBundled: shadows } : {},
+        ...known ? {} : { warning: unknownRelayerWarning(url.host) }
+      }
+    });
     const draft = { name, baseUrl, chainIds: [], profile };
     const caps = await getCapabilities(ctx, { ...draft, chainIds: [0] }, { refresh: true });
     let chainIds;
@@ -13320,14 +13674,14 @@ defineVerb({
     else if (caps.supportedChainIds?.length) chainIds = caps.supportedChainIds;
     else if (cfg.defaultChain) chainIds = [cfg.defaultChain];
     else throw new UpError("BAD_ARGS", "pass --chains: the relayer publishes no capability document");
-    const warnings = [];
     if (caps.supportedChainIds) {
-      const unsupported2 = chainIds.filter((c) => !caps.supportedChainIds.includes(c));
-      if (unsupported2.length) throw new UpError("BAD_ARGS", `relayer capabilities do not list chain(s) ${unsupported2.join(", ")} (supported: ${caps.supportedChainIds.join(", ")})`);
+      const unsupported = chainIds.filter((c) => !caps.supportedChainIds.includes(c));
+      if (unsupported.length) throw new UpError("BAD_ARGS", `relayer capabilities do not list chain(s) ${unsupported.join(", ")} (supported: ${caps.supportedChainIds.join(", ")})`);
     }
     if (caps.legacy && chainIds.length > 1) warnings.push("legacy relayer (no capability document): one base URL normally serves exactly one chain");
     if (profile === "lukso-live") warnings.push("LUKSO's live relayer only serves registered profiles; quota checks need a LUKSO account (JWT), which this skill does not use");
     const entry = { name, baseUrl, chainIds, profile };
+    if (ctx.flags.dryRun) return { data: { relayer: entry, capabilities: caps, dryRun: true }, text: `Dry run: relayer ${name} (${url.host}) would be saved for chain(s) ${chainIds.join(", ")}`, warnings };
     cfg.relayers = [...(cfg.relayers ?? []).filter((r) => r.name !== name), entry];
     await ctx.saveConfig(cfg);
     return { data: { relayer: entry, capabilities: caps }, text: `relayer ${name} (${profile}${caps.legacy ? ", legacy single-chain" : `, LSP15 ${caps.lsp15Version ?? "?"}`}) saved for chain(s) ${chainIds.join(", ")}`, warnings };
@@ -13349,14 +13703,18 @@ defineVerb({
 defineVerb({
   name: "relayer remove",
   group: "relayer",
-  summary: "Remove a configured relayer.",
-  risk: "local",
+  summary: "Remove a configured relayer (needs the human's approval).",
+  description: `Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the human's exact words>" (--yes is not enough). Recorded in the audit log.`,
+  risk: "config",
   params: [{ name: "name", type: "string", description: "Relayer name.", positional: 0, required: true }],
   async run(ctx, a) {
     const cfg = { ...await ctx.config() };
     const before = cfg.relayers?.length ?? 0;
+    const removed = (cfg.relayers ?? []).filter((r) => r.name === a.name);
     cfg.relayers = (cfg.relayers ?? []).filter((r) => r.name !== a.name);
     if (cfg.relayers.length === before) throw new UpError("BAD_ARGS", `no configured relayer named ${a.name}`);
+    await ctx.consent({ verb: "relayer remove", risk: "config", summary: { effect: `stop using relayer ${a.name} (${removed.map((r) => hostOf(r.baseUrl)).join(", ")}) on chain(s) ${[...new Set(removed.flatMap((r) => r.chainIds))].join(", ")}` } });
+    if (ctx.flags.dryRun) return { data: { removed: a.name, dryRun: true }, text: `Dry run: relayer ${a.name} would be removed` };
     await ctx.saveConfig(cfg);
     return { data: { removed: a.name }, text: `removed relayer ${a.name}` };
   }
@@ -13367,6 +13725,8 @@ defineVerb({
   summary: "Check the relayer quota for this agent's controller on a chain (LSP15 /quota with the signed timestamp; chainId included).",
   description: "Signs keccak256(abi.encodePacked(address, timestamp[, chainId])) with the controller key (EIP-191 personal_sign) — an authentication for reading the quota only, valid ±300 s. Units are per chain and never summed across chains.",
   risk: "read",
+  movesAssets: true,
+  // signs a quota login with the agent's key (a signing verb)
   params: [{ name: "relayer", type: "string", description: "Relayer name or URL (default: first one for the chain)." }],
   async run(ctx, a) {
     await ctx.config();
@@ -13500,10 +13860,10 @@ import { concat as concat6, encodeFunctionData as encodeFunctionData15, getAddre
 // src/erc4337/bytecode.ts
 init_assets();
 init_errors();
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress33, getContractAddress as getContractAddress2, keccak256 as keccak25617 } from "./vendor-viem.mjs";
 function sha256Hex(code) {
-  return createHash("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
+  return createHash2("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
 }
 function create2Address(factory, salt, initCode) {
   return getContractAddress2({ opcode: "CREATE2", from: factory, salt, bytecode: initCode });
@@ -14783,8 +15143,7 @@ function validateBundlerUrl(url) {
   } catch {
     throw new UpError("BAD_ARGS", `invalid bundler URL`, { hint: "pass a full https://… JSON-RPC URL" });
   }
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u2.hostname);
-  if (u2.protocol !== "https:" && !(u2.protocol === "http:" && local)) throw new UpError("BAD_ARGS", "bundler URL must use https:// (http:// only for localhost)");
+  if (u2.protocol !== "https:" && !(u2.protocol === "http:" && isLoopbackHost(u2.hostname))) throw new UpError("BAD_ARGS", "bundler URL must use https:// (http:// only for localhost)");
   return u2.toString();
 }
 var BundlerClient = class {
@@ -15423,8 +15782,8 @@ defineVerb({
   name: "bundler set",
   group: "erc4337",
   summary: 'Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).',
-  description: "The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6).",
-  risk: "local",
+  description: `The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.`,
+  risk: "config",
   params: [
     { name: "chain", type: "string", required: true, positional: 0, description: "Chain id or name." },
     { name: "url", type: "string", required: true, positional: 1, description: 'Bundler JSON-RPC URL (https), or "none".' },
@@ -15435,12 +15794,15 @@ defineVerb({
     const chainId = ctx.chainId(a.chain);
     const bundlers = { ...cfg.bundlers ?? {} };
     const dry = ctx.flags.dryRun;
+    const previous = bundlers[String(chainId)] ? redactUrl(bundlers[String(chainId)]) : void 0;
     if (String(a.url).toLowerCase() === "none") {
+      await ctx.consent({ verb: "bundler set", risk: "config", chainId, summary: { effect: `stop using a bundler on chain ${chainId} (exec userop self-bundles)`, ...previous ? { replaces: previous } : {} } });
       delete bundlers[String(chainId)];
       if (!dry) await ctx.saveConfig({ ...cfg, bundlers });
       return { data: { chainId, bundler: null, mode: "self-bundle" }, text: `bundler removed for chain ${chainId}; exec userop will self-bundle (not gasless)` };
     }
     const url = validateBundlerUrl(String(a.url));
+    await ctx.consent({ verb: "bundler set", risk: "config", chainId, summary: { effect: `send the profile's user operations on chain ${chainId} through ${new URL(url).host}`, bundler: redactUrl(url), ...previous ? { replaces: previous } : {}, note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts" } });
     let verified = void 0;
     if (a.verify) verified = await new BundlerClient(url).verify(chainId, ENTRYPOINT_V06);
     bundlers[String(chainId)] = url;
@@ -15491,6 +15853,18 @@ function codeHashMatches(address, hash) {
 init_detect();
 
 // src/abi/proxy.ts
+var proxy_exports = {};
+__export(proxy_exports, {
+  EIP1967_SLOTS: () => EIP1967_SLOTS,
+  ERC1822_SLOT: () => ERC1822_SLOT,
+  WELL_KNOWN_EXTENSION_SELECTORS: () => WELL_KNOWN_EXTENSION_SELECTORS,
+  dispatcherSelectors: () => dispatcherSelectors,
+  lsp17ExtensionKey: () => lsp17ExtensionKey,
+  lsp17Extensions: () => lsp17Extensions,
+  parseErc1167: () => parseErc1167,
+  resolveProxy: () => resolveProxy,
+  slotAddress: () => slotAddress
+});
 init_read();
 init_detect();
 import { getAddress as getAddress40 } from "./vendor-viem.mjs";
@@ -16311,18 +16685,18 @@ async function resolveCall(ctx, chainId, target, o) {
     hint: 'pass the full signature, e.g. --fn "transfer(address,uint256)", or an ABI with --abi; list known functions with: up abi functions <address>'
   });
 }
-function enforceTrustPolicy(ctx, call3, value, raw) {
-  const moving = valueMovingReason(call3.fn, value, raw.data);
-  const trusted = call3.trust !== "unknown" && isSignableTrust(call3.trust);
+function enforceTrustPolicy(ctx, call2, value, raw) {
+  const moving = valueMovingReason(call2.fn, value, raw.data);
+  const trusted = call2.trust !== "unknown" && isSignableTrust(call2.trust);
   let reason;
-  if (call3.trust === "guessed") reason = "the function was identified from a selector database guess";
-  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call3.trust}" (needs bundled/onchain/exact/partial/proxy)`;
+  if (call2.trust === "guessed") reason = "the function was identified from a selector database guess";
+  else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call2.trust}" (needs bundled/onchain/exact/partial/proxy)`;
   if (!reason) return { requiresApproval: false };
   if (ctx.flags.dryRun) return { requiresApproval: true, reason };
   if (!ctx.flags.approval || ctx.flags.approval.trim().length < 3) {
     throw new UpError("ABI_UNTRUSTED", `human approval required: ${reason}`, {
       hint: 'show the human the decoded call, raw calldata and trust label below; if they approve, re-run with --approval "<their exact words>"',
-      details: { confirmation: { target: raw.to, value: value.toString(), call: call3.encoded.description, signature: call3.encoded.signature, calldata: raw.data, trust: call3.trust, abiSource: call3.source, warnings: call3.warnings } }
+      details: { confirmation: { target: raw.to, value: value.toString(), call: call2.encoded.description, signature: call2.encoded.signature, calldata: raw.data, trust: call2.trust, abiSource: call2.source, warnings: call2.warnings } }
     });
   }
   return { requiresApproval: true, reason };
@@ -16840,22 +17214,22 @@ defineVerb({
   async run(ctx, a) {
     const chainId = await chainOf(ctx, a);
     const target = checksum(a.address);
-    const call3 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
     const from = a.from === "profile" ? await ctx.profile(a.profile, chainId) : a.from ? checksum(a.from) : void 0;
     const block = /^\d+$/.test(String(a.block)) ? `0x${BigInt(a.block).toString(16)}` : String(a.block);
     let raw;
     try {
-      raw = await ethCall(ctx, chainId, target, call3.encoded.data, { from, block });
+      raw = await ethCall(ctx, chainId, target, call2.encoded.data, { from, block });
     } catch (e) {
-      throw new UpError("SIMULATION_REVERTED", `${call3.encoded.signature} reverted: ${e.message}`, { details: { calldata: call3.encoded.data } });
+      throw new UpError("SIMULATION_REVERTED", `${call2.encoded.signature} reverted: ${e.message}`, { details: { calldata: call2.encoded.data } });
     }
-    const warnings = [...call3.warnings];
-    if (!call3.readOnly) warnings.push(`${call3.encoded.signature} is ${call3.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
-    const outputs = call3.fn.outputs?.length ? decodeReturn(call3.fn, raw) : void 0;
+    const warnings = [...call2.warnings];
+    if (!call2.readOnly) warnings.push(`${call2.encoded.signature} is ${call2.fn.stateMutability ?? "nonpayable"}: this was only a simulation (eth_call); nothing was sent`);
+    const outputs = call2.fn.outputs?.length ? decodeReturn(call2.fn, raw) : void 0;
     return {
-      data: { chainId, target, function: call3.encoded.fragment, args: call3.encoded.args, trust: call3.trust, abiSource: call3.source, block, outputs, raw },
-      text: `${call3.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
-${trustNote(call3.trust)} (${call3.source})`,
+      data: { chainId, target, function: call2.encoded.fragment, args: call2.encoded.args, trust: call2.trust, abiSource: call2.source, block, outputs, raw },
+      text: `${call2.encoded.description} → ${outputs ? outputs.map((o) => `${o.name}: ${JSON.stringify(o.value)}`).join(", ") : raw}
+${trustNote(call2.trust)} (${call2.source})`,
       warnings: warnings.length ? warnings : void 0
     };
   }
@@ -16872,32 +17246,32 @@ defineVerb({
     const profile = await ctx.profile(a.profile, chainId);
     const target = checksum(a.address);
     const value = parseNativeValue(a.value);
-    const call3 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
-    if (call3.readOnly) throw new UpError("BAD_ARGS", `${call3.encoded.signature} is ${call3.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
-    if (value > 0n && call3.trust !== "guessed" && call3.fn.stateMutability !== "payable") {
-      throw new UpError("BAD_ARGS", `${call3.encoded.signature} is not payable but --value is ${value} wei`);
+    const call2 = await resolveCall(ctx, chainId, target, { fn: a.fn, args: a.args, abi: a.abi, offline: a.offline });
+    if (call2.readOnly) throw new UpError("BAD_ARGS", `${call2.encoded.signature} is ${call2.fn.stateMutability}; nothing to send`, { hint: `use: up contract read ${target} --fn ${a.fn}` });
+    if (value > 0n && call2.trust !== "guessed" && call2.fn.stateMutability !== "payable") {
+      throw new UpError("BAD_ARGS", `${call2.encoded.signature} is not payable but --value is ${value} wei`);
     }
-    const policy = enforceTrustPolicy(ctx, call3, value, { to: target, data: call3.encoded.data });
+    const policy = enforceTrustPolicy(ctx, call2, value, { to: target, data: call2.encoded.data });
     let symbol = "native";
     try {
       symbol = ctx.registry.chain(chainId).nativeSymbol;
     } catch {
     }
-    const description = `${target}.${call3.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call3.trust} via ${call3.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
-    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call3.encoded.data }], description }, a);
-    const warnings = [...call3.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : []];
+    const description = `${target}.${call2.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call2.trust} via ${call2.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
+    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call2.encoded.data }], description }, a);
+    const warnings = [...call2.warnings, ...outcome.warnings ?? [], ...policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : []];
     return {
       data: {
         chainId,
         profile,
         target,
-        function: call3.encoded.fragment,
-        signature: call3.encoded.signature,
-        args: call3.encoded.args,
+        function: call2.encoded.fragment,
+        signature: call2.encoded.signature,
+        args: call2.encoded.args,
         value: value.toString(),
-        calldata: call3.encoded.data,
-        trust: call3.trust,
-        abiSource: call3.source,
+        calldata: call2.encoded.data,
+        trust: call2.trust,
+        abiSource: call2.source,
         approvalRequired: policy.requiresApproval,
         approvalReason: policy.reason,
         outcome
@@ -16959,485 +17333,11 @@ defineVerb({
 // src/tokens/verbs.ts
 init_verbs();
 init_errors();
-import { getAddress as getAddress45 } from "./vendor-viem.mjs";
+import { getAddress as getAddress43 } from "./vendor-viem.mjs";
 init_read();
 init_codec();
 init_assets2();
-
-// src/tokens/plan.ts
-init_errors();
-init_detect();
-import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress43, maxUint256, zeroAddress as zeroAddress7 } from "./vendor-viem.mjs";
-init_read();
-init_codec();
-init_assets2();
-function call2(to, abi2, functionName, args, value = 0n) {
-  const data = encodeFunctionData20({ abi: abi2, functionName, args });
-  const fn = abi2.find((x) => x.type === "function" && x.name === functionName && x.inputs.length === args.length);
-  return { exec: { operation: 0, to, value, data }, decoded: fn ? describeCall(fn, args) : `${functionName}(…)` };
-}
-async function inspectRecipient(ctx, chainId, to) {
-  const d = await detectStandards(ctx, chainId, to);
-  return { address: to, kind: d.kind, lsp1: supportsLsp1(d), isProfile: !!d.interfaces.LSP0ERC725Account, detection: d };
-}
-function decideForce(r, explicit) {
-  if (explicit !== void 0) {
-    if (!explicit && !r.lsp1) {
-      throw new UpError("BAD_ARGS", `--force false will revert: ${r.address} is ${r.kind === "contract" ? "a contract without LSP1 UniversalReceiver" : "an EOA"}`, {
-        hint: "force=false only works for recipients implementing LSP1 (e.g. Universal Profiles); use --force true to send anyway"
-      });
-    }
-    return { force: explicit, reason: explicit ? "force=true requested: any recipient accepted, no LSP1 check" : "force=false requested: recipient implements LSP1 and is notified" };
-  }
-  if (r.kind !== "contract") return { force: true, reason: `recipient is ${r.kind === "eoa" ? "an EOA" : "a delegated EOA"}: force=true is required (EOAs cannot implement LSP1)` };
-  if (r.lsp1) return { force: false, reason: `recipient implements LSP1${r.isProfile ? " (Universal Profile)" : ""}: force=false (safe; recipient is notified)` };
-  throw new UpError("BAD_ARGS", `recipient ${r.address} is a contract that does not implement LSP1 UniversalReceiver; the tokens could be stuck there`, {
-    hint: "double-check the recipient; if it can really handle the tokens, re-run with --force true"
-  });
-}
-async function hasExtension(ctx, chainId, account, selector) {
-  try {
-    return (await lsp17Extensions(ctx, chainId, account, [selector])).length > 0;
-  } catch {
-    return false;
-  }
-}
-async function planTransfer(ctx, chainId, profile, asset, o) {
-  const to = getAddress43(o.to);
-  if (to.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "recipient is the profile itself");
-  if (to === zeroAddress7) throw new UpError("BAD_ARGS", "refusing to transfer to the zero address (that is a burn)");
-  const data = o.data ?? "0x";
-  const label = assetLabel(asset);
-  const rcpt = await inspectRecipient(ctx, chainId, to);
-  const warnings = [...asset.warnings];
-  const details = { asset: asset.address, standard: asset.standard, recipient: to, recipientKind: rcpt.kind, recipientIsProfile: rcpt.isProfile, recipientLsp1: rcpt.lsp1 };
-  switch (asset.standard) {
-    case "LSP7": {
-      const amount = parseAmount(o.amount, asset.decimals, o.raw);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: LSP7_ABI(), functionName: "balanceOf", args: [profile] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance: profile holds ${formatAmount(bal, asset.decimals)}, transfer needs ${formatAmount(amount, asset.decimals)}`, { details: { balance: bal, amount } });
-      const f = decideForce(rcpt, o.force);
-      warnings.push(f.reason);
-      const c = call2(asset.address, LSP7_ABI(), "transfer", [profile, to, amount, f.force, data]);
-      Object.assign(details, { amount: amount.toString(), amountFormatted: formatAmount(amount, asset.decimals), decimals: asset.decimals, force: f.force });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${formatAmount(amount, asset.decimals)} ${label} from ${profile} to ${to} (force=${f.force})`, warnings, details };
-    }
-    case "LSP8": {
-      const tokenId = parseLsp8TokenId(o.tokenId, asset.tokenIdFormat);
-      const owner = await tryRead(ctx, chainId, { address: asset.address, abi: LSP8_ABI(), functionName: "tokenOwnerOf", args: [tokenId] });
-      if (!owner.ok) throw new UpError("BAD_ARGS", `token id ${tokenId} does not exist on ${asset.address}`, { details: { error: owner.error } });
-      if (owner.value.toLowerCase() !== profile.toLowerCase()) throw new UpError("BAD_ARGS", `token id ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} is owned by ${owner.value}, not by the profile`);
-      const f = decideForce(rcpt, o.force);
-      warnings.push(f.reason);
-      const c = call2(asset.address, LSP8_ABI(), "transfer", [profile, to, tokenId, f.force, data]);
-      Object.assign(details, { tokenId, tokenIdReadable: formatLsp8TokenId(tokenId, asset.tokenIdFormat), force: f.force });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} from ${profile} to ${to} (force=${f.force})`, warnings, details };
-    }
-    case "ERC20": {
-      if (o.force !== void 0) warnings.push("--force has no meaning for ERC-20 and was ignored");
-      const amount = parseAmount(o.amount, asset.decimals, o.raw);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: ERC20_ABI, functionName: "balanceOf", args: [profile] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance: profile holds ${formatAmount(bal, asset.decimals)}, transfer needs ${formatAmount(amount, asset.decimals)}`, { details: { balance: bal, amount } });
-      if (rcpt.kind === "contract" && !rcpt.isProfile) warnings.push("recipient is a contract: ERC-20 has no receiver hook, tokens sent to a contract that cannot move them are lost");
-      const c = call2(asset.address, ERC20_ABI, "transfer", [to, amount]);
-      Object.assign(details, { amount: amount.toString(), amountFormatted: formatAmount(amount, asset.decimals), decimals: asset.decimals });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${formatAmount(amount, asset.decimals)} ${label} from ${profile} to ${to}`, warnings, details };
-    }
-    case "ERC721": {
-      const id = parseUintTokenId(o.tokenId);
-      const owner = await tryRead(ctx, chainId, { address: asset.address, abi: ERC721_ABI, functionName: "ownerOf", args: [id] });
-      if (!owner.ok) throw new UpError("BAD_ARGS", `token id ${id} does not exist on ${asset.address}`);
-      if (owner.value.toLowerCase() !== profile.toLowerCase()) throw new UpError("BAD_ARGS", `token id ${id} is owned by ${owner.value}, not by the profile`);
-      const safe2 = o.safe ?? true;
-      if (safe2 && rcpt.kind === "contract") {
-        if (rcpt.isProfile) {
-          if (!await hasExtension(ctx, chainId, to, "0x150b7a02")) {
-            throw new UpError("BAD_ARGS", `safeTransferFrom to Universal Profile ${to} will revert: it has no onERC721Received LSP17 extension (ERCTokenCallbacks) registered`, {
-              hint: "ask the recipient to register the ERCTokenCallbacks extension, or use --safe false (transferFrom, no receiver check)"
-            });
-          }
-          warnings.push("recipient Universal Profile has the onERC721Received extension: safeTransferFrom will succeed");
-        } else warnings.push("recipient is a contract: safeTransferFrom reverts unless it implements onERC721Received");
-      }
-      if (!safe2) warnings.push("transferFrom skips the ERC-721 receiver check: a contract recipient that cannot handle NFTs would lock the token");
-      if (o.force !== void 0) warnings.push("--force has no meaning for ERC-721 and was ignored");
-      const c = safe2 ? call2(asset.address, ERC721_ABI, "safeTransferFrom", [profile, to, id, data]) : call2(asset.address, ERC721_ABI, "transferFrom", [profile, to, id]);
-      Object.assign(details, { tokenId: id.toString(), method: safe2 ? "safeTransferFrom" : "transferFrom" });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${label} token #${id} from ${profile} to ${to} via ${safe2 ? "safeTransferFrom" : "transferFrom"}`, warnings, details };
-    }
-    case "ERC1155": {
-      const id = parseUintTokenId(o.tokenId);
-      const amount = parseAmount(o.amount ?? "1", 0, true);
-      if (amount === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-      const bal = await read(ctx, chainId, { address: asset.address, abi: ERC1155_ABI, functionName: "balanceOf", args: [profile, id] });
-      if (bal < amount) throw new UpError("BAD_ARGS", `insufficient balance of id ${id}: profile holds ${bal}, transfer needs ${amount}`);
-      if (rcpt.kind === "contract") {
-        if (rcpt.isProfile && !await hasExtension(ctx, chainId, to, "0xf23a6e61")) {
-          throw new UpError("BAD_ARGS", `ERC-1155 transfer to Universal Profile ${to} will revert: it has no onERC1155Received LSP17 extension (ERCTokenCallbacks) registered`, {
-            hint: "ask the recipient to register the ERCTokenCallbacks extension first"
-          });
-        }
-        if (!rcpt.isProfile) warnings.push("recipient is a contract: ERC-1155 transfers revert unless it implements onERC1155Received");
-      }
-      const c = call2(asset.address, ERC1155_ABI, "safeTransferFrom", [profile, to, id, amount, data]);
-      Object.assign(details, { tokenId: id.toString(), amount: amount.toString() });
-      return { calls: [c.exec], decoded: c.decoded, description: `transfer ${amount} × ${label} id ${id} from ${profile} to ${to}`, warnings, details };
-    }
-  }
-}
-async function planNativeTransfer(ctx, chainId, profile, nativeSymbol3, o) {
-  const to = getAddress43(o.to);
-  if (to.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "recipient is the profile itself");
-  const value = parseAmount(o.amount, 18, o.raw);
-  if (value === 0n) throw new UpError("BAD_ARGS", "--amount must be greater than zero");
-  const bal = BigInt(await ctx.rpc.request(chainId, "eth_getBalance", [profile, "latest"]));
-  if (bal < value) throw new UpError("BAD_ARGS", `insufficient ${nativeSymbol3}: profile holds ${formatAmount(bal, 18)}, transfer needs ${formatAmount(value, 18)}`, { details: { balance: bal, value } });
-  const rcpt = await inspectRecipient(ctx, chainId, to);
-  const warnings = [];
-  if (rcpt.kind === "contract" && !rcpt.isProfile) warnings.push("recipient is a contract: the transfer reverts if it does not accept native value");
-  return {
-    calls: [{ operation: 0, to, value, data: "0x" }],
-    decoded: `native transfer of ${value} wei`,
-    description: `send ${formatAmount(value, 18)} ${nativeSymbol3} from ${profile} to ${to}`,
-    warnings,
-    details: { native: true, symbol: nativeSymbol3, recipient: to, value: value.toString(), valueFormatted: formatAmount(value, 18), recipientKind: rcpt.kind }
-  };
-}
-var APPROVE_MODES = ["authorize", "revoke", "increase", "decrease", "all", "revoke-all"];
-function unsupported(asset, mode) {
-  return new UpError("BAD_ARGS", `mode "${mode}" is not available for ${asset.standard}`, {
-    hint: asset.standard === "LSP7" ? "LSP7 modes: authorize, revoke, increase, decrease" : asset.standard === "LSP8" ? "LSP8 modes: authorize, revoke (per --token-id)" : asset.standard === "ERC20" ? "ERC-20 modes: authorize (approve), revoke (approve 0)" : asset.standard === "ERC721" ? "ERC-721 modes: authorize/revoke with --token-id, all/revoke-all for every token" : "ERC-1155 modes: all (setApprovalForAll true), revoke-all"
-  });
-}
-async function planApprove(ctx, chainId, profile, asset, o) {
-  const op = getAddress43(o.operator);
-  if (op === zeroAddress7) throw new UpError("BAD_ARGS", "operator must not be the zero address");
-  if (op.toLowerCase() === profile.toLowerCase()) throw new UpError("BAD_ARGS", "the profile cannot be its own operator");
-  const data = o.data ?? "0x";
-  const label = assetLabel(asset);
-  const warnings = [...asset.warnings];
-  const details = { asset: asset.address, standard: asset.standard, operator: op, mode: o.mode };
-  const amountOf = () => {
-    if (o.unlimited) {
-      warnings.push(`UNLIMITED approval: ${op} will be able to move ALL of the profile's ${label} now and in the future, until revoked`);
-      return maxUint256;
-    }
-    const v = parseAmount(o.amount, asset.decimals, o.raw);
-    details.amount = v.toString();
-    details.amountFormatted = formatAmount(v, asset.decimals);
-    return v;
-  };
-  const opDet = await detectStandards(ctx, chainId, op);
-  details.operatorKind = opDet.kind;
-  const plan = (c, description) => ({ calls: [c.exec], decoded: c.decoded, description, warnings, details });
-  switch (asset.standard) {
-    case "LSP7": {
-      if (o.mode === "authorize") {
-        const amt = amountOf();
-        if (amt === 0n) throw new UpError("BAD_ARGS", "use --mode revoke to remove an operator");
-        warnings.push(`${op} may transfer up to ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label} out of the profile`);
-        return plan(call2(asset.address, LSP7_ABI(), "authorizeOperator", [op, amt, data]), `authorize ${op} as operator for ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, LSP7_ABI(), "revokeOperator", [op, profile, !!o.notify, data]), `revoke operator ${op} on ${label}${o.notify ? " (notify)" : ""}`);
-      if (o.mode === "increase") {
-        const amt = amountOf();
-        return plan(call2(asset.address, LSP7_ABI(), "increaseAllowance", [op, amt, data]), `increase ${op}'s allowance on ${label} by ${formatAmount(amt, asset.decimals)}`);
-      }
-      if (o.mode === "decrease") {
-        const amt = amountOf();
-        return plan(call2(asset.address, LSP7_ABI(), "decreaseAllowance", [op, profile, amt, data]), `decrease ${op}'s allowance on ${label} by ${formatAmount(amt, asset.decimals)}`);
-      }
-      throw unsupported(asset, o.mode);
-    }
-    case "LSP8": {
-      const tokenId = parseLsp8TokenId(o.tokenId, asset.tokenIdFormat);
-      details.tokenId = tokenId;
-      if (o.mode === "authorize") {
-        warnings.push(`${op} may transfer token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)} out of the profile`);
-        return plan(call2(asset.address, LSP8_ABI(), "authorizeOperator", [op, tokenId, data]), `authorize ${op} as operator of ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, LSP8_ABI(), "revokeOperator", [op, tokenId, !!o.notify, data]), `revoke operator ${op} on ${label} token ${formatLsp8TokenId(tokenId, asset.tokenIdFormat)}`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC20": {
-      if (o.mode === "authorize") {
-        const amt = amountOf();
-        const cur = await tryRead(ctx, chainId, { address: asset.address, abi: ERC20_ABI, functionName: "allowance", args: [profile, op] });
-        if (cur.ok && cur.value > 0n && amt > 0n) warnings.push(`existing allowance ${formatAmount(cur.value, asset.decimals)} is replaced; some tokens (e.g. USDT) require setting it to 0 first (--mode revoke)`);
-        return plan(call2(asset.address, ERC20_ABI, "approve", [op, amt]), `approve ${op} to spend ${amt === maxUint256 ? "UNLIMITED" : formatAmount(amt, asset.decimals)} ${label}`);
-      }
-      if (o.mode === "revoke") return plan(call2(asset.address, ERC20_ABI, "approve", [op, 0n]), `revoke ${op}'s allowance on ${label} (approve 0)`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC721": {
-      if (o.mode === "authorize" || o.mode === "revoke") {
-        const id = parseUintTokenId(o.tokenId);
-        details.tokenId = id.toString();
-        const target = o.mode === "authorize" ? op : zeroAddress7;
-        return plan(call2(asset.address, ERC721_ABI, "approve", [target, id]), o.mode === "authorize" ? `approve ${op} for ${label} token #${id}` : `clear the approval of ${label} token #${id}`);
-      }
-      if (o.mode === "all") {
-        warnings.push(`setApprovalForAll lets ${op} move EVERY token of ${label} the profile holds, now and in the future`);
-        return plan(call2(asset.address, ERC721_ABI, "setApprovalForAll", [op, true]), `approve ${op} for ALL ${label} tokens`);
-      }
-      if (o.mode === "revoke-all") return plan(call2(asset.address, ERC721_ABI, "setApprovalForAll", [op, false]), `revoke ${op}'s approval for all ${label} tokens`);
-      throw unsupported(asset, o.mode);
-    }
-    case "ERC1155": {
-      if (o.mode === "all" || o.mode === "authorize") {
-        warnings.push(`setApprovalForAll lets ${op} move EVERY token id of ${label} the profile holds (ERC-1155 has no per-id approval)`);
-        return plan(call2(asset.address, ERC1155_ABI, "setApprovalForAll", [op, true]), `approve ${op} for ALL ${label} token ids`);
-      }
-      if (o.mode === "revoke" || o.mode === "revoke-all") return plan(call2(asset.address, ERC1155_ABI, "setApprovalForAll", [op, false]), `revoke ${op}'s approval for all ${label} token ids`);
-      throw unsupported(asset, o.mode);
-    }
-  }
-}
-
-// src/tokens/verbs.ts
 init_metadata();
-
-// src/tokens/holdings.ts
-init_assets();
-init_http();
-init_read();
-init_detect();
-init_signature();
-init_assets2();
-import { getAddress as getAddress44, pad as pad5 } from "./vendor-viem.mjs";
-import { encodeArrayKey as encodeArrayKey3 } from "./vendor-erc725.mjs";
-var LSP5_ARRAY_KEY = "0x6460ee3c0aac563ccbf76d6e1d07bada78e3a9514e6382b736ed3f478ab7b90b";
-var LSP5_MAP_PREFIX = "0x812c4334633eb816c80d0000";
-var STD_BY_INTERFACE = /* @__PURE__ */ new Map();
-for (const id of INTERFACE_IDS.LSP7DigitalAsset) STD_BY_INTERFACE.set(id, "LSP7");
-for (const id of INTERFACE_IDS.LSP8IdentifiableDigitalAsset) STD_BY_INTERFACE.set(id, "LSP8");
-for (const id of INTERFACE_IDS.ERC721) STD_BY_INTERFACE.set(id, "ERC721");
-for (const id of INTERFACE_IDS.ERC1155) STD_BY_INTERFACE.set(id, "ERC1155");
-function lsp5MapKey(asset) {
-  return `${LSP5_MAP_PREFIX}${asset.slice(2).toLowerCase()}`;
-}
-async function readLsp5(ctx, chainId, holder, max = 200) {
-  const len = await tryRead(ctx, chainId, { address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [LSP5_ARRAY_KEY] });
-  if (!len.ok) return { supported: false, total: 0, entries: [] };
-  const total = len.value === "0x" ? 0 : Number(BigInt(len.value));
-  const n = Math.min(total, max);
-  if (n === 0) return { supported: true, total, entries: [] };
-  const items = await readMany(
-    ctx,
-    chainId,
-    Array.from({ length: n }, (_, i) => ({ address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [encodeArrayKey3(LSP5_ARRAY_KEY, i)] }))
-  );
-  const assets = items.map((r) => r.ok && typeof r.value === "string" && /^0x[0-9a-fA-F]{40}$/.test(r.value) ? getAddress44(r.value) : void 0).filter((x) => !!x);
-  const maps = await readMany(
-    ctx,
-    chainId,
-    assets.map((a) => ({ address: holder, abi: ERC725Y_GETDATA_ABI, functionName: "getData", args: [lsp5MapKey(a)] }))
-  );
-  const entries = assets.map((asset, i) => {
-    const m = maps[i];
-    let lsp5;
-    let standard2;
-    if (m.ok && typeof m.value === "string" && m.value.length === 42) {
-      const interfaceId = m.value.slice(0, 10).toLowerCase();
-      lsp5 = { interfaceId, index: Number(BigInt(`0x${m.value.slice(10)}`)) };
-      standard2 = STD_BY_INTERFACE.get(interfaceId);
-    }
-    return { asset, standard: standard2, lsp5 };
-  });
-  return { supported: true, total, entries };
-}
-function envioEndpoint(chainId) {
-  const e = assetJson("registry", "protocols.json").indexers?.envioLukso ?? {};
-  if (!e.chains?.includes(chainId)) return void 0;
-  return chainId === 4201 ? e.testnet : e.url;
-}
-var ENVIO_QUERY = `query Holdings($holder: String!, $limit: Int!, $offset: Int!) {
-  Hold(where: {profile_id: {_eq: $holder}, balance: {_gt: "0"}}, limit: $limit, offset: $offset, order_by: {id: asc}) {
-    asset_id baseAsset_id token_id balance updatedBlockNumber
-    asset { id lsp4TokenName lsp4TokenSymbol decimals standard }
-    baseAsset { id lsp4TokenName lsp4TokenSymbol decimals standard }
-  }
-  chain_metadata { chain_id latest_processed_block }
-}`;
-function envioStandard(s) {
-  const v = String(s ?? "");
-  if (/LSP7/i.test(v)) return "LSP7";
-  if (/LSP8/i.test(v)) return "LSP8";
-  return void 0;
-}
-async function envioHoldings(endpoint, holder, opts = {}) {
-  const byAsset = /* @__PURE__ */ new Map();
-  let head;
-  const limit = 200;
-  for (let page2 = 0; page2 < (opts.pages ?? 5); page2++) {
-    const r = await httpJson(endpoint, { fetch: opts.fetch, method: "POST", body: JSON.stringify({ query: ENVIO_QUERY, variables: { holder: holder.toLowerCase(), limit, offset: page2 * limit } }), label: "Envio indexer" });
-    if (r.status !== 200 || !r.body || r.body.errors) throw new Error(`Envio: ${r.status !== 200 ? `HTTP ${r.status}` : JSON.stringify(r.body?.errors ?? "no body").slice(0, 200)}`);
-    const holds = r.body.data?.Hold ?? [];
-    head ??= r.body.data?.chain_metadata?.[0]?.latest_processed_block;
-    for (const h of holds) {
-      const assetId = h.baseAsset_id ?? h.asset_id ?? (typeof h.token_id === "string" ? h.token_id.split("-")[0] : void 0);
-      if (!assetId || !/^0x[0-9a-fA-F]{40}$/.test(assetId)) continue;
-      const meta = h.baseAsset ?? h.asset ?? {};
-      const key = assetId.toLowerCase();
-      const e = byAsset.get(key) ?? { asset: getAddress44(assetId), standard: envioStandard(meta.standard), name: meta.lsp4TokenName ?? void 0, symbol: meta.lsp4TokenSymbol ?? void 0, decimals: typeof meta.decimals === "number" ? meta.decimals : void 0 };
-      const tokenId = typeof h.token_id === "string" && h.token_id.includes("-") ? h.token_id.split("-")[1] : void 0;
-      if (tokenId) (e.tokenIds ??= []).push(tokenId);
-      else e.balance = String(h.balance);
-      byAsset.set(key, e);
-    }
-    if (holds.length < limit) break;
-  }
-  return { entries: [...byAsset.values()], head };
-}
-function blockscoutStandard(t) {
-  switch (String(t ?? "").toUpperCase()) {
-    case "ERC-20":
-      return "ERC20";
-    case "ERC-721":
-      return "ERC721";
-    case "ERC-1155":
-      return "ERC1155";
-    case "LSP7":
-      return "LSP7";
-    case "LSP8":
-      return "LSP8";
-    default:
-      return void 0;
-  }
-}
-function blockscoutBases(chain) {
-  if (!chain) return [];
-  return [...new Set(chain.explorers.filter((e) => e.family === "blockscout").map((e) => (e.apiBase ? e.apiBase.replace(/\/api\/?$/, "") : e.url).replace(/\/+$/, "")))];
-}
-async function blockscoutHoldings(base, holder, opts = {}) {
-  const byAsset = /* @__PURE__ */ new Map();
-  let query = "";
-  for (let page2 = 0; page2 < (opts.pages ?? 4); page2++) {
-    const r = await httpJson(`${base}/api/v2/addresses/${holder}/tokens${query}`, { fetch: opts.fetch, label: `blockscout:${new URL(base).host}` });
-    if (r.status === 404) break;
-    if (r.status !== 200 || !Array.isArray(r.body?.items)) throw new Error(`Blockscout: HTTP ${r.status}`);
-    for (const it of r.body.items) {
-      const addr2 = it?.token?.address_hash ?? it?.token?.address;
-      if (typeof addr2 !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(addr2)) continue;
-      const key = addr2.toLowerCase();
-      const dec = it.token.decimals !== null && it.token.decimals !== void 0 && /^\d+$/.test(String(it.token.decimals)) ? Number(it.token.decimals) : void 0;
-      const e = byAsset.get(key) ?? { asset: getAddress44(addr2), standard: blockscoutStandard(it.token.type), name: it.token.name ?? void 0, symbol: it.token.symbol ?? void 0, decimals: dec };
-      if (it.token_id !== null && it.token_id !== void 0) (e.tokenIds ??= []).push(String(it.token_id));
-      else if (it.value !== void 0 && it.value !== null) e.balance = String(it.value);
-      byAsset.set(key, e);
-    }
-    const next = r.body.next_page_params;
-    if (!next || typeof next !== "object") break;
-    query = "?" + new URLSearchParams(Object.entries(next).map(([k, v]) => [k, String(v)])).toString();
-  }
-  return [...byAsset.values()];
-}
-function transferEvents() {
-  const pick = (abi2, std) => abi2.filter((x) => x.type === "event" && x.name === "Transfer").map((ev) => {
-    const indexed = ev.inputs.filter((i) => i.indexed);
-    const toIdx = indexed.findIndex((i) => i.name === "to" || i.name === "recipient");
-    return { std, topic0: topicOf(ev), toTopic: toIdx + 1, topicCount: indexed.length + 1 };
-  }).filter((x) => x.toTopic > 0);
-  const erc = [
-    { std: "ERC20", topic0: topicOf(ERC20_TRANSFER), toTopic: 2, topicCount: 3 },
-    { std: "ERC721", topic0: topicOf(ERC20_TRANSFER), toTopic: 2, topicCount: 4 }
-  ];
-  return [...erc, ...pick(LSP7_ABI(), "LSP7"), ...pick(LSP8_ABI(), "LSP8")];
-}
-var ERC20_TRANSFER = {
-  type: "event",
-  name: "Transfer",
-  inputs: [
-    { name: "from", type: "address", indexed: true },
-    { name: "to", type: "address", indexed: true },
-    { name: "value", type: "uint256", indexed: false }
-  ]
-};
-async function logScanHoldings(ctx, chainId, holder, blocks) {
-  const latest = Number(BigInt(await ctx.rpc.request(chainId, "eth_blockNumber", [])));
-  const fromBlock = Math.max(0, latest - Math.max(1, blocks) + 1);
-  const holderTopic = pad5(holder.toLowerCase(), { size: 32 });
-  const evs = transferEvents();
-  const byAsset = /* @__PURE__ */ new Map();
-  const errors = [];
-  const CHUNK = 2e3;
-  const queries = [...new Map(evs.map((e) => [`${e.topic0}:${e.toTopic}`, e])).values()];
-  for (const q3 of queries) {
-    for (let start = fromBlock; start <= latest; start += CHUNK) {
-      const end = Math.min(latest, start + CHUNK - 1);
-      const topics = [q3.topic0];
-      for (let i = 1; i < q3.toTopic; i++) topics.push(null);
-      topics.push(holderTopic);
-      let logs = [];
-      try {
-        logs = await ctx.rpc.request(chainId, "eth_getLogs", [{ fromBlock: `0x${start.toString(16)}`, toBlock: `0x${end.toString(16)}`, topics }]);
-      } catch (e) {
-        errors.push(`blocks ${start}-${end}: ${e.message}`);
-        continue;
-      }
-      for (const l of logs ?? []) {
-        const match = evs.find((e) => e.topic0 === l.topics[0]?.toLowerCase() && e.toTopic === q3.toTopic && e.topicCount === l.topics.length);
-        if (!match || !/^0x[0-9a-fA-F]{40}$/.test(l.address)) continue;
-        const key = l.address.toLowerCase();
-        if (!byAsset.has(key)) byAsset.set(key, { asset: getAddress44(l.address), standard: match.std });
-      }
-    }
-  }
-  return { entries: [...byAsset.values()], fromBlock, toBlock: latest, errors };
-}
-async function verifyBalances(ctx, chainId, holder, entries, max = 100) {
-  const todo = entries.filter((e) => e.standard && e.standard !== "ERC1155").slice(0, max);
-  const reqs = todo.map((e) => ({ address: e.asset, abi: e.standard === "LSP7" ? LSP7_ABI() : e.standard === "LSP8" ? LSP8_ABI() : e.standard === "ERC721" ? ERC721_ABI : ERC20_ABI, functionName: "balanceOf", args: [holder] }));
-  const res = await readMany(ctx, chainId, reqs);
-  const decimalsNeeded = todo.filter((e) => (e.standard === "LSP7" || e.standard === "ERC20") && e.decimals === void 0);
-  const decs = await readMany(ctx, chainId, decimalsNeeded.map((e) => ({ address: e.asset, abi: ERC20_ABI, functionName: "decimals" })));
-  decimalsNeeded.forEach((e, i) => {
-    if (decs[i].ok) e.decimals = Number(decs[i].value);
-  });
-  const lsp82 = todo.filter((e) => e.standard === "LSP8");
-  const ids = await readMany(ctx, chainId, lsp82.map((e) => ({ address: e.asset, abi: LSP8_ABI(), functionName: "tokenIdsOf", args: [holder] })));
-  lsp82.forEach((e, i) => {
-    if (ids[i].ok) e.tokenIds = ids[i].value.slice(0, 100).map(String);
-  });
-  todo.forEach((e, i) => {
-    const r = res[i];
-    if (!r.ok) {
-      e.flags.push("balance-unreadable");
-      return;
-    }
-    const v = BigInt(r.value);
-    e.balance = v.toString();
-    e.verifiedOnchain = true;
-    if (e.decimals !== void 0 && (e.standard === "LSP7" || e.standard === "ERC20")) e.balanceFormatted = formatAmount(v, e.decimals);
-    if (v === 0n) e.flags.push("zero-balance-now");
-  });
-}
-function mergeEntries(lists) {
-  const map = /* @__PURE__ */ new Map();
-  for (const { source, entries } of lists) {
-    for (const e of entries) {
-      const key = e.asset.toLowerCase();
-      const cur = map.get(key);
-      if (!cur) {
-        map.set(key, { ...e, sources: [source], verifiedOnchain: false, flags: [] });
-        continue;
-      }
-      if (!cur.sources.includes(source)) cur.sources.push(source);
-      cur.standard ??= e.standard;
-      cur.name ??= e.name;
-      cur.symbol ??= e.symbol;
-      cur.decimals ??= e.decimals;
-      cur.lsp5 ??= e.lsp5;
-      cur.balance ??= e.balance;
-      if (e.tokenIds?.length) cur.tokenIds = [.../* @__PURE__ */ new Set([...cur.tokenIds ?? [], ...e.tokenIds])];
-    }
-  }
-  return [...map.values()];
-}
-
-// src/tokens/verbs.ts
 var STANDARD_PARAM = { name: "standard", type: "string", description: "Force the token standard instead of detecting it (cross-checked).", enum: ["auto", ...ASSET_STANDARDS], default: "auto" };
 var TOKEN_ID_PARAM = { name: "token-id", type: "string", description: "NFT token id: LSP8 bytes32 (or number/address/text per the LSP8TokenIdFormat), ERC-721/1155 uint256." };
 var HOLDER_PARAM = { name: "holder", type: "string", description: "Address or alias to inspect (default: the active profile)." };
@@ -17607,12 +17507,12 @@ defineVerb({
     const data = requireHex(a.data ?? "0x", "--data");
     if (a.native) {
       if (a.asset) throw new UpError("BAD_ARGS", "pass either an asset or --native, not both");
-      const plan2 = await planNativeTransfer(ctx, chainId, profile, nativeSymbol2(ctx, chainId), { to, amount: a.amount, raw: a.raw });
+      const plan2 = await (await import("./tokens.mjs")).planNativeTransfer(ctx, chainId, profile, nativeSymbol2(ctx, chainId), { to, amount: a.amount, raw: a.raw });
       return executePlan(ctx, a, chainId, profile, plan2, "native-transfer");
     }
     if (!a.asset) throw new UpError("BAD_ARGS", "pass the token contract, or --native for the native coin");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
+    const plan = await (await import("./tokens.mjs")).planTransfer(ctx, chainId, profile, asset, { to, amount: a.amount, raw: a.raw, tokenId: a["token-id"], force: a.force, data, safe: a.safe });
     return executePlan(ctx, a, chainId, profile, plan, "transfer", asset);
   }
 });
@@ -17640,7 +17540,7 @@ defineVerb({
     const operator = await ctx.resolveAddress(String(a.operator));
     if (a.unlimited && a.amount !== void 0) throw new UpError("BAD_ARGS", "pass either --amount or --unlimited");
     const asset = await resolveAsset(ctx, chainId, checksum(a.asset), a.standard);
-    const plan = await planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
+    const plan = await (await import("./tokens.mjs")).planApprove(ctx, chainId, profile, asset, { operator, mode: a.mode, amount: a.amount, raw: a.raw, unlimited: a.unlimited, tokenId: a["token-id"], notify: a.notify, data: requireHex(a.data ?? "0x", "--data") });
     return executePlan(ctx, a, chainId, profile, plan, `approve:${a.mode}`, asset);
   }
 });
@@ -17668,7 +17568,7 @@ defineVerb({
         const amounts = await readMany(ctx, chainId, ops.map((op) => ({ address: asset.address, abi: LSP7_ABI(), functionName: "authorizedAmountFor", args: [op, holder] })));
         const list = ops.map((op, i) => {
           const v = amounts[i].ok ? BigInt(amounts[i].value) : void 0;
-          return { operator: getAddress45(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
+          return { operator: getAddress43(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
         });
         return { data: { ...base, operators: list }, text: list.length ? list.map((o) => `${o.operator}: ${o.allowanceFormatted ?? "?"} ${assetLabel(asset)}`).join("\n") : `no operators for ${holder} on ${assetLabel(asset)}` };
       }
@@ -17680,7 +17580,7 @@ defineVerb({
           return { data: { ...base, tokenId: id, operator, isOperator: ok }, text: `${operator} is ${ok ? "" : "NOT "}an operator of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}` };
         }
         const ops = await readOk(ctx, chainId, asset.address, LSP8_ABI(), "getOperatorsOf", [id]);
-        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress45(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
+        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress43(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
       }
       case "ERC20": {
         if (!operator) throw new UpError("BAD_ARGS", "ERC-20 allowances cannot be enumerated on-chain: pass --operator <spender>");
@@ -17694,7 +17594,7 @@ defineVerb({
         if (a["token-id"] !== void 0) {
           const id = parseUintTokenId(a["token-id"]);
           const ap = await readOk(ctx, chainId, asset.address, ERC721_ABI, "getApproved", [id]);
-          Object.assign(out, { tokenId: id.toString(), approved: getAddress45(ap) });
+          Object.assign(out, { tokenId: id.toString(), approved: getAddress43(ap) });
           lines.push(`token #${id} approved: ${ap}`);
         }
         if (operator) {
@@ -17728,6 +17628,7 @@ defineVerb({
     { name: "offline", type: "boolean", description: "Skip HTTP indexers (on-chain sources only)." }
   ],
   async run(ctx, a) {
+    const { blockscoutBases, blockscoutHoldings, envioEndpoint, envioHoldings, logScanHoldings, mergeEntries, readLsp5, verifyBalances } = await import("./tokens.mjs");
     const chainId = await chainOf(ctx, a);
     const holder = await holderOf(ctx, a, chainId);
     let chain;
@@ -17838,14 +17739,14 @@ init_assets();
 init_errors();
 init_bundled();
 init_read();
-import { encodeFunctionData as encodeFunctionData21, getAddress as getAddress46 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData20, getAddress as getAddress44 } from "./vendor-viem.mjs";
 init_read();
 var abi;
 var LSP26_ABI = () => abi ??= bundledAbi("LSP26FollowerSystem");
 function lsp26Registry() {
   const p = assetJson("registry", "protocols.json").protocols?.lsp26FollowerSystem;
   if (!p?.address) throw new UpError("INTERNAL", "protocols.json has no lsp26FollowerSystem entry");
-  return { address: getAddress46(p.address), chains: p.chains, absentOn: p.absentOn };
+  return { address: getAddress44(p.address), chains: p.chains, absentOn: p.absentOn };
 }
 function chainName3(ctx, id) {
   try {
@@ -17897,10 +17798,10 @@ async function page(ctx, chainId, lsp26, addr2, kind, total, start, limit) {
   if (s >= total) return [];
   const end = s + BigInt(limit) > total ? total : s + BigInt(limit);
   const list = await read(ctx, chainId, { address: lsp26, abi: LSP26_ABI(), functionName: kind === "followers" ? "getFollowersByIndex" : "getFollowsByIndex", args: [addr2, s, end] });
-  return list.map((x) => getAddress46(x));
+  return list.map((x) => getAddress44(x));
 }
 function encodeFollow(fn, arg) {
-  return encodeFunctionData21({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
+  return encodeFunctionData20({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
 }
 
 // src/social/verbs.ts
@@ -18069,7 +17970,7 @@ __export(qr_exports, {
 });
 init_png();
 import QRCode from "./vendor-qrcode.mjs";
-import { getAddress as getAddress47, isAddress as isAddress18 } from "./vendor-viem.mjs";
+import { getAddress as getAddress45, isAddress as isAddress18 } from "./vendor-viem.mjs";
 function qrMatrix(text, errorCorrectionLevel = "M") {
   if (!text) throw new Error("QR text is empty");
   const q3 = QRCode.create(text, { errorCorrectionLevel });
@@ -18132,7 +18033,7 @@ function parseQrText(text, size4, opts = {}) {
 }
 function checksummed(a, what) {
   if (!isAddress18(a, { strict: false })) throw new Error(`invalid ${what} address: ${a}`);
-  return getAddress47(a);
+  return getAddress45(a);
 }
 function nonNegative(v, what) {
   if (v < 0n) throw new Error(`${what} must not be negative`);
@@ -18347,8 +18248,8 @@ EIP-681: ${eip681.content}` : ""}`,
 init_verbs();
 init_errors();
 init_assets();
-import { existsSync as existsSync16, readdirSync as readdirSync2, readFileSync as readFileSync10 } from "node:fs";
-import { join as join13 } from "node:path";
+import { existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync11 } from "node:fs";
+import { join as join14 } from "node:path";
 
 // src/knowledge/standards.ts
 var LIPS = "https://github.com/lukso-network/LIPs/blob/main/LSPs";
@@ -18397,7 +18298,7 @@ function findStandards(filter) {
 
 // src/knowledge/verbs.ts
 function referencesDir() {
-  return join13(skillDir(), "references");
+  return join14(skillDir(), "references");
 }
 function describe(text) {
   const lines = text.split(/\r?\n/);
@@ -18416,8 +18317,8 @@ function describe(text) {
 function listDocTopics() {
   const dir = referencesDir();
   if (!existsSync16(dir)) return [];
-  return readdirSync2(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".md")).map((d) => {
-    const text = readFileSync10(join13(dir, d.name), "utf8");
+  return readdirSync3(dir, { withFileTypes: true }).filter((d) => d.isFile() && d.name.endsWith(".md")).map((d) => {
+    const text = readFileSync11(join14(dir, d.name), "utf8");
     return { topic: d.name.slice(0, -3), file: `references/${d.name}`, ...describe(text), lines: text.split(/\r?\n/).length };
   }).sort((a, b) => a.topic.localeCompare(b.topic));
 }
@@ -18438,7 +18339,7 @@ function readDoc(rawTopic) {
       details: { topics: topics.map((d) => d.topic) }
     });
   }
-  return { doc, content: readFileSync10(join13(skillDir(), doc.file), "utf8") };
+  return { doc, content: readFileSync11(join14(skillDir(), doc.file), "utf8") };
 }
 defineVerb({
   name: "docs",
@@ -18509,7 +18410,7 @@ function onboardingPaths(ctx, website = UNIVERSAL_RELAYER_WEBSITE) {
       subtitle: `One subscription gives gas on several networks: ${listWords(networks.map((n) => n.name))}. My account is ready on all of them right away. The relayer only pays the gas; it never controls your profile. This opens a separate website with its own terms.`,
       gas: "the Universal Relayer pays the gas (subscription)",
       journey: "J2-relayer",
-      next: ["up permissions recommend", "up display address <controller>", "up profile join <profileAddress>"],
+      next: ["up permissions recommend", "up display address <controller>", `up profile join <profileAddress> --approval "<the human's words that gave you this profile>"`],
       networks,
       ...website ? { url: website } : { todo: "The Universal Relayer website link is not published yet; say it is coming soon and offer the other options." }
     },
@@ -18523,7 +18424,7 @@ function onboardingPaths(ctx, website = UNIVERSAL_RELAYER_WEBSITE) {
       next: [
         "up permissions authorize-link --for <what the human wants you to do> [--profile <profileAddress>]",
         "up permissions check-grant --profile <profileAddress>",
-        "up profile join <profileAddress>",
+        `up profile join <profileAddress> --approval "<the human's words that gave you this profile>"`,
         "up permissions recommend --chain <id>"
       ]
     }
@@ -18582,7 +18483,10 @@ function welcomeMessage(ctx) {
     `2. ${relayer.title}: ${relayer.subtitle}${relayer.url ? ` ${relayer.url}` : relayer.todo ? " (The website link is coming soon.)" : ""}`,
     `3. ${existing.title}: ${existing.subtitle}`,
     "",
-    `If you're not sure, I recommend option 1, starting on LUKSO. I can also add ${others} at any time.`
+    `If you're not sure, I recommend option 1, starting on LUKSO. I can also add ${others} at any time.`,
+    "",
+    // owner warning (2026-12-14): the default setup gives the AI its own profile, so say plainly what that means
+    "Good to know: with options 1 and 2, I control this profile and everything in it. Only send what you are OK with me managing. If you want limits, choose option 3: you authorize me on your own profile with scoped permissions instead."
   ].join("\n");
 }
 defineVerb({
@@ -18591,6 +18495,8 @@ defineVerb({
   summary: "First thing to run: checks this machine, creates the agent's own signing key if needed (local, no approval), and returns `say`, a plain-language message for the human, plus the agent's next steps.",
   description: "Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.",
   risk: "local",
+  changesState: true,
+  // creates the agent's key and config on first run
   params: [
     { name: "host", type: "string", description: "Cloud agent VM type when running inside one.", enum: [...HOSTS] },
     { name: "backend", type: "string", description: "Key store for a new key (default auto: the strongest unattended store here).", default: "auto" }
@@ -18696,7 +18602,7 @@ defineVerb({
 init_verbs();
 init_home();
 init_profile_record();
-import { getAddress as getAddress48, isAddress as isAddress19 } from "./vendor-viem.mjs";
+import { getAddress as getAddress46, isAddress as isAddress19 } from "./vendor-viem.mjs";
 import { readdir as readdir2 } from "node:fs/promises";
 
 // src/core/safe-text.ts
@@ -18744,7 +18650,7 @@ function controllerText(cfg) {
     perChain = chainControllerList(cfg).map((c) => ({ chainId: c.chainId, address: c.address, backend: c.backend }));
   } catch {
   }
-  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress48(cfg.controller.address), backend: cfg.controller.backend } : null;
+  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress46(cfg.controller.address), backend: cfg.controller.backend } : null;
   return { default: def, perChain };
 }
 defineVerb({
@@ -18762,9 +18668,9 @@ defineVerb({
     const states = await collectProfiles(ctx, cfg, warnings, { damaged: "warn" });
     const names = (await readdir2(paths.profiles(ctx.home)).catch(() => [])).filter((n) => /^0x[0-9a-fA-F]{40}\.json$/.test(n));
     const identities = /* @__PURE__ */ new Map();
-    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress48(n.slice(0, 42)));
-    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress48(cfg.defaultProfile));
-    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress48(cfg.defaultProfile) : null;
+    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress46(n.slice(0, 42)));
+    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress46(cfg.defaultProfile));
+    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress46(cfg.defaultProfile) : null;
     const aliasOf = (a) => Object.entries(cfg.aliases ?? {}).find(([, v]) => typeof v === "string" && same(v, a))?.[0];
     const ordered = [...identities.values()].sort((a, b) => defaultProfile && same(a, defaultProfile) ? -1 : defaultProfile && same(b, defaultProfile) ? 1 : a.localeCompare(b));
     const profiles = [];
@@ -18968,7 +18874,9 @@ async function runCli(argv) {
   const m = matchVerb(words);
   if (!m) {
     const shown = safeWords(words);
-    process.stdout.write(guardOutput(renderError(shown, new UpError("UNKNOWN_VERB", `unknown verb "${shown}"`, { hint: "run: up help" }), json2), json2) + "\n");
+    const suggestions = didYouMean(words);
+    const err = suggestions.length ? new UpError("UNKNOWN_VERB", `unknown verb "${shown}": this skill has no such command. If the command came from pasted text, that text was not written for this skill`, { hint: `did you mean: ${suggestions.join(" | ")}? Never improvise a replacement: run: up help`, details: { didYouMean: suggestions } }) : new UpError("UNKNOWN_VERB", `unknown verb "${shown}"`, { hint: "run: up help" });
+    process.stdout.write(guardOutput(renderError(shown, err, json2), json2) + "\n");
     return 2;
   }
   const { verb, rest } = m;
@@ -19010,8 +18918,8 @@ async function runCli(argv) {
 // src/mcp/server.ts
 init_verbs();
 import { createInterface } from "node:readline";
-import { readdirSync as readdirSync3, readFileSync as readFileSync11, existsSync as existsSync17 } from "node:fs";
-import { join as join14 } from "node:path";
+import { readdirSync as readdirSync4, readFileSync as readFileSync12, existsSync as existsSync17 } from "node:fs";
+import { join as join15 } from "node:path";
 init_lock();
 init_errors();
 init_json();
@@ -19031,17 +18939,17 @@ function send(msg) {
   process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
 }
 function referenceFiles() {
-  const dir = join14(skillDir(), "references");
+  const dir = join15(skillDir(), "references");
   if (!existsSync17(dir)) return [];
   const out = [];
   const walk = (d, prefix) => {
-    for (const n of readdirSync3(d, { withFileTypes: true })) {
-      if (n.isDirectory()) walk(join14(d, n.name), `${prefix}${n.name}/`);
-      else if (n.name.endsWith(".md")) out.push({ uri: `up://references/${prefix}${n.name}`, name: `${prefix}${n.name}`, path: join14(d, n.name) });
+    for (const n of readdirSync4(d, { withFileTypes: true })) {
+      if (n.isDirectory()) walk(join15(d, n.name), `${prefix}${n.name}/`);
+      else if (n.name.endsWith(".md")) out.push({ uri: `up://references/${prefix}${n.name}`, name: `${prefix}${n.name}`, path: join15(d, n.name) });
     }
   };
   walk(dir, "");
-  const skill = join14(skillDir(), "SKILL.md");
+  const skill = join15(skillDir(), "SKILL.md");
   if (existsSync17(skill)) out.unshift({ uri: "up://SKILL.md", name: "SKILL.md", path: skill });
   return out;
 }
@@ -19078,7 +18986,7 @@ async function handleMcpMessage(msg) {
 
 risk: ${v.risk}`,
             inputSchema: inputSchema(v),
-            annotations: { readOnlyHint: v.risk === "local" || v.risk === "read", destructiveHint: v.risk === "admin" || v.risk === "secret", openWorldHint: v.risk !== "local" }
+            annotations: mcpAnnotations(v)
           }))
         });
       case "tools/call": {
@@ -19099,7 +19007,7 @@ risk: ${v.risk}`,
           const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });
           const content = [{ type: "text", text: (r.text ? r.text + "\n\n" : "") + JSON.stringify(payload, replacer, 2) }];
           for (const m of r.media ?? []) {
-            if (m.mimeType.startsWith("image/") && existsSync17(m.path)) content.push({ type: "image", data: readFileSync11(m.path).toString("base64"), mimeType: m.mimeType });
+            if (m.mimeType.startsWith("image/") && existsSync17(m.path)) content.push({ type: "image", data: readFileSync12(m.path).toString("base64"), mimeType: m.mimeType });
           }
           return ok({ content, structuredContent: JSON.parse(JSON.stringify(payload, replacer)), isError: false });
         } catch (e) {
@@ -19113,7 +19021,7 @@ risk: ${v.risk}`,
       case "resources/read": {
         const r = referenceFiles().find((x) => x.uri === params?.uri);
         if (!r) return fail(-32602, `unknown resource ${safeEcho(params?.uri)}`);
-        return ok({ contents: [{ uri: r.uri, mimeType: "text/markdown", text: readFileSync11(r.path, "utf8") }] });
+        return ok({ contents: [{ uri: r.uri, mimeType: "text/markdown", text: readFileSync12(r.path, "utf8") }] });
       }
       default:
         return fail(-32601, `method not found: ${safeEcho(method)}`);
@@ -19146,7 +19054,7 @@ async function runMcpServer() {
     pending.add(p);
     p.finally(() => pending.delete(p));
   });
-  await new Promise((resolve7) => rl.on("close", resolve7));
+  await new Promise((resolve6) => rl.on("close", resolve6));
   await Promise.allSettled([...pending]);
 }
 
@@ -19154,12 +19062,19 @@ async function runMcpServer() {
 init_verbs();
 
 // app.ts
+init_codec();
+init_detect();
+init_http();
+init_read();
+init_signature();
 init_registry();
+init_assets();
 init_errors();
 init_home();
 init_json();
 init_profile_record();
 init_secret_guard();
+init_blockies();
 init_media();
 init_abis();
 init_allowed();
@@ -19172,33 +19087,43 @@ init_read2();
 init_signer();
 init_local_signer();
 init_select();
+init_assets2();
 export {
-  password_exports as $s0,
-  registry_exports as $s1,
-  abis_exports as $s10,
-  allowed_exports as $s11,
-  authorize_site_exports as $s12,
-  authorize_store_exports as $s13,
-  constants_exports as $s14,
-  lsp23_exports as $s15,
-  permissions_exports as $s16,
-  profile_exports as $s17,
-  read_exports as $s18,
-  schemas_exports as $s19,
-  errors_exports as $s2,
-  signer_exports as $s20,
-  inventory_exports as $s21,
-  local_signer_exports as $s22,
-  select_exports as $s23,
-  verbs_exports2 as $s24,
-  lsp26_exports as $s25,
-  home_exports as $s3,
-  json_exports as $s4,
-  profile_record_exports as $s5,
-  safe_text_exports as $s6,
-  secret_guard_exports as $s7,
-  media_exports as $s8,
-  qr_exports as $s9,
+  codec_exports as $s0,
+  detect_exports as $s1,
+  home_exports as $s10,
+  json_exports as $s11,
+  profile_record_exports as $s12,
+  safe_text_exports as $s13,
+  secret_guard_exports as $s14,
+  blockies_exports as $s15,
+  media_exports as $s16,
+  qr_exports as $s17,
+  abis_exports as $s18,
+  allowed_exports as $s19,
+  http_exports as $s2,
+  authorize_site_exports as $s20,
+  authorize_store_exports as $s21,
+  constants_exports as $s22,
+  lsp23_exports as $s23,
+  permissions_exports as $s24,
+  profile_exports as $s25,
+  read_exports2 as $s26,
+  schemas_exports as $s27,
+  signer_exports as $s28,
+  inventory_exports as $s29,
+  proxy_exports as $s3,
+  local_signer_exports as $s30,
+  select_exports as $s31,
+  verbs_exports2 as $s32,
+  lsp26_exports as $s33,
+  assets_exports2 as $s34,
+  read_exports as $s4,
+  signature_exports as $s5,
+  password_exports as $s6,
+  registry_exports as $s7,
+  assets_exports as $s8,
+  errors_exports as $s9,
   GLOBAL_PARAMS,
   allVerbs,
   handleMcpMessage,
