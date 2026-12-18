@@ -260,7 +260,7 @@ const READ_ONLY = new Set([
 // State-changing verbs that neither send nor sign nor change control, keys or trusted endpoints (readOnlyHint false, destructiveHint false).
 const WRITES_NOT_DESTRUCTIVE = new Set(["account manifest export", "backup list", "chains add", "chains refresh", "chains rpc find", "nonce channel create", "permissions authorize-link", "profile join", "start"]);
 // Everything else sends, signs, changes control, touches keys or changes trusted endpoints (destructiveHint true).
-const SENDS_OR_SIGNS = ["exec send", "exec batch", "exec relay", "exec userop", "relayer execute", "contract call", "token transfer", "token approve", "sign message", "sign typed-data", "relayer quota", "follow", "unfollow", "account deploy"];
+const SENDS_OR_SIGNS = ["exec send", "exec batch", "exec relay", "exec userop", "relayer execute", "contract call", "token transfer", "token approve", "sign message", "sign typed-data", "x402 pay", "relayer quota", "follow", "unfollow", "account deploy"];
 const TRUST_CONFIG = ["relayer add", "relayer remove", "chains rpc set", "bundler set", "config set"];
 
 describe("SKILL-14: MCP tool hints", () => {

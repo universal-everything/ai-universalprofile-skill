@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s9, $s10, $s11, $s12, $s13, $s14, $s18, $s22, $s23, $s24, $s25, $s26, $s28, $s29, $s30, $s31, $s32 } from "./app.mjs";
+// Built from source fingerprint 7ac70bb3a677 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s9, $s10, $s11, $s12, $s13, $s14, $s18, $s22, $s23, $s25, $s26, $s27, $s30, $s31, $s32, $s33, $s34 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -45,7 +45,7 @@ function assertNoKeyMaterial(what, value) {
 
 // src/backup/run.ts
 const { safeFileText: safeFileText3 } = $s13;
-const { chooseBackend, internalBackend: internalBackend3 } = $s28;
+const { chooseBackend, internalBackend: internalBackend3 } = $s30;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
@@ -53,12 +53,12 @@ import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-vie
 const { UpError: UpError5 } = $s9;
 const { paths: paths2 } = $s10;
 const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s12;
-const { hasCode } = $s26;
+const { hasCode } = $s27;
 const { planFactory, verifyManifest: verifyManifest2 } = $s23;
-const { readControllers } = $s25;
-const { internalBackend } = $s28;
-const { chainControllerList, controllerFor } = $s31;
-const { keptKeys } = $s32;
+const { readControllers } = $s26;
+const { internalBackend } = $s30;
+const { chainControllerList, controllerFor } = $s33;
+const { keptKeys } = $s34;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
@@ -72,7 +72,7 @@ import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:cryp
 import { getAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s9;
 const { registerSecret } = $s14;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s30;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s32;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -415,7 +415,7 @@ const { LSP: LSP2 } = $s7;
 const { LSP23_ABI } = $s18;
 const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s22;
 const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s23;
-const { decodePermissions } = $s24;
+const { decodePermissions } = $s25;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -559,7 +559,7 @@ const { UpError: UpError4 } = $s9;
 const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s10;
 const { assertNotKeyMaterialPath } = $s14;
 const { looksLikeKey: looksLikeKey2 } = $s13;
-const { writeNewFileExclusive } = $s32;
+const { writeNewFileExclusive } = $s34;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -870,12 +870,12 @@ const { updateProfileRecord } = $s12;
 const { containsSecret: containsSecret2 } = $s14;
 const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s13;
 const { verifyManifest: verifyManifest3 } = $s23;
-const { readControllerPermissions } = $s25;
-const { hasCode: hasCode2 } = $s26;
-const { internalBackend: internalBackend2 } = $s28;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s32;
-const { readInventory } = $s29;
-const { chainControllerList: chainControllerList2 } = $s31;
+const { readControllerPermissions } = $s26;
+const { hasCode: hasCode2 } = $s27;
+const { internalBackend: internalBackend2 } = $s30;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s34;
+const { readInventory } = $s31;
+const { chainControllerList: chainControllerList2 } = $s33;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }

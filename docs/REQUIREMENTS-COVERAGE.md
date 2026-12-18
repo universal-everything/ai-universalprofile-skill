@@ -11,7 +11,7 @@ Maps every requirement of the task definition (Obsidian note *Universal Profile 
 | A3 | Generic skill any agent can install | standard Agent Skill folder, CLI + MCP from one verb registry | `build/verify-skill.mjs`, `skills-ref validate`, `e2e/bundle.test.ts` |
 | A4 | Compatible with the skills catalogues | resolved: ClawHub, Agensi, SkillsMP, SkillsLLM — packaging rules enforced; listing is phase P9 | `build/verify-skill.mjs` (text-only, ≤ 1 MiB/file, ≤ 256 files, unminified) |
 | A5 | Works specifically with Dot, Muse, OpenClaw | OpenClaw verified install paths; dots/Muse in-VM path | `references/platforms.md`; `main` branch is the skill with SKILL.md at the repository root (required by OpenClaw Git installs and `npx skills add`), published from `source` by `build/publish-main.mjs` (also run by `.github/workflows/release.yml`) |
-| A6 | All ways to interact with a UP / ERC725 account | 117 verbs; generic `exec send`/`contract call` reach every function | `unit/coverage/functions.test.ts` (every LSP selector classified, every verb-bound function implemented) |
+| A6 | All ways to interact with a UP / ERC725 account | 118 verbs; generic `exec send`/`contract call` reach every function | `unit/coverage/functions.test.ts` (every LSP selector classified, every verb-bound function implemented) |
 | A7 | Understand LSP6, LSP0, URD, basics | `src/lsp/*`, `account info`, `permissions *`, `account urd set` | `chain/account.test.ts`, `chain/permissions.test.ts`, `references/permissions.md` |
 | A8 | Execute directly via KM and/or LSP0 | transports `km`, `lsp0` | `chain/exec-transports.test.ts`, `e2e/bundle.test.ts` |
 | A9 | executeRelayCall for the relayer subscription | transport `relay`, `exec relay`, LSP25 signing | `chain/relay.test.ts`, `unit/lsp/lsp25.test.ts` |
@@ -47,7 +47,7 @@ Maps every requirement of the task definition (Obsidian note *Universal Profile 
 | B6 | Token ownership on all networks | `token list` (LSP5, Envio, Blockscout, log scan) with source labels | `chain/tokens.test.ts`, `unit/tokens/*` |
 | B7 | JWT or API key from relay account | **superseded by owner decision 5**: no JWT/API key; execute = LSP25 signature, quota = LSP15 signed message | `unit/relayer/client.test.ts` |
 | B8–B9 | Relayer MCP for profile creation / subscription | **superseded**: no relayer MCP; profiles created in the relayer dashboard; skill never sells | `references/relayer.md` |
-| B10 | 0x402 (x402) | knowledge + feasibility (ERC-1271 path, Permit2 absent on LUKSO) | `references/protocols.md` |
+| B10 | x402 v2 | `x402 pay` for exact USDC GETs on Base and Base Sepolia, ERC-1271 and per-authorization limits | [protocol](../test/unit/x402/protocol.test.ts), [local UP](../test/chain/x402.test.ts), [guide](../skills/universal-profile/references/protocols.md#x402-http-payments) |
 | B11 | Hyperlane LYX and USDC Ethereum↔LUKSO | verified routers in `protocols.json`, `HyperlaneTokenRouter` ABI; callable via `contract call` | `references/protocols.md` |
 | B12 | CLI as MCP for all functions of all LSPs, tested | one registry → CLI + MCP; function coverage gate | `unit/core/mcp.test.ts`, `unit/coverage/functions.test.ts`, `e2e/bundle.test.ts` |
 | B13 | ERC-20/721/1155/4337 support; missing popular standards | token verbs; opt-in 4337 module; ERC-4626, WETH9, Permit2, Multicall3 ABIs bundled | `chain/erc4337.test.ts`, `chain/tokens.test.ts` |

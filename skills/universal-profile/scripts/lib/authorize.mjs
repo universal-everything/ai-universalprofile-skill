@@ -1,7 +1,7 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s11, $s12, $s15, $s16, $s17, $s19, $s20, $s21, $s22, $s24, $s25, $s26, $s27, $s31, $s33 } from "./app.mjs";
+// Built from source fingerprint 7ac70bb3a677 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s11, $s12, $s15, $s16, $s17, $s19, $s20, $s21, $s22, $s25, $s26, $s27, $s28, $s33, $s35 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -10,15 +10,15 @@ const require = __upCreateRequire(import.meta.url);
 const { UpError: UpError2 } = $s9;
 const { releaseKeys } = $s11;
 const { readProfileRecord } = $s12;
-const { controllerFor, localControllers } = $s31;
+const { controllerFor, localControllers } = $s33;
 const { qrMatrix, qrPng } = $s17;
 const { writeMedia } = $s16;
 const { blockiePng } = $s15;
 const { describeAllowedCall: describeAllowedCall2 } = $s19;
-const { decodePermissions: decodePermissions2, explainPermissions } = $s24;
+const { decodePermissions: decodePermissions2, explainPermissions } = $s25;
 const { ADMIN_PERMISSIONS } = $s22;
-const { readControllerPermissions, resolveKeyManager } = $s25;
-const { hasCode } = $s26;
+const { readControllerPermissions, resolveKeyManager } = $s26;
+const { hasCode } = $s27;
 const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s21;
 const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s20;
 
@@ -35,9 +35,9 @@ const {
   normaliseAllowedCall,
   validateAllowedCall
 } = $s19;
-const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s24;
-const { allowedKeyFor } = $s27;
-const { lsp26Registry } = $s33;
+const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s25;
+const { allowedKeyFor } = $s28;
+const { lsp26Registry } = $s35;
 const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s20;
 var AUTHORIZE_PATH = "/authorize";
 var LINK_LIMITS = { maxNameLength: 48, maxPurposeLength: 200, maxAllowedCalls: 16, maxAllowedDataKeys: 16, maxUrlLength: 4096 };

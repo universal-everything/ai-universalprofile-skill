@@ -28,6 +28,8 @@ export interface DelegationPolicy {
   maxValuePerTx: Record<string, string>;
   /** Max number of write actions per UTC day (all chains). */
   maxTxPerDay: number;
+  /** Dedicated x402 command only. Human-approved decimal USDC per UTC month per chain, absent means zero. */
+  x402MonthlyUSDC?: string;
   /** Allow admin actions (permissions/controllers/ownership/extensions) without a human approval string.
    *  Never covers key-lifecycle ("secret") verbs or changes to this policy itself — those always need a human. */
   allowAdmin: boolean;

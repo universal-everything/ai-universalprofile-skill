@@ -142,6 +142,7 @@ const LAZY = [
   { entry: "src/backup/run.ts", file: "backup.mjs", what: "backup verbs" },
   { entry: "src/lsp/authorize-run.ts", file: "authorize.mjs", what: "authorization-link verbs" },
   { entry: "src/tokens/run.ts", file: "tokens.mjs", what: "token transfer planning and holdings discovery" },
+  { entry: "src/x402/run.ts", file: "x402.mjs", what: "x402 payments" },
 ];
 const srcDir = join(root, "src") + sep;
 const defines = { __UP_VERSION__: JSON.stringify(pkg.version), __UP_SOURCE__: JSON.stringify(STAMP) };

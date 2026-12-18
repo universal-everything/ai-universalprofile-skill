@@ -6,6 +6,7 @@ import "../backup/verbs.ts";
 import "../lsp/verbs.ts";
 import "../exec/verbs.ts";
 import "../relayer/verbs.ts";
+import "../x402/verbs.ts";
 import "../erc4337/verbs.ts";
 import "../abi/verbs.ts";
 import "../tokens/verbs.ts";
