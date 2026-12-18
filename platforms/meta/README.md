@@ -43,7 +43,7 @@ Continue only if `sha256sum -c` printed `OK`. Add the `export PATH=…` line to 
 Use the release version the human asked for, or the latest release listed at https://github.com/universal-everything/ai-universalprofile-skill/releases.
 
 ```sh
-VERSION=1.1.0
+VERSION=1.1.1
 cd "$(mktemp -d)"
 curl -fsSLO "https://github.com/universal-everything/ai-universalprofile-skill/releases/download/v$VERSION/universal-profile-$VERSION.tar.gz"
 curl -fsSLO "https://github.com/universal-everything/ai-universalprofile-skill/releases/download/v$VERSION/SHA256SUMS"

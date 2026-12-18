@@ -1694,7 +1694,7 @@ up onboarding options
 
 Replace the delegated-autonomy policy with a JSON document (human approval required).
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval.
+Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
@@ -1970,7 +1970,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase (also in pieces) is withheld entirely as a failed delivery with securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. x402 pay is then suspended (POLICY_DENIED, details.reason X402_SUSPENDED, also with --approval) until the human approves up policy set after replacing the key. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**
