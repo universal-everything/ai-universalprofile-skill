@@ -4,7 +4,7 @@ description: Give an AI agent its own LUKSO Universal Profile, an ERC725 smart-c
 license: MIT-0
 compatibility: Node.js >= 22 only (bundled scripts, no npm install, no native modules). macOS, Linux, Windows, WSL2 or a cloud agent VM. Outbound HTTPS to chain RPCs; optional explorers, relayers, indexers. Controller key in macOS Keychain, systemd-creds, a desktop keyring, Windows DPAPI, or a protected file inside an agent VM. Any Agent Skills host (OpenClaw, Claude Code, Codex, Cursor, Gemini CLI); stdio MCP server included.
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   data-version: "2026.10"
   homepage: "https://universalprofile.ai"
   repository: "https://github.com/universal-everything/ai-universalprofile-skill"
@@ -276,7 +276,7 @@ Verb names below are exact; check arguments with `up <verb> --help`.
 | "Remove a controller" | `up permissions list`, `up controller remove` (refuses to remove the last admin controller) |
 | "Back up my account" | `up backup list` (ask the question in `data.ask` once), then `up backup export --bot-name "<your display name>" --approval "<their words>"`; send `data.path` as an attachment with `data.say` (see "Backups") |
 | "Restore from a backup" (file and password from the human) | `up backup inspect <file>`, `up backup verify <file> --password … --online`, then `up backup import <file> --password … --approval "<their words>"` (see "Backups") |
-| "Replace your key" / "new key" | Your key is permanent: never replace or delete it. Only if it is truly lost: `up key new-candidate`, a co-owner/admin adds it on each network, `up key activate <address>`; the lost key stays listed (`references/security.md`) |
+| "Replace your key" / "new key" | Your key is permanent: never replace or delete it. Only if it is truly lost or leaked (e.g. `securityWarning` `AGENT_SECRET_IN_PAID_CONTENT`): `up key new-candidate`, a co-owner/admin adds it on each network, `up key activate <address>`; a leaked key is then removed with `up controller remove <address>`, and after `AGENT_SECRET_IN_PAID_CONTENT` the human lifts the x402 suspension by approving `up policy set`; the old key stays listed (`references/security.md`) |
 | "Use a separate key on <chain>" | `up key new-candidate`, the human authorises it on that chain, `up key activate <address> --chain <id>` (`up key address` lists the per-chain keys) |
 | "My profile has another address on <chain>" | `up profile link <address> --chain <id> --approval "<their words>"` (always the human's own words, even with delegated admin; only for a profile created with other inputs there) |
 | "Use the relayer" | `up relayer list`, `up relayer add <url> --approval "<their words>"` (tell them the host), `up relayer quota`, then any write verb with `--via relay` (or `up exec relay`) |
