@@ -189,6 +189,6 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
         check: `USDC authorizationState(${profile}, ${nonce}) is true once the authorization was used; the transaction receipt must show AuthorizationUsed and Transfer(${profile}, ${offer.payTo}, ${offer.amount}).`,
       },
     },
-    warnings: [untrusted, `Delivered, but settlement is unconfirmed after ${Math.round(poll.forMs / 1000)} s${tx ? "" : " (no valid PAYMENT-RESPONSE)"}. The payment still counts. Do not pay for this resource again; check the reconcile details later.`],
+    warnings: [untrusted, `Delivered, but settlement is unconfirmed (${tx ? `the receipt did not show this transfer within ${Math.round(poll.forMs / 1000)} s` : "no valid PAYMENT-RESPONSE"}). The payment still counts. Do not pay for this resource again; check the reconcile details later.`],
   };
 }

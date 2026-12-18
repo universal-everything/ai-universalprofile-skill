@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v1.1.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fa630c07ad55 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint d36336d871d8 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s24, $s25, $s27, $s29, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -351,7 +351,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
         check: `USDC authorizationState(${profile}, ${nonce}) is true once the authorization was used; the transaction receipt must show AuthorizationUsed and Transfer(${profile}, ${offer.payTo}, ${offer.amount}).`
       }
     },
-    warnings: [untrusted, `Delivered, but settlement is unconfirmed after ${Math.round(poll.forMs / 1e3)} s${tx ? "" : " (no valid PAYMENT-RESPONSE)"}. The payment still counts. Do not pay for this resource again; check the reconcile details later.`]
+    warnings: [untrusted, `Delivered, but settlement is unconfirmed (${tx ? `the receipt did not show this transfer within ${Math.round(poll.forMs / 1e3)} s` : "no valid PAYMENT-RESPONSE"}). The payment still counts. Do not pay for this resource again; check the reconcile details later.`]
   };
 }
 export {

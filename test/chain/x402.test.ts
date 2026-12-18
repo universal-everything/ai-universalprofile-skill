@@ -263,7 +263,7 @@ it("waits a bounded time for a lagging receipt and keeps paid content whose sett
   expect(lost.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "paid content", transaction: tx, status: 200,
     reconcile: { asset, authorizer: profile, transaction: tx, chainId: 8453 } });
   expect((lost.data as { reconcile: { nonce: string } }).reconcile.nonce).toMatch(/^0x[0-9a-f]{64}$/);
-  expect(lost.warnings[1]).toMatch(/unconfirmed after 20 s.*Do not pay for this resource again/);
+  expect(lost.warnings[1]).toMatch(/unconfirmed \(the receipt did not show this transfer within 20 s\).*Do not pay for this resource again/);
   // settlement_pending on a delivery, and a delivery without a usable PAYMENT-RESPONSE: also kept, flagged
   f.receiptMissing(1000);
   const pending = await pay(f.ctx({ yes: true }), f.input, seller(() => encode({ success: false, errorReason: "settlement_pending", network: terms.network, transaction: tx })), poll);
