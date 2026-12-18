@@ -50,7 +50,7 @@ function typedDataWarnings(td: TypedDataDefinition): string[] {
 }
 
 /** Typed data that authorises moving assets (ERC-2612 Permit, Permit2, CoW/0x-style orders): value-moving, needs a human approval. */
-export const VALUE_MOVING_PRIMARY_TYPES = ["Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
+export const VALUE_MOVING_PRIMARY_TYPES = ["TransferWithAuthorization", "ReceiveWithAuthorization", "Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
 
 export function isValueMovingTypedData(td: TypedDataDefinition): boolean {
   const pt = String(td.primaryType);
@@ -148,7 +148,7 @@ async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "message
   // Every EIP-712 signature can authorise something off-chain (permits, marketplace orders such as
   // Seaport OrderComponents, governance votes …). Typed data always needs the human's approval.
   const valueMoving = kind === "typed-data";
-  if (kind === "typed-data" && isValueMovingTypedData(td!)) warnings.push(`"${String(td!.primaryType)}" typed data is a known asset-moving authorisation (permit/order)`);
+  if (kind === "typed-data" && isValueMovingTypedData(td!)) warnings.push(`"${String(td!.primaryType)}" typed data is a known asset-moving authorisation (permit/order/transfer)`);
   if (blind) {
     // A personal_sign over an arbitrary 32-byte value is a blind signature: it is exactly what
     // Extension4337 accepts as a UserOperation signature (on ANY chain/profile where this controller
@@ -205,7 +205,7 @@ defineVerb({
   name: "sign typed-data",
   group: "sign",
   summary: "Sign EIP-712 typed data as the profile (ERC-1271 via the Key Manager, SIGN permission; verified on chain) or as the controller EOA.",
-  description: "For CoW/Permit2/x402-style off-chain orders. Typed data that can move assets is flagged; consent is required for each use.",
+  description: "For CoW and Permit2 orders. Use x402 pay for supported HTTP payments. Typed data that can move assets is flagged; consent is required for each use.",
   risk: "write",
   params: [
     { name: "typed-data", type: "json", description: "EIP-712 JSON {domain, types, primaryType, message}.", positional: 0, required: true },

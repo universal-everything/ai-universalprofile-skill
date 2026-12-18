@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v1.0.2 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 178b0e4ae790 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 7ac70bb3a677 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8024,7 +8024,7 @@ import { join as join7 } from "node:path";
 
 // src/version.ts
 var VERSION = true ? "1.0.2" : "0.0.0-dev";
-var SOURCE = true ? "178b0e4ae790" : "source";
+var SOURCE = true ? "7ac70bb3a677" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8433,11 +8433,12 @@ defineVerb({
   name: "policy set",
   group: "setup",
   summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin. The policy limits what the agent may do with --yes; anything else needs --approval.',
+  description: 'Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC (decimal string, default zero, also enforced with approval). The policy limits what the agent may do with --yes; anything else needs --approval.',
   risk: "admin",
   params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
   async run(ctx, a) {
     const p = { ...DEFAULT_POLICY, ...typeof a.policy === "object" ? a.policy : {} };
+    if (p.x402MonthlyUSDC !== void 0 && (typeof p.x402MonthlyUSDC !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(p.x402MonthlyUSDC))) throw new UpError("BAD_ARGS", "x402MonthlyUSDC must be a non-negative decimal string with at most six fractional digits");
     await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
@@ -13376,6 +13377,15 @@ ownership RENOUNCED: the profile has no owner`,
 });
 
 // src/lsp/verbs-sign.ts
+var verbs_sign_exports = {};
+__export(verbs_sign_exports, {
+  EXTENSION_4337_KEY: () => EXTENSION_4337_KEY,
+  VALUE_MOVING_PRIMARY_TYPES: () => VALUE_MOVING_PRIMARY_TYPES,
+  isBlindHashMessage: () => isBlindHashMessage,
+  isValidSignature1271: () => isValidSignature1271,
+  isValueMovingTypedData: () => isValueMovingTypedData,
+  typedDataChainId: () => typedDataChainId
+});
 init_verbs();
 init_errors();
 init_abis();
@@ -13413,7 +13423,7 @@ function typedDataWarnings(td) {
   if (/permit|order|transfer|approval|allowance/i.test(pt)) w.push(`"${pt}" typed data can authorise moving assets of the signer (for --as profile: of the PROFILE); read the message fields before approving`);
   return w;
 }
-var VALUE_MOVING_PRIMARY_TYPES = ["Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
+var VALUE_MOVING_PRIMARY_TYPES = ["TransferWithAuthorization", "ReceiveWithAuthorization", "Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
 function isValueMovingTypedData(td) {
   const pt = String(td.primaryType);
   const name = String(td.domain?.name ?? "");
@@ -13478,7 +13488,7 @@ async function signFlow(ctx, a, kind) {
   }
   const blind = kind === "message" && isBlindHashMessage(message);
   const valueMoving = kind === "typed-data";
-  if (kind === "typed-data" && isValueMovingTypedData(td)) warnings.push(`"${String(td.primaryType)}" typed data is a known asset-moving authorisation (permit/order)`);
+  if (kind === "typed-data" && isValueMovingTypedData(td)) warnings.push(`"${String(td.primaryType)}" typed data is a known asset-moving authorisation (permit/order/transfer)`);
   if (blind) {
     throw new UpError("POLICY_DENIED", "refusing to sign a 32-byte value with the controller key: blind-hash signatures can authorise actions nobody can read (e.g. an ERC-4337 UserOperation for this controller on any chain)", {
       hint: "sign readable text that is not exactly 32 bytes, or use sign typed-data (EIP-712) so the content is visible and checkable",
@@ -13530,7 +13540,7 @@ defineVerb({
   name: "sign typed-data",
   group: "sign",
   summary: "Sign EIP-712 typed data as the profile (ERC-1271 via the Key Manager, SIGN permission; verified on chain) or as the controller EOA.",
-  description: "For CoW/Permit2/x402-style off-chain orders. Typed data that can move assets is flagged; consent is required for each use.",
+  description: "For CoW and Permit2 orders. Use x402 pay for supported HTTP payments. Typed data that can move assets is flagged; consent is required for each use.",
   risk: "write",
   params: [
     { name: "typed-data", type: "json", description: "EIP-712 JSON {domain, types, primaryType, message}.", positional: 0, required: true },
@@ -13773,6 +13783,24 @@ defineVerb({
     }
     const out = await executeAsProfile(ctx, req, { ...execOptions(a, "relay"), via: "relay" });
     return { data: out, text: outcomeText(out), warnings: out.warnings };
+  }
+});
+
+// src/x402/verbs.ts
+init_verbs();
+defineVerb({
+  name: "x402 pay",
+  group: "x402",
+  risk: "write",
+  summary: "Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.",
+  description: "Use --chain and --dry-run first. Paying requires the returned quote and the human's fresh --approval. A failed paid request may still settle. Never retry automatically.",
+  params: [
+    { name: "url", type: "string", required: true, positional: 0, description: "Public HTTPS resource on port 443, without credentials or a fragment." },
+    { name: "max-usdc", type: "string", required: true, description: "Maximum price in USDC, e.g. 0.05 (at most six decimal places)." },
+    { name: "quote", type: "string", description: "Single-use confirmation from the preview of this exact request, valid for five minutes." }
+  ],
+  async run(ctx, args) {
+    return (await import("./x402.mjs")).pay(ctx, args);
   }
 });
 
@@ -19081,6 +19109,7 @@ init_allowed();
 init_authorize_site();
 init_constants();
 init_lsp23();
+init_multichain();
 init_permissions();
 init_profile();
 init_read2();
@@ -19106,18 +19135,20 @@ export {
   authorize_store_exports as $s21,
   constants_exports as $s22,
   lsp23_exports as $s23,
-  permissions_exports as $s24,
-  profile_exports as $s25,
-  read_exports2 as $s26,
-  schemas_exports as $s27,
-  signer_exports as $s28,
-  inventory_exports as $s29,
+  multichain_exports as $s24,
+  permissions_exports as $s25,
+  profile_exports as $s26,
+  read_exports2 as $s27,
+  schemas_exports as $s28,
+  verbs_sign_exports as $s29,
   proxy_exports as $s3,
-  local_signer_exports as $s30,
-  select_exports as $s31,
-  verbs_exports2 as $s32,
-  lsp26_exports as $s33,
-  assets_exports2 as $s34,
+  signer_exports as $s30,
+  inventory_exports as $s31,
+  local_signer_exports as $s32,
+  select_exports as $s33,
+  verbs_exports2 as $s34,
+  lsp26_exports as $s35,
+  assets_exports2 as $s36,
   read_exports as $s4,
   signature_exports as $s5,
   password_exports as $s6,

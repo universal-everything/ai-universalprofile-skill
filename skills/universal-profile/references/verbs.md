@@ -21,6 +21,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
+- **x402**: [`x402 pay`](#x402-pay)
 
 ## abi
 
@@ -1693,7 +1694,7 @@ up onboarding options
 
 Replace the delegated-autonomy policy with a JSON document (human approval required).
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin. The policy limits what the agent may do with --yes; anything else needs --approval.
+Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC (decimal string, default zero, also enforced with approval). The policy limits what the agent may do with --yes; anything else needs --approval.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
@@ -1751,7 +1752,7 @@ Use for logins and off-chain authorisations. Every use needs consent; the conten
 
 Sign EIP-712 typed data as the profile (ERC-1271 via the Key Manager, SIGN permission; verified on chain) or as the controller EOA.
 
-For CoW/Permit2/x402-style off-chain orders. Typed data that can move assets is flagged; consent is required for each use.
+For CoW and Permit2 orders. Use x402 pay for supported HTTP payments. Typed data that can move assets is flagged; consent is required for each use.
 
 - CLI: `up sign typed-data <typed-data> [options]`
 - MCP tool: `up_sign_typed_data` · risk: **write**
@@ -1962,3 +1963,20 @@ up token transfer 0xToken… --to 0xFriend… --amount 12.5 --dry-run
 up token transfer --native --to 0x… --amount 0.1
 up token transfer 0xNft… --to 0x… --token-id 42
 ```
+
+## x402
+
+### x402 pay
+
+Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
+
+Use --chain and --dry-run first. Paying requires the returned quote and the human's fresh --approval. A failed paid request may still settle. Never retry automatically.
+
+- CLI: `up x402 pay <url> [options]`
+- MCP tool: `up_x402_pay` · risk: **write**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--url` | string | yes | Public HTTPS resource on port 443, without credentials or a fragment. |
+| `--max-usdc` | string | yes | Maximum price in USDC, e.g. 0.05 (at most six decimal places). |
+| `--quote` | string |  | Single-use confirmation from the preview of this exact request, valid for five minutes. |
