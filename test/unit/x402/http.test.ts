@@ -44,7 +44,31 @@ it("limits response bytes and suppresses raw network errors", async () => {
   reply(200, { "payment-response": ["receipt"] }, "result");
   expect(await request(url, "paid")).toMatchObject({ status: 200, response: "receipt", body: "result" });
   reply(200, {}, "a".repeat(262145));
-  await expect(request(url, "paid")).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+  await expect(request(url, "paid")).resolves.toMatchObject({ bodyError: "oversize", status: 200 });
   get.mockImplementationOnce(() => { throw new Error("sensitive header"); });
   await expect(request(url, "paid")).rejects.toThrow(/^x402 HTTPS/);
+});
+
+it("records headers before the stream fails and never returns a partial or invalid body", async () => {
+  for (const reason of ["oversize", "interrupted", "invalid-utf8"]) {
+    const seen: string[] = [];
+    get.mockImplementationOnce((_url, _options, send) => {
+      const message = Object.assign(new Readable({ read() {} }), {
+        statusCode: 200, headersDistinct: { "payment-response": ["receipt"] },
+      });
+      queueMicrotask(() => {
+        send(message);
+        seen.push("stream");
+        if (reason === "interrupted") message.destroy(new Error("private transport details"));
+        else {
+          message.push(reason === "oversize" ? Buffer.alloc(262145) : Buffer.from([255]));
+          message.push(null);
+        }
+      });
+      return new EventEmitter();
+    });
+    const result = await request(url, "paid", async h => { seen.push(h.response!); });
+    expect(seen).toEqual(["receipt", "stream"]);
+    expect(result).toMatchObject({ status: 200, response: "receipt", body: "", bodyError: reason });
+  }
 });

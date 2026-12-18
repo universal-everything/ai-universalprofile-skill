@@ -302,7 +302,10 @@ defineVerb({
       const v = p[field];
       if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
     }
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p } });
+    // Approving a purchase must never let a tool grant itself a reusable budget.
+    const enablesPayments = [p.x402MonthlyUSDC, p.x402MaxPerPaymentUSDC].some(v => v && /[1-9]/.test(v));
+    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p },
+      prompt: enablesPayments ? "Replace the delegation policy including the x402 spending limits? Review the entire policy.\n" + JSON.stringify(p, null, 2) : undefined });
     if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p } };
     await savePolicy(ctx.home, p);
     return { data: p, text: "policy saved" };

@@ -10,7 +10,7 @@ import { deployProfileFor, runVerb } from "../support/mock-relayer.ts";
 import { DEFAULT_POLICY, savePolicy } from "../../src/core/policy.ts";
 import { paths } from "../../src/core/home.ts";
 import type { VerbContext } from "../../src/core/types.ts";
-import { pay } from "../../src/x402/run.ts";
+import { pay, status } from "../../src/x402/run.ts";
 import { usdc } from "../../src/x402/protocol.ts";
 import { isValidSignature1271 } from "../../src/lsp/verbs-sign.ts";
 import "../../src/x402/verbs.ts";
@@ -52,10 +52,14 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
   let receiptValue = 50000n;
   let missingReceipts = 0;
   const sign = vi.fn(agent.signTypedData);
+  const confirm = vi.fn(async (_prompt: string) => true);
   const ctx = (flags = {}) => {
     const c = testContext(home, { ...agent, signTypedData: sign }, flags);
+    c.confirm = confirm;
     const request = async (id: number, method: string, params: any[] = []) => {
       expect(id).toBe(chainId);
+      if (method === "eth_blockNumber") return "0x100";
+      if (method === "eth_getLogs") return logs.length ? [{ transactionHash: tx }] : [];
       if (method === "eth_chainId") return toHex(chainId);
       if (method === "eth_getTransactionReceipt") return missingReceipts-- > 0 ? null : { status: "0x1", transactionHash: tx, logs };
       if (method === "eth_call" && params[0].to === token) return toHex(balance, { size: 32 });
@@ -72,7 +76,7 @@ async function fixture(limits: { x402MonthlyUSDC?: string; x402MaxPerPaymentUSDC
     if (!("quote" in data)) throw new Error("expected a preview");
     return data.quote;
   };
-  return { ctx, input, quote, home, sign, probe, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
+  return { ctx, input, quote, home, sign, probe, confirm, setBalance: (v: bigint) => { balance = v; }, receiptAmount: (v: bigint) => { receiptValue = v; }, receiptMissing: (n: number) => { missingReceipts = n; }, receipt(nonce: Hex) {
     logs = [
       { address: token, topics: [topic("AuthorizationUsed(address,bytes32)"), addressTopic(profile), nonce], data: "0x" },
       { address: token, topics: [topic("Transfer(address,address,uint256)"), addressTopic(profile), addressTopic(to)], data: toHex(receiptValue, { size: 32 }) },
@@ -120,7 +124,10 @@ it("pays once as the UP, verifies ERC-1271 and checks the exact receipt without 
   const td = f.sign.mock.calls[0][0];
   const hash = hashTypedData({ ...td, message: wire.payload.authorization } as any);
   expect((await isValidSignature1271(c, 8453, profile, hash, wire.payload.signature)).valid).toBe(true);
-  expect(result.data).toMatchObject({ settled: true, transaction: tx, untrustedBody: "result" });
+  expect(result.data).toMatchObject({ settled: true, transaction: tx });
+  expect(result.data).not.toHaveProperty("untrustedBody");
+  if (!("bodyFile" in result.data) || !result.data.bodyFile) throw new Error("expected saved delivery");
+  expect(readFileSync(join(f.home, result.data.bodyFile), "utf8")).toBe("result");
   const audit = readFileSync(paths.audit(f.home), "utf8");
   expect(audit).toContain(hash);
   for (const secret of [wire.payload.signature, payments[0]]) expect(audit + JSON.stringify(result)).not.toContain(secret);
@@ -139,7 +146,9 @@ it("never resends on timeout, keeps the reservation and rejects an unrelated rec
     return { status: 500, body: "", response: encode({ success: true, transaction: tx, network: terms.network }) };
   };
   for (let i = 0; i < 2; i++) {
-    await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { profile, confirmedOnChain: false } });
+    if (i) await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    const once = i ? { ...f.input, quote: await f.quote() } : f.input;
+    await expect(pay(i ? f.ctx(approved) : c, once, get)).rejects.toMatchObject({ code: "X402_DELIVERY_FAILED", details: { profile, confirmedOnChain: false } });
     expect(paid).toBe(i + 1);
   }
   await expect(pay(c, f.input, get)).rejects.toMatchObject({ code: "POLICY_DENIED", message: /remaining monthly/ });
@@ -156,7 +165,7 @@ it("pays alone inside the human-set limits and needs the human above them, witho
   // inside both limits: --yes, no preview, quote or approval
   const preview = await pay(f.ctx(preview_), f.input, f.probe);
   expect(preview).toMatchObject({ data: { withinLimits: true, maxPerPaymentUSDC: "0.05", monthlyUSDC: "0.1" }, warnings: [] });
-  expect((await pay(f.ctx({ yes: true }), f.input, paidGet("one"))).data).toMatchObject({ settled: true, untrustedBody: "one", withinLimits: true });
+  expect((await pay(f.ctx({ yes: true }), f.input, paidGet("one"))).data).toMatchObject({ settled: true, withinLimits: true });
   const audit = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   expect(audit.at(-1)).toMatchObject({ action: "x402 pay", decision: "policy" });
   expect(audit.at(-1).approval).toBeUndefined();
@@ -179,8 +188,8 @@ it("pays alone inside the human-set limits and needs the human above them, witho
   });
   f.receiptAmount(60000n);
   const result = await pay(f.ctx({ ...approved, yes: true }), { ...input, quote: (over.data as { quote: string }).quote }, get);
-  expect(result.data).toMatchObject({ settled: true, untrustedBody: "two" });
-  expect(readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ decision: "approval", approval: approved.approval });
+  expect(result.data).toMatchObject({ settled: true, delivery: "delivered" });
+  expect(readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ decision: "approval", hostConfirmed: true });
   expect(readFileSync(paths.policy(f.home), "utf8")).toBe(policyBefore);
   // the approved payment counted (0.05 + 0.06 > 0.10): the next autonomous one is outside the monthly budget
   f.receiptAmount(50000n);
@@ -213,7 +222,7 @@ it("retains a pending settlement hash for reconciliation without claiming the re
     !header ? challenge() : { status: 503, body: "", response: encode({
       success: false, errorReason: "settlement_pending", network: terms.network, transaction: tx,
     }) }).catch((e) => e);
-  expect(outcome).toMatchObject({ code: "TX_FAILED", details: { transaction: tx, status: 503, confirmedOnChain: false } });
+  expect(outcome).toMatchObject({ code: "X402_DELIVERY_FAILED", details: { transaction: tx, status: 503, confirmedOnChain: false } });
   expect(f.sign).toHaveBeenCalledOnce();
 });
 
@@ -240,6 +249,7 @@ it("rejects a stale quote without issuing a signature", async () => {
 
 it("waits a bounded time for a lagging receipt and keeps paid content whose settlement stays unconfirmed", async () => {
   const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  vi.stubEnv("UP_X402_RETURN_BODY", "1");
   const sleeps: number[] = [];
   const poll = { everyMs: 2000, forMs: 20000, sleep: async (ms: number) => { sleeps.push(ms); } };
   let paidGets = 0;
@@ -266,13 +276,14 @@ it("waits a bounded time for a lagging receipt and keeps paid content whose sett
   expect(lost.warnings[1]).toMatch(/unconfirmed \(the receipt did not show this transfer within 20 s\).*Do not pay for this resource again/);
   // settlement_pending on a delivery, and a delivery without a usable PAYMENT-RESPONSE: also kept, flagged
   f.receiptMissing(1000);
-  const pending = await pay(f.ctx({ yes: true }), f.input, seller(() => encode({ success: false, errorReason: "settlement_pending", network: terms.network, transaction: tx })), poll);
+  const pending = await pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, seller(() => encode({ success: false, errorReason: "settlement_pending", network: terms.network, transaction: tx })), poll);
   expect(pending.data).toMatchObject({ settled: "unconfirmed", transaction: tx });
   sleeps.length = 0;
-  const bare = await pay(f.ctx({ yes: true }), f.input, seller(() => undefined), poll);
+  const bare = await pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, seller(() => undefined), poll);
   expect(bare.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "paid content", reconcile: { transaction: null } });
   expect(bare.warnings[1]).toMatch(/no valid PAYMENT-RESPONSE/);
   expect(sleeps).toHaveLength(0);
+  vi.unstubAllEnvs();
   expect(paidGets).toBe(4);
   expect(f.sign).toHaveBeenCalledTimes(4);
   const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
@@ -282,22 +293,22 @@ it("waits a bounded time for a lagging receipt and keeps paid content whose sett
 it("treats a second 402 to the paid request as a failure that still counts", async () => {
   const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
   const get = vi.fn(async (_url: string, payment?: string) => payment ? { ...challenge(), status: 402 } : challenge());
-  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "TX_FAILED", details: { status: 402, confirmedOnChain: false } });
+  await expect(pay(f.ctx({ yes: true }), f.input, get)).rejects.toMatchObject({ code: "X402_DELIVERY_FAILED", details: { status: 402, confirmedOnChain: false } });
   expect(get).toHaveBeenCalledTimes(2);
   const counter = JSON.parse(readFileSync(join(f.home, "x402", `8453-${new Date().toISOString().slice(0, 7)}.json`), "utf8"));
   expect(counter).toEqual({ authorized: "50000" });
 });
 
-it("shows the human the full URL with its query, secret-looking values redacted, in the preview, the confirmation and the audit log", async () => {
+it("shows the public query only during confirmation and keeps it out of persistent records", async () => {
   const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.01" });
-  const url = "https://api.example.org/report?city=berlin&days=30&sig=s3cr3t";
+  const url = "https://api.example.org/report?city=berlin&days=30";
   const input = { ...f.input, url };
   const probe = async () => ({ status: 402, body: "", required: encode({ x402Version: 2, resource: { url }, accepts: [terms] }) });
-  const shown = "https://api.example.org/report?city=berlin&days=30&sig=[redacted]";
+  const shown = "https://api.example.org/report?city=berlin&days=30";
   const { data, warnings } = await pay(f.ctx(preview), input, probe);
-  expect(data).toMatchObject({ resource: shown, redactedQueryParameters: ["sig"] });
-  expect(JSON.stringify(data)).not.toContain("s3cr3t");
-  expect(warnings.join(" ")).toMatch(/values of sig are redacted/);
+  expect(data).toMatchObject({ resource: shown });
+
+  expect(warnings.join(" ")).toMatch(/approval/);
   const denied = await pay(f.ctx({ yes: true }), { ...input, quote: (data as { quote: string }).quote }, probe).catch((e) => e);
   expect(denied).toMatchObject({ code: "POLICY_DENIED", details: { confirmation: { resource: shown } } });
   const get = async (_url: string, payment?: string) => {
@@ -307,8 +318,9 @@ it("shows the human the full URL with its query, secret-looking values redacted,
   };
   await pay(f.ctx(approved), { ...input, quote: (data as { quote: string }).quote }, get);
   const audit = readFileSync(paths.audit(f.home), "utf8");
-  expect(audit).toContain(shown);
-  expect(audit).not.toContain("s3cr3t");
+  expect(audit).not.toContain("berlin");
+  expect(f.confirm.mock.calls[0][0]).toContain(shown);
+  expect(audit).not.toContain(approved.approval);
 });
 
 it("pays end to end on Base Sepolia with its own USDC and EIP-712 domain", async () => {
@@ -323,7 +335,7 @@ it("pays end to end on Base Sepolia with its own USDC and EIP-712 domain", async
     return { status: 200, body: "testnet", response: encode({ success: true, network: "eip155:84532", transaction: tx }) };
   };
   const result = await pay(f.ctx({ yes: true }), { ...f.input, chain: "base-sepolia" }, get);
-  expect(result.data).toMatchObject({ settled: true, chainId: 84532, asset: sepolia.asset, untrustedBody: "testnet" });
+  expect(result.data).toMatchObject({ settled: true, chainId: 84532, asset: sepolia.asset, delivery: "delivered" });
   expect(f.sign.mock.calls[0][0].domain).toEqual({ name: "USDC", version: "2", chainId: 84532, verifyingContract: sepolia.asset });
   const month = new Date().toISOString().slice(0, 7);
   expect(JSON.parse(readFileSync(join(f.home, "x402", `84532-${month}.json`), "utf8"))).toEqual({ authorized: "50000" });
@@ -353,8 +365,82 @@ it("never reports a delivery as settled when the receipt shows another authoriza
     return { status: 200, body: "content", response: encode({ success: true, network: terms.network, payer: profile, transaction: tx }) };
   };
   const otherNonce = await pay(f.ctx({ yes: true }), f.input, seller(() => f.receipt(toHex(1, { size: 32 }))), poll);
-  expect(otherNonce.data).toMatchObject({ settled: "unconfirmed", untrustedBody: "content", transaction: tx });
+  expect(otherNonce.data).toMatchObject({ settled: "unconfirmed", delivery: "delivered", transaction: tx });
   f.receiptAmount(49999n);
-  const lessPaid = await pay(f.ctx({ yes: true }), f.input, seller((n) => f.receipt(n)), poll);
+  const lessPaid = await pay(f.ctx(approved), { ...f.input, quote: await f.quote() }, seller((n) => f.receipt(n)), poll);
   expect(lessPaid.data).toMatchObject({ settled: "unconfirmed" });
+});
+
+it("rejects tool-supplied approval without a host decision, or on refusal", async () => {
+  const f = await fixture();
+  const input = { ...f.input, quote: await f.quote() };
+  const ctx = f.ctx(approved);
+  ctx.confirm = undefined;
+  await expect(pay(ctx, input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  f.confirm.mockResolvedValueOnce(false);
+  await expect(pay(f.ctx(approved), input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  expect(f.confirm).toHaveBeenCalledOnce();
+  expect(f.confirm.mock.calls[0][0]).toContain(to);
+  expect(f.sign).not.toHaveBeenCalled();
+  expect(existsSync(join(f.home, "x402"))).toBe(false);
+});
+
+it("persists a confirmed payment when delivery fails after the headers, then checks the nonce read-only", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const result = await pay(f.ctx({ yes: true }), f.input, async (_url, header, capture) => {
+    if (!header) return challenge();
+    const nonce = JSON.parse(Buffer.from(header, "base64").toString()).payload.authorization.nonce;
+    f.receipt(nonce);
+    const response = encode({ success: true, transaction: tx, network: terms.network });
+    await capture!({ status: 200, response, body: "" });
+    const journal = readFileSync(join(f.home, "x402", "8453", nonce + ".json"), "utf8");
+    expect(JSON.parse(journal).transaction).toBe(tx);
+    expect(journal).not.toContain(header);
+    return { status: 200, response, body: "", bodyError: "oversize" };
+  }).catch(e => e);
+  expect(result).toMatchObject({ code: "X402_DELIVERY_FAILED", details: {
+    settlement: "confirmed", transaction: tx, delivery: "oversize", status: 200,
+  } });
+  const c = f.ctx();
+  c.signer = vi.fn(async () => { throw new Error("unexpected signer"); });
+  const lookup = await runVerb(c, "x402 status", { chain: "base" });
+  expect(lookup.data).toMatchObject({ nonce: result.details.nonce, transaction: tx, settlement: "confirmed", delivery: "oversize" });
+  expect(c.signer).not.toHaveBeenCalled();
+  await expect(status(c, { chain: "base", nonce: "../../policy" })).rejects.toMatchObject({ code: "BAD_ARGS" });
+  await expect(status(c, { chain: "base-sepolia", nonce: result.details.nonce })).rejects.toMatchObject({ code: "BAD_ARGS" });
+  expect(f.sign).toHaveBeenCalledOnce();
+});
+
+it("finds a missing settlement hash by nonce and validates the transfer after a restart", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const failure = await pay(f.ctx({ yes: true }), f.input, async (_url, header) => {
+    if (!header) return challenge();
+    throw new Error("connection interrupted");
+  }).catch(e => e);
+  expect(failure.details).toMatchObject({ settlement: "unknown", delivery: "unknown" });
+  const { nonce } = failure.details;
+  const c = f.ctx();
+  f.receipt(toHex(2, { size: 32 }));
+  expect((await status(c, { chain: "base", nonce })).data.settlement).toBe("unknown");
+  f.receipt(nonce);
+  expect((await status(c, { chain: "base", nonce })).data).toMatchObject({ settlement: "confirmed", transaction: tx });
+  expect(f.sign).toHaveBeenCalledOnce();
+});
+
+it("honors required payment identifiers, and rejects unknown extensions before signing", async () => {
+  const f = await fixture({ x402MonthlyUSDC: "1", x402MaxPerPaymentUSDC: "0.05" });
+  const advertise = (extensions: object) => ({ status: 402, body: "", required: encode({
+    x402Version: 2, resource: { url: args.url }, accepts: [terms], extensions,
+  }) });
+  const c = f.ctx({ yes: true });
+  await expect(pay(c, f.input, async () => advertise({ other: { info: { required: true } } }))).rejects.toMatchObject({ code: "NOT_SUPPORTED" });
+  expect(f.sign).not.toHaveBeenCalled();
+  const result = await pay(c, f.input, async (_url, header) => {
+    if (!header) return advertise({ "payment-identifier": { info: { required: true }, schema: {} } });
+    const wire = JSON.parse(Buffer.from(header, "base64").toString());
+    expect(wire.extensions["payment-identifier"]).toMatchObject({ info: { required: true, id: expect.stringMatching(/^pay_[a-f0-9]{32}$/) } });
+    f.receipt(wire.payload.authorization.nonce);
+    return { status: 200, body: "result", response: encode({ success: true, transaction: tx, network: terms.network }) };
+  });
+  expect(result.data).toMatchObject({ settled: true });
 });

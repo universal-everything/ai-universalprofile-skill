@@ -58,6 +58,22 @@ export function selectOffer(header: string | undefined, url: string, chainId: nu
       details: { declaredUrl: theirs },
     });
   }
+  // This client knows how to complete the ID extension. Never sign a request whose
+  // other extension semantics (including required fields) we cannot validate.
+  const extensions = challenge.extensions === undefined ? {} : challenge.extensions;
+  if (!isJsonObject(extensions) || Object.keys(extensions).some(k => k !== "payment-identifier")) {
+    throw new UpError("NOT_SUPPORTED", "unsupported x402 extension, no payment authorized");
+  }
+  const declaration = extensions["payment-identifier"];
+  let identifier;
+  if (declaration !== undefined) {
+    if (!isJsonObject(declaration) || !isJsonObject(declaration.info) ||
+        typeof declaration.info.required !== "boolean" || "id" in declaration.info ||
+        (declaration.schema !== undefined && !isJsonObject(declaration.schema))) {
+      throw new UpError("BAD_ARGS", "invalid payment-identifier declaration");
+    }
+    identifier = { ...declaration, info: declaration.info };
+  }
   for (const offer of challenge.accepts) {
     if (!isJsonObject(offer) || offer.scheme !== "exact" || offer.network !== `eip155:${chainId}` ||
         typeof offer.asset !== "string" || offer.asset.toLowerCase() !== asset.toLowerCase()) continue;
@@ -70,7 +86,7 @@ export function selectOffer(header: string | undefined, url: string, chainId: nu
       throw new UpError("BAD_ARGS", "invalid payment amount, recipient or timeout");
     }
     // Preserve the requirements for wire equality. Only validated fields enter the signature.
-    return { accepted: offer, amount, payTo: getAddress(payTo), timeout: Math.min(maxTimeoutSeconds, 300), asset, name, chainId };
+    return { accepted: offer, identifier, amount, payTo: getAddress(payTo), timeout: Math.min(maxTimeoutSeconds, 300), asset, name, chainId };
   }
   throw new UpError("NOT_SUPPORTED", "no exact EIP-3009 offer for the selected network's native USDC");
 }
