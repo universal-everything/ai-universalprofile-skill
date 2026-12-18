@@ -286,11 +286,40 @@ describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan",
     expect(relayed({ verb: "x", risk: "write", chainId: 42, profile: PROFILE, summary: {}, calls: [call], relayValidity: 7200n })).toBe(false);
   });
 
-  it("the default relay window constant matches what relay.ts signs (validityWindow(now, 600))", async () => {
-    const { DEFAULT_RELAY_WINDOW } = await import("../../../src/core/context.ts");
+  it("plannedRelayWindow matches what relay.ts signs for the same options", async () => {
+    const { plannedRelayWindow } = await import("../../../src/core/context.ts");
     const { decodeValidityTimestamps, validityWindow } = await import("../../../src/lsp/lsp25.ts");
+    for (const seconds of [600, 1200, 1]) {
+      const v = decodeValidityTimestamps(validityWindow(1_800_000_000n, seconds));
+      expect(plannedRelayWindow(seconds === 600 ? {} : { validitySeconds: seconds })).toBe(v.end - v.start);
+    }
+    expect(plannedRelayWindow({ validitySeconds: 0 })).toBe("unlimited");
+    expect(plannedRelayWindow({ validFrom: 100n, validUntil: 0n })).toBe("unlimited");
+    expect(plannedRelayWindow({ validFrom: 100n, validUntil: 760n })).toBe(660n);
+  });
+
+  it("the requests the real transports send are steps of a 4337-style plan (consentForRequest, consentForUserOp)", async () => {
+    const { stepsOf: steps } = await import("../../../src/core/approval.ts");
+    const { plannedRelayWindow } = await import("../../../src/core/context.ts");
+    const { consentForRequest } = await import("../../../src/exec/common.ts");
+    const { consentForUserOp } = await import("../../../src/erc4337/transport.ts");
+    const { describeCalls } = await import("../../../src/erc4337/payload.ts");
+    const { decodeValidityTimestamps, validityWindow } = await import("../../../src/lsp/lsp25.ts");
+    const captured: ConsentRequest[] = [];
+    const ctx = { consent: async (r: ConsentRequest) => (captured.push(r), { via: "preview", kind: "action", digest: "" }) } as any;
+    const payload = "0x97902421" + "00".repeat(64); // a setDataBatch-shaped payload (no inner calls)
+    const call = { operation: 0, to: TO, value: 5n, data: "0xb760faf9" as const };
     const v = decodeValidityTimestamps(validityWindow(1_800_000_000n, 600));
-    expect(v.end - v.start).toBe(DEFAULT_RELAY_WINDOW);
+    const relayed = { signer: OTHER, lsp25: { validFrom: v.start.toString(), validUntil: v.end.toString() } };
+    await consentForRequest(ctx, { chainId: 42, profile: PROFILE, payload, verb: "account 4337 enable", risk: "admin" } as any, relayed);
+    await consentForRequest(ctx, { chainId: 42, profile: PROFILE, calls: [call], verb: "account 4337 deposit", risk: "write" } as any, relayed);
+    await consentForUserOp(ctx, { chainId: 42, profile: PROFILE, calls: [call] } as any, describeCalls([call] as any), { signer: OTHER });
+    const top: ConsentRequest = { verb: "account 4337 enable", risk: "admin", chainId: 42, profile: PROFILE, summary: {}, calls: [{ to: TO, value: 5n, data: "0xb760faf9", operation: 0 }], body: { payload }, relayValidity: plannedRelayWindow() };
+    expect(captured.map((r) => steps(top, r))).toEqual([true, true, true]);
+    // a window other than the plan's is never covered
+    const longer = { ...relayed, lsp25: { validFrom: "0", validUntil: "0" } };
+    await consentForRequest(ctx, { chainId: 42, profile: PROFILE, payload, verb: "account 4337 enable", risk: "admin" } as any, longer);
+    expect(steps(top, captured[3])).toBe(false);
   });
 });
 

@@ -17,7 +17,7 @@ import { getAddress, type Hex } from "viem";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import type { ConsentRequest, MediaFile, Signer, VerbContext, Decision } from "../core/types.ts";
-import { DEFAULT_RELAY_WINDOW } from "../core/context.ts";
+import { plannedRelayWindow } from "../core/context.ts";
 import { hasPermission } from "./permissions.ts";
 import { QUOTA_LOGIN_FORMAT } from "../exec/auto.ts";
 import { clientFor, getCapabilities, selectRelayer } from "../relayer/registry.ts";
@@ -453,7 +453,7 @@ defineVerb({
     const media: MediaFile[] = [];
     // one consent covers the uploads and the write: the setData payload (with the placeholder), the profile, the signer
     // and, on a relayed write, the relay window; the same request in the preview (which issues the code) and the real call
-    const consentReq: ConsentRequest = { verb: VERB_SET, risk: "write", chainId, profile, signer: signer.address, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase() as Hex, value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() }, ...(via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {}) };
+    const consentReq: ConsentRequest = { verb: VERB_SET, risk: "write", chainId, profile, signer: signer.address, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase() as Hex, value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() }, ...(via === "relay" ? { relayValidity: plannedRelayWindow(runOpts) } : {}) };
     if (ctx.flags.dryRun) {
       await ctx.consent(consentReq); // the preview: nothing is sent; when the write would need a code, it is issued now
       try {

@@ -30,6 +30,8 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
 }
 /** Request ids cancelled by the client (notifications/cancelled) before their tool started. */
 const cancelled = new Set<string | number>();
+/** Messages being handled whose response is not written yet (a failed call flushes all pending passwords only when it is the only one). */
+let inFlight = 0;
 
 function send(msg: unknown) {
   const line = JSON.stringify(msg, replacer);
@@ -41,9 +43,9 @@ function send(msg: unknown) {
   // Only the passwords this line carried are registered now; a concurrent response's own stays pending until it is written.
   flushAfterOutput(out);
   // a failed call: a password its code generated but this response did not carry is registered now, so no later
-  // response of this long-running server can carry it
+  // response of this long-running server can carry it; not while another call's response (its own password) is pending
   const m = msg as { error?: unknown; result?: { isError?: unknown } };
-  if (m?.error || m?.result?.isError === true) flushAfterOutput();
+  if ((m?.error || m?.result?.isError === true) && inFlight <= 1) flushAfterOutput();
 }
 
 function referenceFiles(): { uri: string; name: string; path: string }[] {
@@ -167,8 +169,13 @@ export async function runMcpServer(): Promise<void> {
     const p = (async () => {
       const batch = Array.isArray(msg) ? msg : [msg];
       for (const m of batch) {
-        const res = await handleMcpMessage(m);
-        if (res) send(res);
+        inFlight++;
+        try {
+          const res = await handleMcpMessage(m);
+          if (res) send(res);
+        } finally {
+          inFlight--;
+        }
       }
     })();
     pending.add(p);

@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint a5c584cae34a (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 8ad1a4546778 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7974,7 +7974,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "a5c584cae34a" : "source";
+var SOURCE = true ? "8ad1a4546778" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8774,7 +8774,10 @@ function withinApproved(ctx, d, top) {
     consent: { value: async (req) => (await import("./approval.mjs")).stepsOf(top, req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req) }
   });
 }
-var DEFAULT_RELAY_WINDOW = 660n;
+function plannedRelayWindow(o = {}) {
+  if (o.validFrom !== void 0 || o.validUntil !== void 0) return BigInt(o.validUntil ?? 0) === 0n ? "unlimited" : BigInt(o.validUntil) - BigInt(o.validFrom ?? 0);
+  return o.validitySeconds === 0 ? "unlimited" : BigInt(o.validitySeconds ?? 600) + 60n;
+}
 async function preloadConfig(ctx) {
   return ctx.config();
 }
@@ -12868,7 +12871,7 @@ defineVerb({
     const simulateOn = (path) => executeAsProfile(simulationContext(ctx), requestFor(placeholder, confirmation), { ...runOpts, via: path });
     const sim = await simulateOn(via);
     const media = [];
-    const consentReq = { verb: VERB_SET, risk: "write", chainId, profile, signer: signer.address, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() }, ...via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {} };
+    const consentReq = { verb: VERB_SET, risk: "write", chainId, profile, signer: signer.address, summary: confirmation, target: profile, selector: payloadFor(placeholder).slice(0, 10).toLowerCase(), value: 0n, body: { payload: payloadFor(placeholder).toLowerCase() }, ...via === "relay" ? { relayValidity: plannedRelayWindow(runOpts) } : {} };
     if (ctx.flags.dryRun) {
       await ctx.consent(consentReq);
       try {
@@ -14996,7 +14999,7 @@ async function enable4337(ctx, signer, o) {
     target: s.profile,
     value: o.deposit,
     ...depositCall ? { calls: [depositCall] } : {},
-    ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+    ...o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {},
     body: { payload: plan.payload?.toLowerCase() ?? null, entryPoint, extension, deposit: depositCall ? { amount: o.deposit, from: depositFrom } : null },
     summary: {
       profile: s.profile,
@@ -15100,7 +15103,7 @@ async function disable4337(ctx, signer, o) {
     profile: s.profile,
     signer: signer.address,
     ...withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {},
-    ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+    ...o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {},
     body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,
     value: o.withdrawTo && withdrawAmount > 0n && o.withdrawTo.toLowerCase() !== s.profile.toLowerCase() ? withdrawAmount : void 0,
@@ -15159,7 +15162,7 @@ async function withdraw4337(ctx, signer, o) {
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10),
       calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
-      ...o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {},
+      ...o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {},
       summary: { description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint }
     };
     wctx = withinApproved(ctx, await ctx.consent(top), top);
@@ -19043,6 +19046,7 @@ function serialised(fn) {
   return run;
 }
 var cancelled = /* @__PURE__ */ new Set();
+var inFlight = 0;
 function send(msg) {
   const line = JSON.stringify(msg, replacer);
   const id = msg?.id;
@@ -19050,7 +19054,7 @@ function send(msg) {
   process.stdout.write(out + "\n");
   flushAfterOutput(out);
   const m = msg;
-  if (m?.error || m?.result?.isError === true) flushAfterOutput();
+  if ((m?.error || m?.result?.isError === true) && inFlight <= 1) flushAfterOutput();
 }
 function referenceFiles() {
   const dir = join16(skillDir(), "references");
@@ -19167,8 +19171,13 @@ async function runMcpServer() {
     const p = (async () => {
       const batch = Array.isArray(msg) ? msg : [msg];
       for (const m of batch) {
-        const res = await handleMcpMessage(m);
-        if (res) send(res);
+        inFlight++;
+        try {
+          const res = await handleMcpMessage(m);
+          if (res) send(res);
+        } finally {
+          inFlight--;
+        }
       }
     })();
     pending.add(p);

@@ -236,8 +236,14 @@ export function withinApproved(ctx: VerbContext, d: Decision, top: ConsentReques
   });
 }
 
-/** The relay window a relayed step binds with the default validity (relay.ts: validityWindow(now, 600), backdated 60 s). */
-export const DEFAULT_RELAY_WINDOW = 660n;
+/**
+ * The relay window (seconds or "unlimited") a relayed call with these options binds, as relay.ts computes it:
+ * --valid-from/--valid-until as given (until 0 = no expiry), else validityWindow(now, --validity ?? 600) backdated 60 s.
+ */
+export function plannedRelayWindow(o: { validitySeconds?: number; validFrom?: number | bigint; validUntil?: number | bigint } = {}): bigint | "unlimited" {
+  if (o.validFrom !== undefined || o.validUntil !== undefined) return BigInt(o.validUntil ?? 0) === 0n ? "unlimited" : BigInt(o.validUntil!) - BigInt(o.validFrom ?? 0);
+  return o.validitySeconds === 0 ? "unlimited" : BigInt(o.validitySeconds ?? 600) + 60n;
+}
 
 export async function preloadConfig(ctx: VerbContext): Promise<UpConfig> {
   return ctx.config();

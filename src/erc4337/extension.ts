@@ -5,7 +5,7 @@
 //    permissions, signer bit 23, deposit;
 //  - enable/disable as one setDataBatch on the profile (routed through
 //    executeAsProfile, default via the Key Manager), with idempotent steps.
-import { DEFAULT_RELAY_WINDOW, withinApproved } from "../core/context.ts";
+import { plannedRelayWindow, withinApproved } from "../core/context.ts";
 import { encodeFunctionData, getAddress, keccak256, size, type Address, type Hex } from "viem";
 import type { ConsentCall, ConsentRequest, Signer, VerbContext } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
@@ -499,7 +499,7 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
     target: s.profile,
     value: o.deposit,
     ...(depositCall ? { calls: [depositCall] } : {}),
-    ...(o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {}),
+    ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
     body: { payload: plan.payload?.toLowerCase() ?? null, entryPoint, extension, deposit: depositCall ? { amount: o.deposit!, from: depositFrom } : null },
     summary: {
       profile: s.profile,
@@ -626,7 +626,7 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     profile: s.profile,
     signer: signer.address,
     ...(withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {}),
-    ...(o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {}),
+    ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
     body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,
     value: o.withdrawTo && withdrawAmount > 0n && o.withdrawTo.toLowerCase() !== s.profile.toLowerCase() ? withdrawAmount : undefined,
@@ -710,7 +710,7 @@ export async function withdraw4337(ctx: VerbContext, signer: Signer, o: Withdraw
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10) as Hex,
       calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
-      ...(o.via === "relay" ? { relayValidity: DEFAULT_RELAY_WINDOW } : {}),
+      ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
       summary: { description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
     };
     wctx = withinApproved(ctx, await ctx.consent(top), top);
