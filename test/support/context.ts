@@ -29,12 +29,12 @@ export function testSigner(privateKey: Hex = generatePrivateKey()): Signer {
  * the human would type (details.approval.reply), through the real code path (issue → verify → consume).
  * A value that already looks like a code is passed through unchanged (tests of the code path itself).
  */
-export function testContext(home: string, signer?: Signer, flags: Partial<Flags> & { approval?: string } = {}): VerbContext {
+export function testContext(home: string, signer?: Signer, flags: Partial<Flags> & { approval?: string; args?: Record<string, unknown> } = {}): VerbContext {
   process.env.UP_HOME = home;
-  const { approval, ...rest } = flags;
+  const { approval, args, ...rest } = flags;
   const base = { json: true, dryRun: false, yes: true, ...rest };
   const looksLikeCode = approval !== undefined && /^\s*([A-Z]+\s+)?[2-9A-HJKMNP-TV-Z]{3}-?[2-9A-HJKMNP-TV-Z]{3}\s*$/i.test(approval);
-  const ctx = createContext({ home, flags: base, ...(looksLikeCode ? { approval } : {}) });
+  const ctx = createContext({ home, flags: base, ...(looksLikeCode ? { approval } : {}), ...(args ? { args } : {}) });
   if (signer) (ctx as any).signer = async () => signer;
   if (approval !== undefined && !looksLikeCode) {
     const ask = ctx.consent.bind(ctx);
@@ -79,4 +79,27 @@ export function createTestContext(opts: { home?: string; flags: Partial<Flags> &
 /** ctx.consent for a home and flags (as the 1.x requireConsent(home, flags, req) tests used it); free-text `approval` = the human types the issued code. */
 export function decideFor(home: string, flags: Partial<Flags> & { approval?: string }, req: ConsentRequest) {
   return testContext(home, undefined, { json: true, dryRun: false, yes: false, ...flags }).consent(req);
+}
+
+/**
+ * The real two-invocation flow, as the CLI/MCP runs it: a --dry-run preview in one context (its arguments bound like
+ * the CLI's), then — a minute later — the real call in a fresh context with only the reply the human typed.
+ * Proves the preview's digest matches the real call and that one code finishes the whole verb.
+ */
+export async function previewThenApprove(home: string, signer: Signer | undefined, name: string, raw: Record<string, unknown>, flags: Partial<Flags> = {}) {
+  const { getVerb, coerceArgs } = await import("../../src/core/verbs.ts");
+  const { setApprovalClock } = await import("../../src/core/approval.ts");
+  const v = getVerb(name)!;
+  const args = coerceArgs(v, raw);
+  const pre = testContext(home, signer, { ...flags, dryRun: true, yes: false, args });
+  const preview = await v.run(pre, args);
+  const offer = pre.issuedApprovals!()[0];
+  if (!offer) throw new Error(`${name}: the preview issued no code`);
+  setApprovalClock(() => Date.now() + 61_000);
+  try {
+    const real = testContext(home, signer, { ...flags, dryRun: false, yes: false, approval: offer.reply, args });
+    return { preview, offer, result: await v.run(real, args) };
+  } finally {
+    setApprovalClock();
+  }
 }

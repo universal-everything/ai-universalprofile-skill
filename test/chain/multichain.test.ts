@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { getAddress, parseEther, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { getHarness, getSecondHarness, multiChainHome, type Harness } from "./harness.ts";
-import { testContext, testSigner } from "../support/context.ts";
+import { previewThenApprove, testContext, testSigner } from "../support/context.ts";
 import { deployProfileFor, runVerb, startMockRelayer, type MockRelayer } from "../support/mock-relayer.ts";
 import "../../src/lsp/verbs.ts";
 import "../../src/relayer/verbs.ts";
@@ -298,7 +298,9 @@ describe("a different address on one chain: profile link", () => {
     await savePolicy(home, DEFAULT_POLICY);
     await expect(run(ctx, "profile link", { address: other })).rejects.toMatchObject({ code: "BAD_ARGS" });
     await expect(run(ctx, "profile link", { address: hB.accounts[7], chain: String(B) })).rejects.toMatchObject({ code: "NOT_DEPLOYED" });
-    const l = await run(ctx, "profile link", { address: other, chain: String(B) });
+    // 2.0.0: preview → one CONFIG code → the real link, in fresh contexts a minute apart
+    const { offer, result: l } = await previewThenApprove(home, undefined, "profile link", { address: other, chain: String(B) });
+    expect(offer).toMatchObject({ kind: "CONFIG", reply: expect.stringMatching(/^CONFIG /) });
     expect(l.data).toMatchObject({ profile, chainId: B, linked: other, agentKey: keyB, agentIsController: true, changed: true });
     expect(l.warnings!.join(" ")).toContain(`your profile's usual address ${profile} also has code on Second test EVM`);
     expect(await ctx.profile(undefined, B)).toBe(other);

@@ -25,7 +25,7 @@ import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { recoverMessageAddress } from "viem";
 import type { ConsentRequest } from "../../src/core/types.ts";
 import { fixture, getHarness, LOCAL_CHAIN_ID, type Harness } from "./harness.ts";
-import { testContext, testSigner } from "../support/context.ts";
+import { previewThenApprove, testContext, testSigner } from "../support/context.ts";
 import type { Signer, VerbContext } from "../../src/core/types.ts";
 import { UpError } from "../../src/core/errors.ts";
 import { DEFAULT_POLICY, savePolicy } from "../../src/core/policy.ts";
@@ -328,7 +328,9 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
 
   it("enable (super scope + deposit from the profile): links the extension, adds the EntryPoint controller, grants bit 23, verifies", async () => {
     const upBefore = await balance(h, A.up);
-    const r = await run(ctx, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
+    // 2.0.0: preview → one code (one invocation later, a minute later) → the whole plan, the profile-funded deposit included
+    const { offer, result: r } = await previewThenApprove(home, agent, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
+    expect(offer.kind).toBe("action");
     const d = r.data as any;
     expect(d.steps.map((s: any) => s.status)).toEqual(["skipped", "skipped", "done", "done"]);
     expect(d.verification.ok).toBe(true);
@@ -634,7 +636,8 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     await run(ctxPolicy, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether" });
     expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(depBefore - parseEther("0.01"));
     // with the human's approval the third-party withdrawal goes through
-    await run(ctx, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
+    const w2 = await previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
+    expect(w2.offer.say).toMatch(/withdraw the profile's EntryPoint deposit to another address/);
     expect(await balance(h, stranger)).toBe(parseEther("0.01"));
   });
 
@@ -690,7 +693,9 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
       // a dry run needs no consent; the human's approval lets this one call through without saving the bundler
       const dry = await run(testContext(home, agent, { yes: true, dryRun: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
       expect((dry.data as any).status).toBe("dry-run");
-      const r = await run(ctx, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      const { offer, result: r } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      expect(offer).toMatchObject({ kind: "CONFIG" });
+      expect(offer.say).toContain(`through bundler ${stub.url}/`);
       expect((r.data as any).confirmation.mode).toBe("bundler");
       expect(await slot(h, recorder, 1)).toBe(43n);
       expect((await ctx.config()).bundlers?.[chain]).toBeUndefined();
@@ -761,7 +766,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     expect((dry.data as any).steps.map((s: any) => s.status)).toEqual(["dry-run", "dry-run"]);
     expect((await status4337(ctx, LOCAL_CHAIN_ID, A.up, agent.address)).enabled).toBe(true);
 
-    const r = await run(ctx, "account 4337 disable", { chain, profile: A.up, withdraw: true });
+    const { result: r } = await previewThenApprove(home, agent, "account 4337 disable", { chain, profile: A.up, withdraw: true });
     expect((r.data as any).steps.map((s: any) => s.status)).toEqual(["done", "done"]);
     expect(await balance(h, A.up)).toBe(upBefore + dep);
     expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(0n);

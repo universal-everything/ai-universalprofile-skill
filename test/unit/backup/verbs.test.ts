@@ -89,6 +89,33 @@ afterEach(() => {
   }
 });
 
+describe("2.0.0: preview → one code → the real call, in fresh contexts a minute apart (config, key and backup verbs)", () => {
+  it("backup export (EXPORT), key new-candidate and key activate (KEYSTORE), config set and relayer add/remove (CONFIG)", async () => {
+    const { previewThenApprove } = await import("../../support/context.ts");
+    const exp = await previewThenApprove(home, undefined, "backup export", {});
+    expect(exp.offer).toMatchObject({ kind: "EXPORT", reply: expect.stringMatching(/^EXPORT /) });
+    expect(exp.offer.say).toMatch(/This makes a copy of my keys/);
+    expect((exp.result.data as any).mode).toBe("encrypted");
+    const cand = await previewThenApprove(home, undefined, "key new-candidate", {});
+    expect(cand.offer.kind).toBe("KEYSTORE");
+    const act = await previewThenApprove(home, undefined, "key activate", { address: addr(K.extra) });
+    expect(act.offer.kind).toBe("KEYSTORE");
+    expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).controller.address).toBe(addr(K.extra));
+    const cfg = await previewThenApprove(home, undefined, "config set", { key: "default-profile", value: m2.profile });
+    expect(cfg.offer.kind).toBe("CONFIG");
+    expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).defaultProfile).toBe(m2.profile);
+    // a code previewed for one value never passes another (the arguments are part of the digest)
+    const { testContext } = await import("../../support/context.ts");
+    const v = getVerb("config set")!;
+    const a1 = coerceArgs(v, { key: "alias", value: `boss=${m1.profile}` });
+    const a2 = coerceArgs(v, { key: "alias", value: `boss=${m2.profile}` });
+    const pre = testContext(home, undefined, { dryRun: true, yes: false, args: a1 });
+    await v.run(pre, a1);
+    const reply = pre.issuedApprovals!()[0].reply;
+    await expect(v.run(testContext(home, undefined, { yes: false, approval: reply, args: a2 }), a2)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+  });
+});
+
 describe("backup export (encrypted)", () => {
   it("covers every profile and every key, returns the generated password and a plain-language message, keeps keys out of the result", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
