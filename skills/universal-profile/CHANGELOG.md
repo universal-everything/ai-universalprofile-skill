@@ -2,6 +2,26 @@
 
 All notable changes to the Universal Profile Agent Skill. Versions follow Semantic Versioning, also before 1.0: compatible fixes bump the patch version, additive features (new verbs, options, output fields) the minor version, and breaking changes to verb names, arguments, JSON output, error codes or the state folder the major version (README "Versions"). The bundled data (ABIs, chain and contract registry) carries its own `data-version` in the `SKILL.md` metadata.
 
+## [1.1.0] — Unreleased
+
+### Added
+- **`x402 pay`** (MCP `up_x402_pay`): pays for one public HTTPS GET with x402 v2 (exact scheme, EIP-3009) from the Universal Profile, in native USDC on Base or, on explicit request, Base Sepolia. The skill builds the authorization itself and never signs server-supplied typed data, checks the profile's ERC-1271 signature before sending it, and reports success only when the USDC receipt shows this authorization and transfer. Contributed by @Prozqa ([#5](https://github.com/universal-everything/ai-universalprofile-skill/pull/5)).
+- **x402 budget in the policy**: `x402MaxPerPaymentUSDC` (highest price of one payment) and `x402MonthlyUSDC` (total per UTC month and chain), decimal USDC strings, both zero by default. Inside both the agent pays on its own with `--yes`; above either, one payment needs the matching `--quote` from a `--dry-run` preview and the human's `--approval`, and the limits stay unchanged (only `policy set` changes them). Autonomous payments count toward `maxTxPerDay`.
+- x402 output: `settled: "unconfirmed"` with `reconcile` details when the seller delivered but the transfer is not (yet) visible on chain; `withinLimits`, `maxPerPaymentUSDC` and `redactedQueryParameters` in the preview and confirmation.
+
+### Changed
+- `x402 pay` waits up to about 20 seconds for the USDC receipt after a delivery and then returns the paid body flagged `settled: "unconfirmed"` instead of discarding it. It never pays again on its own.
+- The x402 confirmation shows the full resource URL including the query (it defines what is bought); values of parameters whose names look like credentials are shown as `[redacted]`. A challenge for a different `resource.url` names the URL the seller declared (sanitized).
+- `references/protocols.md` says which facilitators are known to accept a profile's ERC-1271 signature (the reference implementations; hosted facilitators unverified), that `HTTPS_PROXY` is ignored and IPv6-only hosts are unsupported. Tests settle a profile-signed authorization on Circle's real FiatToken v2.2 bytecode.
+- `build/publish-main.mjs` signs the publish commit (`git commit-tree -S`) when the git config has `commit.gpgsign`, and replaces an unsigned `publish/vX.Y.Z` commit instead of reusing it.
+
+### Security
+- `exec userop --bundler <url>` with a bundler other than the configured one needs the human's approval, like `bundler set`.
+- One SSRF blocklist for all outbound fetches: x402 uses the token metadata fetch's list, which gains 192.88.99.0/24 and the Azure host endpoint 168.63.129.16.
+
+### Fixed
+- The vanity-address choice replaced only the first `..` in a short address (CodeQL `js/incomplete-sanitization`).
+
 ## [1.0.2] — 2026-12-16
 
 Security patch. Several calls that passed before are now refused or need the human's approval; none of them was documented as supported behaviour. Agents and scripts that relied on them must pass the human's `--approval "<their words>"` (or, for writing a file, `--yes`).
