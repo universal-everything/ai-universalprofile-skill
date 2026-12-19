@@ -27,6 +27,7 @@ import { LinuxSecretServiceBackend } from "./linux-secret-service.ts";
 import { LinuxSystemdCredsBackend } from "./linux-systemd-creds.ts";
 import { MacosKeychainBackend } from "./macos-keychain.ts";
 import { MemoryBackend, memoryEnabled } from "./memory.ts";
+import "./test-keys.ts";
 import { PROTECTED_FILE_WARNING, ProtectedFileBackend } from "./protected-file.ts";
 import { RemoteSignerBackend } from "./remote-signer.ts";
 import { WindowsDpapiBackend } from "./windows-dpapi.ts";
@@ -47,9 +48,15 @@ export const BACKEND_IDS = [
   "protected-file",
   "vm-protected-file",
   "remote-signer",
-  "memory",
+  // tests only (memory): release bundles have no memory store (test-keys.ts, build/build.mjs define)
+  ...testBackendIds(),
 ] as const;
 export type BackendId = (typeof BACKEND_IDS)[number];
+
+function testBackendIds(): "memory"[] {
+  if (__UP_TEST_KEYS__) return ["memory"];
+  return [];
+}
 
 function createDefaultBackends(): InternalBackend[] {
   return [
@@ -61,8 +68,13 @@ function createDefaultBackends(): InternalBackend[] {
     new ProtectedFileBackend("protected-file"),
     new ProtectedFileBackend("vm-protected-file"),
     new RemoteSignerBackend(),
-    new MemoryBackend(),
+    ...testBackends(),
   ];
+}
+
+function testBackends(): InternalBackend[] {
+  if (__UP_TEST_KEYS__) return [new MemoryBackend()];
+  return [];
 }
 
 let registry: InternalBackend[] = createDefaultBackends();
@@ -157,7 +169,7 @@ export async function chooseBackend(preferred?: string, envOverride?: SignerEnvi
     return b;
   }
   // Test mode (UP_TEST_EPHEMERAL_KEY set) never writes into a real OS key store: "auto" means memory.
-  if (memoryEnabled()) return internalBackend("memory");
+  if (__UP_TEST_KEYS__ && memoryEnabled()) return internalBackend("memory");
   const env = envOverride ?? (await environment());
   const probes = await probeAll();
   const id = selectAutoBackend(env, probes);

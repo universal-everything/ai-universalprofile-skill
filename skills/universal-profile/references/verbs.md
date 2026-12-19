@@ -1146,7 +1146,7 @@ Generates a new secp256k1 controller key inside the strongest available key stor
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer\|memory) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Default: `"auto"`. |
+| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Default: `"auto"`. |
 
 Examples:
 
@@ -1167,7 +1167,7 @@ Without --chain the default key changes (every chain without its own key follows
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--address` | string | yes | Address of the key to use (an additional key, a previous key, or with --chain also the default key); up key address lists them all. |
-| `--backend` | string (macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer\|memory) |  | Key store holding that key (default: where it was created, else the current key's store). |
+| `--backend` | string (macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store holding that key (default: where it was created, else the current key's store). |
 
 ### key address
 

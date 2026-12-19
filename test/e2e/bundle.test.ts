@@ -5,7 +5,7 @@
 // plus the stdio MCP server. Requires `npm run build` first.
 import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { concat, encodeAbiParameters, encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -17,8 +17,9 @@ const VERSION = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).ver
 
 let h: Harness;
 let home: string;
-const key = generatePrivateKey();
-const controller = privateKeyToAccount(key).address;
+// the release bundle has no in-memory test store (WP4 F6): the agent's key is a protected file in this test's own
+// temporary UP_HOME, created by init and funded afterwards
+let controller: Address;
 let env: NodeJS.ProcessEnv;
 
 type UpOut = { ok: boolean; data: any; error?: any; raw: string; code: number | null };
@@ -61,8 +62,8 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     expect(existsSync(join(scripts, "up.mjs")), "run npm run build first").toBe(true);
     h = await getHarness();
     home = h.newHome();
-    env = { ...process.env, UP_HOME: home, UP_TEST_EPHEMERAL_KEY: key, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
-    await h.fund(controller, 10n ** 20n);
+    env = { ...process.env, UP_HOME: home, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
+    delete env.UP_TEST_EPHEMERAL_KEY;
   });
 
   let profile: Address;
@@ -75,11 +76,21 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
   it("doctor + init create the controller without revealing the key", async () => {
     const d = await up(["doctor", "--offline"]);
     expect(d.data.checks.find((c: any) => c.name === "node").ok).toBe(true);
-    const init = await up(["init", "--backend", "memory"]);
+    // the shipped bundle has no memory store
+    const memory = await up(["init", "--backend", "memory"]);
+    expect(memory.ok).toBe(false);
+    for (const f of readdirSync(scripts, { recursive: true, encoding: "utf8" }).filter((n) => n.endsWith(".mjs"))) expect(readFileSync(join(scripts, f), "utf8"), f).not.toContain("UP_TEST_EPHEMERAL_KEY");
+    // a store other than auto is the human's choice: refused with a KEYSTORE code, then created with it
+    const init = await up(["init", "--backend", "protected-file", "--approval", "keep my key in a private file"]);
     expect(init.ok, init.raw).toBe(true);
-    expect(init.data.address).toBe(controller);
-    expect(init.raw.toLowerCase()).not.toContain(key.slice(2).toLowerCase());
+    controller = init.data.address;
+    const keyFile = readdirSync(join(home, "keys")).find((f) => f.toLowerCase().startsWith(controller.toLowerCase().slice(2)) || f.toLowerCase().includes(controller.toLowerCase()));
+    expect(keyFile, readdirSync(join(home, "keys")).join(", ")).toBeTruthy();
+    const secret = readFileSync(join(home, "keys", keyFile!), "utf8").trim().replace(/^0x/, "").toLowerCase();
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(init.raw.toLowerCase()).not.toContain(secret);
     expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
+    await h.fund(controller, 10n ** 20n);
   });
 
   it("J1: precompute candidates, show them with identicon + QR, deploy the chosen one at the precomputed address", async () => {

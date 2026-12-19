@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 75bc0759bcfa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 80e0815d0231 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -3221,9 +3221,216 @@ var init_gateway = __esm({
   }
 });
 
+// src/signer/test-keys.ts
+var init_test_keys = __esm({
+  "src/signer/test-keys.ts"() {
+    if (false) globalThis.__UP_TEST_KEYS__ = true;
+  }
+});
+
+// src/signer/local-signer.ts
+var local_signer_exports = {};
+__export(local_signer_exports, {
+  SECP256K1_N: () => SECP256K1_N,
+  addressOf: () => addressOf,
+  assertValidPrivateKey: () => assertValidPrivateKey,
+  createLocalSigner: () => createLocalSigner,
+  generateKey: () => generateKey,
+  intendedValidatorDigest: () => intendedValidatorDigest,
+  isValidPrivateKey: () => isValidPrivateKey,
+  normalizePrivateKey: () => normalizePrivateKey,
+  storageId: () => storageId
+});
+import { concat, getAddress as getAddress4, isAddress as isAddress2, isHex as isHex3, keccak256 as keccak2566 } from "./vendor-viem.mjs";
+import { generatePrivateKey, privateKeyToAccount } from "./vendor-viem.mjs";
+function isValidPrivateKey(key) {
+  if (typeof key !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(key)) return false;
+  const k = BigInt(key);
+  return k > 0n && k < SECP256K1_N;
+}
+function assertValidPrivateKey(key, what = "stored key") {
+  if (!isValidPrivateKey(key)) throw new UpError("SIGNER_LOCKED", `${what} is not a valid secp256k1 private key`, { hint: "the key store returned malformed data; run: up key backend" });
+}
+function normalizePrivateKey(raw) {
+  const t = raw.trim().toLowerCase();
+  return t.startsWith("0x") ? t : `0x${t}`;
+}
+function generateKey() {
+  for (let i = 0; i < 8; i++) {
+    const k = generatePrivateKey();
+    if (isValidPrivateKey(k)) {
+      registerSecret(k);
+      return k.toLowerCase();
+    }
+  }
+  throw new UpError("INTERNAL", "could not generate a valid secp256k1 key");
+}
+function addressOf(privateKey) {
+  assertValidPrivateKey(privateKey, "key");
+  return privateKeyToAccount(privateKey).address;
+}
+function storageId(address) {
+  if (!isAddress2(address, { strict: false })) throw new UpError("BAD_ARGS", `not an address: ${String(address).slice(0, 64)}`);
+  return address.toLowerCase();
+}
+function intendedValidatorDigest(validator, data) {
+  if (!isAddress2(validator, { strict: false })) throw new UpError("BAD_ARGS", "validator must be a 20-byte address");
+  if (!isHex3(data)) throw new UpError("BAD_ARGS", "data must be 0x-prefixed hex");
+  return keccak2566(concat(["0x19", "0x00", validator.toLowerCase(), data]));
+}
+function createLocalSigner(privateKey, protection, expectedAddress) {
+  assertValidPrivateKey(privateKey);
+  registerSecret(privateKey);
+  const account = privateKeyToAccount(privateKey);
+  if (expectedAddress && account.address.toLowerCase() !== expectedAddress.toLowerCase()) {
+    throw new UpError("SIGNER_LOCKED", `the key stored for ${getAddress4(expectedAddress)} in ${protection.backend} belongs to a different address`, {
+      hint: "the key store entry was replaced or corrupted; do not sign with it — run: up key backend"
+    });
+  }
+  const address = account.address;
+  const protectionCopy = Object.freeze({ ...protection, notes: [...protection.notes] });
+  const view = {
+    address,
+    publicKey: account.publicKey,
+    source: "up-signer",
+    type: "local",
+    sign: ({ hash }) => account.sign({ hash }),
+    signMessage: ({ message }) => account.signMessage({ message }),
+    signTransaction: (tx, opts) => account.signTransaction(tx, opts),
+    signTypedData: (td) => account.signTypedData(td)
+  };
+  const signer = {
+    address,
+    protection: protectionCopy,
+    signMessage(message) {
+      return account.signMessage({ message });
+    },
+    signIntendedValidator(validator, data) {
+      return account.sign({ hash: intendedValidatorDigest(validator, data) });
+    },
+    signTypedData(td) {
+      return account.signTypedData(td);
+    },
+    signTransaction(tx) {
+      return account.signTransaction(tx);
+    },
+    toAccount() {
+      return view;
+    }
+  };
+  return Object.freeze(signer);
+}
+var SECP256K1_N;
+var init_local_signer = __esm({
+  "src/signer/local-signer.ts"() {
+    init_errors();
+    init_secret_guard();
+    SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  }
+});
+
+// src/signer/base.ts
+var base_exports = {};
+__export(base_exports, {
+  KeyBackend: () => KeyBackend,
+  missingKeyHint: () => missingKeyHint,
+  probeResult: () => probeResult
+});
+import { getAddress as getAddress5 } from "./vendor-viem.mjs";
+function probeResult(b, level, available, reason, unattended = available) {
+  return { id: b.id, available, unattended: available && unattended, level, reason };
+}
+function missingKeyHint(store) {
+  return `the agent's key is missing from ${store}; it is permanent and is never replaced. Restore it from its backup (the encrypted file made with up key backup, or a backup of ${store}). If it is truly gone, a co-owner or admin wallet adds a new additional key for the agent on each network (the agent creates it with up key new-candidate; after it is added: up key activate <address>); the missing key stays listed`;
+}
+var KeyBackend;
+var init_base = __esm({
+  "src/signer/base.ts"() {
+    init_errors();
+    init_local_signer();
+    init_secret_guard();
+    KeyBackend = class {
+      async create(beforeStore) {
+        return this.storeVerified(generateKey(), beforeStore);
+      }
+      async importKey(privateKey, beforeStore) {
+        const k = normalizePrivateKey(privateKey);
+        assertValidPrivateKey(k, "imported key");
+        return this.storeVerified(k, beforeStore);
+      }
+      async load(address) {
+        const key = await this.exportPrivateKey(address);
+        return createLocalSigner(key, this.protectionInfo(), getAddress5(address));
+      }
+      async remove(address) {
+        await this.deleteSecret(storageId(address));
+      }
+      async has(address) {
+        return this.hasSecret(storageId(address));
+      }
+      /**
+       * Internal: returns the private key for `address` after verifying it derives
+       * to that address. Only for in-process signing and the encrypted keystore
+       * backup; never returned from a verb.
+       */
+      async exportPrivateKey(address) {
+        const id = storageId(address);
+        const raw = await this.readSecret(id);
+        const key = normalizePrivateKey(raw);
+        registerSecret(key);
+        assertValidPrivateKey(key);
+        if (addressOf(key).toLowerCase() !== id) {
+          throw new UpError("SIGNER_LOCKED", `the key stored for ${getAddress5(address)} in ${this.id} belongs to a different address`, {
+            hint: "the key store entry was replaced or corrupted; do not sign with it — run: up key backend"
+          });
+        }
+        return key;
+      }
+      async storeVerified(key, beforeStore) {
+        const address = addressOf(key);
+        const id = storageId(address);
+        if (beforeStore) await beforeStore(address);
+        await this.storeSecret(id, key);
+        let readBack2;
+        try {
+          readBack2 = normalizePrivateKey(await this.readSecret(id));
+        } catch (e) {
+          const inner = e instanceof UpError ? e : void 0;
+          throw new UpError(inner?.code ?? "SIGNER_LOCKED", `${this.label}: the new key ${address} was stored but could not be read back (${inner?.message ?? "unknown error"}); it was kept in the store, nothing was deleted`, {
+            hint: inner?.hint ?? `run: up key backend; the key stays listed (up key address)`,
+            details: { address, backend: this.id, kept: true, problem: "read-back-failed" },
+            cause: e instanceof UpError ? e : void 0
+          });
+        }
+        if (readBack2 !== key) {
+          throw new UpError("SIGNER_LOCKED", `${this.label}: WARNING: the stored key for ${address} did not read back identically; it was kept in the store (nothing deleted) and must not be used until checked`, {
+            hint: "run: up key backend; the key stays listed (up key address)",
+            details: { address, backend: this.id, kept: true, problem: "read-back-mismatch" }
+          });
+        }
+        return address;
+      }
+    };
+  }
+});
+
+// src/signer/memory.ts
+var init_memory = __esm({
+  "src/signer/memory.ts"() {
+    init_errors();
+    init_base();
+    init_local_signer();
+  }
+});
+
 // src/signer/proc.ts
 import { spawn } from "node:child_process";
 import { existsSync as existsSync6 } from "node:fs";
+function secretEnvVars() {
+  const vars = ["UP_BACKUP_PASSPHRASE"];
+  if (false) vars.unshift(TEST_KEY_ENV);
+  return vars;
+}
 function childEnv(extra) {
   const env = { ...process.env, ...extra };
   for (const k of SECRET_ENV_VARS) delete env[k];
@@ -3261,8 +3468,10 @@ var DEFAULT_TIMEOUT_MS, SECRET_ENV_VARS, INJECTION_ENV, SYSTEM_BIN_DIRS, runProc
 var init_proc = __esm({
   "src/signer/proc.ts"() {
     init_errors();
+    init_test_keys();
+    init_memory();
     DEFAULT_TIMEOUT_MS = 3e4;
-    SECRET_ENV_VARS = ["UP_TEST_EPHEMERAL_KEY", "UP_BACKUP_PASSPHRASE"];
+    SECRET_ENV_VARS = secretEnvVars();
     INJECTION_ENV = /^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_.*)$/;
     SYSTEM_BIN_DIRS = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/run/current-system/sw/bin"];
     runProcess = (cmd, args, opts = {}) => new Promise((resolve6) => {
@@ -3514,192 +3723,6 @@ var init_env = __esm({
     ];
     TMP_PREFIXES = ["/tmp/", "/var/tmp/", "/dev/shm/", "/private/tmp/", "/private/var/tmp/", "/var/folders/", "/private/var/folders/", "/run/user/"];
     VOLATILE_FS = /* @__PURE__ */ new Set(["tmpfs", "ramfs", "overlay", "aufs", "devtmpfs"]);
-  }
-});
-
-// src/signer/local-signer.ts
-var local_signer_exports = {};
-__export(local_signer_exports, {
-  SECP256K1_N: () => SECP256K1_N,
-  addressOf: () => addressOf,
-  assertValidPrivateKey: () => assertValidPrivateKey,
-  createLocalSigner: () => createLocalSigner,
-  generateKey: () => generateKey,
-  intendedValidatorDigest: () => intendedValidatorDigest,
-  isValidPrivateKey: () => isValidPrivateKey,
-  normalizePrivateKey: () => normalizePrivateKey,
-  storageId: () => storageId
-});
-import { concat, getAddress as getAddress4, isAddress as isAddress2, isHex as isHex3, keccak256 as keccak2566 } from "./vendor-viem.mjs";
-import { generatePrivateKey, privateKeyToAccount } from "./vendor-viem.mjs";
-function isValidPrivateKey(key) {
-  if (typeof key !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(key)) return false;
-  const k = BigInt(key);
-  return k > 0n && k < SECP256K1_N;
-}
-function assertValidPrivateKey(key, what = "stored key") {
-  if (!isValidPrivateKey(key)) throw new UpError("SIGNER_LOCKED", `${what} is not a valid secp256k1 private key`, { hint: "the key store returned malformed data; run: up key backend" });
-}
-function normalizePrivateKey(raw) {
-  const t = raw.trim().toLowerCase();
-  return t.startsWith("0x") ? t : `0x${t}`;
-}
-function generateKey() {
-  for (let i = 0; i < 8; i++) {
-    const k = generatePrivateKey();
-    if (isValidPrivateKey(k)) {
-      registerSecret(k);
-      return k.toLowerCase();
-    }
-  }
-  throw new UpError("INTERNAL", "could not generate a valid secp256k1 key");
-}
-function addressOf(privateKey) {
-  assertValidPrivateKey(privateKey, "key");
-  return privateKeyToAccount(privateKey).address;
-}
-function storageId(address) {
-  if (!isAddress2(address, { strict: false })) throw new UpError("BAD_ARGS", `not an address: ${String(address).slice(0, 64)}`);
-  return address.toLowerCase();
-}
-function intendedValidatorDigest(validator, data) {
-  if (!isAddress2(validator, { strict: false })) throw new UpError("BAD_ARGS", "validator must be a 20-byte address");
-  if (!isHex3(data)) throw new UpError("BAD_ARGS", "data must be 0x-prefixed hex");
-  return keccak2566(concat(["0x19", "0x00", validator.toLowerCase(), data]));
-}
-function createLocalSigner(privateKey, protection, expectedAddress) {
-  assertValidPrivateKey(privateKey);
-  registerSecret(privateKey);
-  const account = privateKeyToAccount(privateKey);
-  if (expectedAddress && account.address.toLowerCase() !== expectedAddress.toLowerCase()) {
-    throw new UpError("SIGNER_LOCKED", `the key stored for ${getAddress4(expectedAddress)} in ${protection.backend} belongs to a different address`, {
-      hint: "the key store entry was replaced or corrupted; do not sign with it — run: up key backend"
-    });
-  }
-  const address = account.address;
-  const protectionCopy = Object.freeze({ ...protection, notes: [...protection.notes] });
-  const view = {
-    address,
-    publicKey: account.publicKey,
-    source: "up-signer",
-    type: "local",
-    sign: ({ hash }) => account.sign({ hash }),
-    signMessage: ({ message }) => account.signMessage({ message }),
-    signTransaction: (tx, opts) => account.signTransaction(tx, opts),
-    signTypedData: (td) => account.signTypedData(td)
-  };
-  const signer = {
-    address,
-    protection: protectionCopy,
-    signMessage(message) {
-      return account.signMessage({ message });
-    },
-    signIntendedValidator(validator, data) {
-      return account.sign({ hash: intendedValidatorDigest(validator, data) });
-    },
-    signTypedData(td) {
-      return account.signTypedData(td);
-    },
-    signTransaction(tx) {
-      return account.signTransaction(tx);
-    },
-    toAccount() {
-      return view;
-    }
-  };
-  return Object.freeze(signer);
-}
-var SECP256K1_N;
-var init_local_signer = __esm({
-  "src/signer/local-signer.ts"() {
-    init_errors();
-    init_secret_guard();
-    SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-  }
-});
-
-// src/signer/base.ts
-var base_exports = {};
-__export(base_exports, {
-  KeyBackend: () => KeyBackend,
-  missingKeyHint: () => missingKeyHint,
-  probeResult: () => probeResult
-});
-import { getAddress as getAddress5 } from "./vendor-viem.mjs";
-function probeResult(b, level, available, reason, unattended = available) {
-  return { id: b.id, available, unattended: available && unattended, level, reason };
-}
-function missingKeyHint(store2) {
-  return `the agent's key is missing from ${store2}; it is permanent and is never replaced. Restore it from its backup (the encrypted file made with up key backup, or a backup of ${store2}). If it is truly gone, a co-owner or admin wallet adds a new additional key for the agent on each network (the agent creates it with up key new-candidate; after it is added: up key activate <address>); the missing key stays listed`;
-}
-var KeyBackend;
-var init_base = __esm({
-  "src/signer/base.ts"() {
-    init_errors();
-    init_local_signer();
-    init_secret_guard();
-    KeyBackend = class {
-      async create(beforeStore) {
-        return this.storeVerified(generateKey(), beforeStore);
-      }
-      async importKey(privateKey, beforeStore) {
-        const k = normalizePrivateKey(privateKey);
-        assertValidPrivateKey(k, "imported key");
-        return this.storeVerified(k, beforeStore);
-      }
-      async load(address) {
-        const key = await this.exportPrivateKey(address);
-        return createLocalSigner(key, this.protectionInfo(), getAddress5(address));
-      }
-      async remove(address) {
-        await this.deleteSecret(storageId(address));
-      }
-      async has(address) {
-        return this.hasSecret(storageId(address));
-      }
-      /**
-       * Internal: returns the private key for `address` after verifying it derives
-       * to that address. Only for in-process signing and the encrypted keystore
-       * backup; never returned from a verb.
-       */
-      async exportPrivateKey(address) {
-        const id = storageId(address);
-        const raw = await this.readSecret(id);
-        const key = normalizePrivateKey(raw);
-        registerSecret(key);
-        assertValidPrivateKey(key);
-        if (addressOf(key).toLowerCase() !== id) {
-          throw new UpError("SIGNER_LOCKED", `the key stored for ${getAddress5(address)} in ${this.id} belongs to a different address`, {
-            hint: "the key store entry was replaced or corrupted; do not sign with it — run: up key backend"
-          });
-        }
-        return key;
-      }
-      async storeVerified(key, beforeStore) {
-        const address = addressOf(key);
-        const id = storageId(address);
-        if (beforeStore) await beforeStore(address);
-        await this.storeSecret(id, key);
-        let readBack2;
-        try {
-          readBack2 = normalizePrivateKey(await this.readSecret(id));
-        } catch (e) {
-          const inner = e instanceof UpError ? e : void 0;
-          throw new UpError(inner?.code ?? "SIGNER_LOCKED", `${this.label}: the new key ${address} was stored but could not be read back (${inner?.message ?? "unknown error"}); it was kept in the store, nothing was deleted`, {
-            hint: inner?.hint ?? `run: up key backend; the key stays listed (up key address)`,
-            details: { address, backend: this.id, kept: true, problem: "read-back-failed" },
-            cause: e instanceof UpError ? e : void 0
-          });
-        }
-        if (readBack2 !== key) {
-          throw new UpError("SIGNER_LOCKED", `${this.label}: WARNING: the stored key for ${address} did not read back identically; it was kept in the store (nothing deleted) and must not be used until checked`, {
-            hint: "run: up key backend; the key stays listed (up key address)",
-            details: { address, backend: this.id, kept: true, problem: "read-back-mismatch" }
-          });
-        }
-        return address;
-      }
-    };
   }
 });
 
@@ -4080,77 +4103,6 @@ var init_macos_keychain = __esm({
           });
         }
         return new UpError("SIGNER_LOCKED", `could not ${action} the macOS keychain (${detail || r.error?.message || `exit ${r.code}`})`, { hint: "run: up key backend" });
-      }
-    };
-  }
-});
-
-// src/signer/memory.ts
-function fixedKey() {
-  const v = process.env.UP_TEST_EPHEMERAL_KEY?.trim();
-  if (!v) return void 0;
-  const k = normalizePrivateKey(v);
-  return isValidPrivateKey(k) ? k : void 0;
-}
-function memoryEnabled() {
-  return Boolean(process.env.UP_TEST_EPHEMERAL_KEY?.trim());
-}
-var store, fixedKeyUsed, MemoryBackend;
-var init_memory = __esm({
-  "src/signer/memory.ts"() {
-    init_errors();
-    init_base();
-    init_local_signer();
-    store = /* @__PURE__ */ new Map();
-    fixedKeyUsed = false;
-    MemoryBackend = class extends KeyBackend {
-      id = "memory";
-      label = "in-memory test key (ephemeral)";
-      protectionInfo() {
-        return {
-          backend: this.id,
-          level: "ephemeral",
-          unattended: true,
-          encryptedAtRest: false,
-          notes: ["test mode: the key exists only in this process's memory (or is the fixed UP_TEST_EPHEMERAL_KEY test key)"]
-        };
-      }
-      async probe() {
-        return memoryEnabled() ? probeResult(this, "ephemeral", true, "test mode (UP_TEST_EPHEMERAL_KEY is set)") : probeResult(this, "ephemeral", false, "tests only: set UP_TEST_EPHEMERAL_KEY to enable");
-      }
-      async create(beforeStore) {
-        this.assertEnabled();
-        const k = fixedKey();
-        if (k && !fixedKeyUsed && !store.has(storageId(addressOf(k)))) {
-          fixedKeyUsed = true;
-          return this.importKey(k, beforeStore);
-        }
-        return this.importKey(generateKey(), beforeStore);
-      }
-      async storeSecret(id, privateKey) {
-        this.assertEnabled();
-        if (store.has(id)) throw new UpError("INTERNAL", `an in-memory key for ${id} already exists`);
-        store.set(id, privateKey);
-      }
-      async readSecret(id) {
-        this.assertEnabled();
-        const v = store.get(id);
-        if (v) return v;
-        const k = fixedKey();
-        if (k && storageId(addressOf(k)) === id) return k;
-        throw new UpError("NO_SIGNER", `no in-memory key for ${id} (ephemeral keys do not survive the process)`, { hint: "run: up init --backend memory" });
-      }
-      async deleteSecret(id) {
-        store.delete(id);
-      }
-      async hasSecret(id) {
-        if (!memoryEnabled()) return false;
-        if (store.has(id)) return true;
-        const k = fixedKey();
-        return Boolean(k && storageId(addressOf(k)) === id);
-      }
-      assertEnabled() {
-        if (!memoryEnabled()) throw new UpError("SIGNER_BACKEND_UNAVAILABLE", "the memory backend is for tests only (UP_TEST_EPHEMERAL_KEY is not set)", { hint: "run: up key backend" });
       }
     };
   }
@@ -4575,6 +4527,10 @@ import { realpathSync as realpathSync2, readFileSync as readFileSync7 } from "no
 import { tmpdir } from "node:os";
 import { resolve as resolve4 } from "node:path";
 import { getAddress as getAddress7, isAddress as isAddress4 } from "./vendor-viem.mjs";
+function testBackendIds() {
+  if (false) return ["memory"];
+  return [];
+}
 function createDefaultBackends() {
   return [
     new MacosKeychainBackend(),
@@ -4585,8 +4541,12 @@ function createDefaultBackends() {
     new ProtectedFileBackend("protected-file"),
     new ProtectedFileBackend("vm-protected-file"),
     new RemoteSignerBackend(),
-    new MemoryBackend()
+    ...testBackends()
   ];
+}
+function testBackends() {
+  if (false) return [new MemoryBackend()];
+  return [];
 }
 function setBackendsForTests(backends) {
   registry = backends ?? createDefaultBackends();
@@ -4661,7 +4621,7 @@ async function chooseBackend(preferred, envOverride) {
     }
     return b;
   }
-  if (memoryEnabled()) return internalBackend("memory");
+  if (false) return internalBackend("memory");
   const env = envOverride ?? await environment();
   const probes = await probeAll();
   const id = selectAutoBackend(env, probes);
@@ -4750,6 +4710,7 @@ var init_signer = __esm({
     init_linux_systemd_creds();
     init_macos_keychain();
     init_memory();
+    init_test_keys();
     init_protected_file();
     init_remote_signer();
     init_windows_dpapi();
@@ -4767,7 +4728,8 @@ var init_signer = __esm({
       "protected-file",
       "vm-protected-file",
       "remote-signer",
-      "memory"
+      // tests only (memory): release bundles have no memory store (test-keys.ts, build/build.mjs define)
+      ...testBackendIds()
     ];
     registry = createDefaultBackends();
     HOME_STORED_BACKENDS = /* @__PURE__ */ new Set(["protected-file", "vm-protected-file", "linux-systemd-creds", "windows-dpapi", "wsl-dpapi"]);
@@ -7941,7 +7903,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "75bc0759bcfa" : "source";
+var SOURCE = true ? "80e0815d0231" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8995,10 +8957,10 @@ function sameAddress(a, b) {
 function sameKey(a, b) {
   return !a && !b || sameAddress(a, b);
 }
-async function storeRecorded(home, backendId, store2, note) {
+async function storeRecorded(home, backendId, store, note) {
   let recorded;
   try {
-    return await store2(async (address) => {
+    return await store(async (address) => {
       try {
         await recordKey(home, { address, backend: backendId, ...note ? { note } : {} });
       } catch (e) {

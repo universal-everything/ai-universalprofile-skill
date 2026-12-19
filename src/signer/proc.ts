@@ -5,6 +5,8 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { UpError } from "../core/errors.ts";
+import "./test-keys.ts";
+import { TEST_KEY_ENV } from "./memory.ts";
 
 export interface RunOptions {
   /** Bytes written to the child's stdin (then stdin is closed). */
@@ -28,8 +30,17 @@ export type RunFn = (cmd: string, args: readonly string[], opts?: RunOptions) =>
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
-/** Variables that may carry secrets in this process and must never reach a child. */
-export const SECRET_ENV_VARS = ["UP_TEST_EPHEMERAL_KEY", "UP_BACKUP_PASSPHRASE"] as const;
+/**
+ * Variables that may carry secrets in this process and must never reach a child. UP_BACKUP_PASSPHRASE is no longer
+ * read (2.0.0) but is still kept from children; the test key variable exists only in test builds (test-keys.ts).
+ */
+export const SECRET_ENV_VARS: readonly string[] = secretEnvVars();
+
+function secretEnvVars(): string[] {
+  const vars = ["UP_BACKUP_PASSPHRASE"];
+  if (__UP_TEST_KEYS__) vars.unshift(TEST_KEY_ENV);
+  return vars;
+}
 
 /** Dynamic-loader hooks that could inject code into a child handling key material. */
 const INJECTION_ENV = /^(LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_.*)$/;
