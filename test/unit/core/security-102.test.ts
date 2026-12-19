@@ -251,7 +251,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
 // Verbs that change nothing outside caches and generated images (readOnlyHint true).
 const READ_ONLY = new Set([
   "abi bundled", "abi decode", "abi decode-error", "abi decode-event", "abi encode", "abi fetch", "abi functions", "abi resolve-proxy", "abi selector",
-  "account 4337 status", "autonomy show", "account data get", "account info", "account manifest show", "account precompute", "allowed-calls show", "allowed-keys show",
+  "account 4337 status", "activity", "autonomy show", "account data get", "account info", "account manifest show", "account precompute", "allowed-calls show", "allowed-keys show",
   "backup inspect", "backup verify", "chains list", "chains rpc list", "chains rpc verify", "chains verify", "config get", "contract read", "display address", "docs", "doctor",
   "exec call", "exec receipt", "exec simulate", "followers", "funding suggest", "identicon", "is-following", "key address", "key backend", "nonce", "nonce channel",
   "onboarding options", "permissions check-grant", "permissions decode", "permissions encode", "permissions list", "permissions presets", "permissions recommend", "permissions show",

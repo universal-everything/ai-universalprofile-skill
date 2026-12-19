@@ -1,6 +1,7 @@
 // Policy and autonomy verbs (plan WP2): policy show / set / preset, autonomy show. This file only declares them;
 // the code is in autonomy-run.ts, loaded on demand (the bundle's lib/autonomy.mjs).
 import { defineVerb } from "../core/verbs.ts";
+import { loadExplain } from "../explain/load.ts";
 // shared by the x402, approval and autonomy chunks: it must stay part of app.mjs (one copy, build/build.mjs)
 import "../x402/suspension.ts";
 
@@ -54,4 +55,18 @@ defineVerb({
   risk: "read",
   params: [{ name: "offline", type: "boolean", description: "Skip the on-chain part." }],
   run: (ctx, a) => run().then((m) => m.runAutonomyShow(ctx, a)),
+});
+
+defineVerb({
+  name: "activity",
+  group: "setup",
+  summary: 'What the agent did, in plain words, from the audit log: per day or since a time ("What did you do today?"). Amounts in coin units.',
+  description: "Each line says what was done, on which network, whether it was done alone inside the limits or approved by the human, and whether it finished (an action without a recorded result is reported as started). data.say is ready to show. Times are UTC.",
+  risk: "local",
+  params: [
+    { name: "since", type: "string", description: 'Start of the period: today (default), yesterday, 24h, 7d, a date (2026-12-19) or an ISO time.' },
+    { name: "day", type: "string", description: "One UTC day (YYYY-MM-DD); overrides --since." },
+    { name: "limit", type: "integer", description: "Most recent items to return (default 200)." },
+  ],
+  run: (ctx, a) => loadExplain().then((m) => m.runActivity(ctx, a)),
 });
