@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint ccd626ec31d5 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint d7fcdc4278dd (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -479,7 +479,10 @@ var home_exports = {};
 __export(home_exports, {
   appendLine: () => appendLine,
   assertSafeOutputPath: () => assertSafeOutputPath,
+  bindingTag: () => bindingTag,
+  boundElsewhere: () => boundElsewhere,
   ensureDir: () => ensureDir,
+  homeBinding: () => homeBinding,
   isJsonObject: () => isJsonObject,
   paths: () => paths,
   readJson: () => readJson,
@@ -491,10 +494,10 @@ __export(home_exports, {
   writeNewFileExclusive: () => writeNewFileExclusive
 });
 import { appendFile, copyFile, link, mkdir, open, readFile, rename, rm, writeFile, chmod, stat, lstat, realpath } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync as realpathSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve as resolve2, sep as sep2 } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 function upHome() {
   return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join(homedir(), ".universal-profile");
 }
@@ -641,6 +644,31 @@ async function assertSafeOutputPath(given, opts) {
     }
   }
   return file2;
+}
+function homeBinding(home) {
+  let dir = resolve2(home);
+  let tail = "";
+  let real = dir;
+  for (; ; ) {
+    try {
+      real = join(realpathSync2.native(dir), tail);
+      break;
+    } catch {
+    }
+    const up = dirname(dir);
+    if (up === dir) break;
+    tail = join(basename(dir), tail);
+    dir = up;
+  }
+  return createHash("sha256").update(`up-home\0${real}`).digest("hex").slice(0, 16);
+}
+function bindingTag(home) {
+  return `up-home:${homeBinding(home)}`;
+}
+function boundElsewhere(id, home) {
+  return new UpError("KEY_BOUND_ELSEWHERE", `the key ${id} is bound to another state folder, not to ${home}; it is not used from here`, {
+    hint: "use the folder it was made in (UP_HOME); if this folder is its new home, the human approves: up key rebind (KEYSTORE code)"
+  });
 }
 var KEY_SHAPED_NAME, KEYSTORE_NAME, paths;
 var init_home = __esm({
@@ -3368,11 +3396,9 @@ var init_base = __esm({
       async has(address) {
         return this.hasSecret(storageId(address));
       }
-      /**
-       * Internal: returns the private key for `address` after verifying it derives
-       * to that address. Only for in-process signing and the encrypted keystore
-       * backup; never returned from a verb.
-       */
+      // Internal: returns the private key for `address` after verifying it derives
+      // to that address. Only for in-process signing and the encrypted keystore
+      // backup; never returned from a verb.
       async exportPrivateKey(address) {
         const id = storageId(address);
         const raw = await this.readSecret(id);
@@ -3386,10 +3412,8 @@ var init_base = __esm({
         }
         return key;
       }
-      /**
-       * The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
-       * EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
-       */
+      // The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
+      // EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
       async exportForBackup(address) {
         return this.exportPrivateKey(address);
       }
@@ -3743,15 +3767,18 @@ function parseBool(out) {
   if (/^b\s+false$/.test(t) || /^\(\s*<?false>?\s*,?\s*\)$/.test(t)) return false;
   return null;
 }
-var SECRET_TOOL_BIN, SECRET_LABEL, DEFAULT_COLLECTION, LinuxSecretServiceBackend;
+var SECRET_TOOL_BIN, SECRET_LABEL, DEFAULT_COLLECTION, BOUND, LinuxSecretServiceBackend;
 var init_linux_secret_service = __esm({
   "src/signer/linux-secret-service.ts"() {
     init_errors();
     init_base();
+    init_home();
+    init_secret_guard();
     init_proc();
     SECRET_TOOL_BIN = "secret-tool";
     SECRET_LABEL = "Universal Profile controller key";
     DEFAULT_COLLECTION = "/org/freedesktop/secrets/aliases/default";
+    BOUND = ["up-bound", "1"];
     LinuxSecretServiceBackend = class extends KeyBackend {
       id = "linux-secret-service";
       label = "desktop keyring (Secret Service)";
@@ -3760,8 +3787,10 @@ var init_linux_secret_service = __esm({
       env;
       timeoutMs;
       which;
+      homeFn;
       constructor(opts = {}) {
         super();
+        this.homeFn = opts.home ?? upHome;
         this.which = opts.which ?? ((n) => resolveSystemBinary(n));
         this.run = opts.run ?? runProcess;
         this.platform = opts.platform ?? process.platform;
@@ -3781,13 +3810,13 @@ var init_linux_secret_service = __esm({
           ]
         };
       }
-      /** Runs a helper resolved from the system directories; reports ENOENT when it is not installed there. */
+      // Runs a helper resolved from the system directories; reports ENOENT when it is not installed there.
       async tool(name, args, opts) {
         const bin = this.which(name);
         if (!bin) return { code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: "ENOENT", message: `${name} not found in the system directories` } };
         return this.run(bin, args, opts);
       }
-      /** Non-prompting lock check (never activates a keyring daemon, never shows a dialog). */
+      // Non-prompting lock check (never activates a keyring daemon, never shows a dialog).
       async collectionState() {
         if (!this.env.DBUS_SESSION_BUS_ADDRESS && !this.env.XDG_RUNTIME_DIR) return "no-service";
         const owner = await this.tool("busctl", ["--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.secrets"], { timeoutMs: 5e3 });
@@ -3828,30 +3857,51 @@ var init_linux_secret_service = __esm({
       async storeSecret(id, privateKey) {
         await this.requireUnlocked();
         if (await this.lookupRaw(id)) throw new UpError("INTERNAL", `a keyring item for ${id} already exists; refusing to overwrite it`);
-        const r = await this.tool(SECRET_TOOL_BIN, ["store", `--label=${SECRET_LABEL}`, "service", keystoreService(), "account", id], { input: privateKey, timeoutMs: this.timeoutMs });
-        if (r.error || r.code !== 0) throw this.mapError(r, "store the key in", [privateKey]);
+        await this.storeBound(id, privateKey);
+      }
+      // The attributes of this folder's item.
+      here() {
+        return [...BOUND, "up-home", homeBinding(this.homeFn())];
+      }
+      // Stores a new item bound to this folder (an item with other attributes is never replaced).
+      async storeBound(id, key) {
+        const r = await this.tool(SECRET_TOOL_BIN, ["store", `--label=${SECRET_LABEL}`, "service", keystoreService(), "account", id, ...this.here()], { input: key, timeoutMs: this.timeoutMs });
+        if (r.error || r.code !== 0) throw this.mapError(r, "store the key in", [key]);
+      }
+      // key rebind: drops the item bound to another folder (`hash`), only while this folder's item holds the same key
+      async clearBinding(id, hash) {
+        const old = ["up-home", hash];
+        const here = await this.lookupRaw(id, this.here());
+        if (!here || here !== await this.lookupRaw(id, old) || old[1] === this.here()[3]) throw new UpError("SIGNER_LOCKED", `the keyring item for ${id} was not moved; both are kept`);
+        await this.deleteSecret(id, old);
       }
       async readSecret(id) {
         await this.requireUnlocked();
-        const v = await this.lookupRaw(id);
-        if (!v) throw new UpError("NO_SIGNER", `no keyring item for ${id} (service "${keystoreService()}")`, { hint: missingKeyHint("the desktop keyring") });
-        return v;
+        const v = await this.lookupRaw(id, this.here());
+        if (v) return v;
+        if (await this.lookupRaw(id, BOUND)) throw boundElsewhere(id, this.homeFn());
+        const legacy = await this.lookupRaw(id);
+        if (!legacy) throw new UpError("NO_SIGNER", `no keyring item for ${id} (service "${keystoreService()}")`, { hint: missingKeyHint("the desktop keyring") });
+        return legacy;
       }
-      async deleteSecret(id) {
+      async deleteSecret(id, extra = []) {
         await this.requireUnlocked();
-        const r = await this.tool(SECRET_TOOL_BIN, ["clear", "service", keystoreService(), "account", id], { timeoutMs: this.timeoutMs });
+        const r = await this.tool(SECRET_TOOL_BIN, ["clear", "service", keystoreService(), "account", id, ...extra], { timeoutMs: this.timeoutMs });
         if (r.error || r.code !== 0 && r.code !== 1) throw this.mapError(r, "delete the key from");
       }
       async hasSecret(id) {
         await this.requireUnlocked();
         return await this.lookupRaw(id) !== null;
       }
-      /** Secret value or null when absent (secret-tool exits 1 with empty output). */
-      async lookupRaw(id) {
-        const r = await this.tool(SECRET_TOOL_BIN, ["lookup", "service", keystoreService(), "account", id], { timeoutMs: this.timeoutMs });
+      // Secret value or null when absent (secret-tool exits 1 with empty output); `extra` narrows the item by attribute. A value found is registered with the guard.
+      async lookupRaw(id, extra = []) {
+        const r = await this.tool(SECRET_TOOL_BIN, ["lookup", "service", keystoreService(), "account", id, ...extra], { timeoutMs: this.timeoutMs });
         if (r.error) throw this.mapError(r, "read the key from");
         const v = r.stdout.toString("utf8").trim();
-        if (r.code === 0 && v) return v;
+        if (r.code === 0 && v) {
+          registerSecret(v);
+          return v;
+        }
         if (r.code === 0 || r.code === 1 && !r.stderr.trim()) return null;
         throw this.mapError(r, "read the key from");
       }
@@ -3879,22 +3929,13 @@ var init_linux_secret_service = __esm({
 import { readFile as readFile3, rm as rm3 } from "node:fs/promises";
 import { existsSync as existsSync8 } from "node:fs";
 import { join as join5 } from "node:path";
-import { createHash, randomBytes as randomBytes2 } from "node:crypto";
-import { realpathSync as realpathSync2 } from "node:fs";
+import { randomBytes as randomBytes2 } from "node:crypto";
 function parseHasTpm2(stdout) {
   const first = stdout.trim().split("\n")[0]?.trim().toLowerCase();
   return first === "yes" || first === "no" || first === "partial" ? first : null;
 }
 function credentialName(id) {
   return `up-signer-${id}`;
-}
-function homeBinding(home) {
-  let real = home;
-  try {
-    real = realpathSync2(home);
-  } catch {
-  }
-  return createHash("sha256").update(`up-home\0${real}`).digest("hex").slice(0, 16);
 }
 function boundCredentialName(id, home) {
   return `${credentialName(id)}-${homeBinding(home)}`;
@@ -3908,6 +3949,7 @@ var init_linux_systemd_creds = __esm({
     init_secret_guard();
     init_env();
     init_proc();
+    init_home();
     SYSTEMD_CREDS_BIN = "systemd-creds";
     MIN_SYSTEMD_VERSION = 256;
     LinuxSystemdCredsBackend = class extends KeyBackend {
@@ -3918,6 +3960,7 @@ var init_linux_systemd_creds = __esm({
       dirFn;
       timeoutMs;
       which;
+      // The state folder keys are bound to (F7; binding and key rebind live in binding-run.ts, loaded on demand).
       homeFn;
       constructor(opts = {}) {
         super();
@@ -3963,7 +4006,7 @@ var init_linux_systemd_creds = __esm({
         }
         return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
       }
-      /** F11: a TPM2 chip? Without one a full disk copy holds everything needed to decrypt. Null: unknown. */
+      // F11: a TPM2 chip? Without one a full disk copy holds everything needed to decrypt. Null: unknown.
       async tpm2() {
         if (this.platform !== "linux") return null;
         const bin = this.which(SYSTEMD_CREDS_BIN);
@@ -3978,48 +4021,20 @@ var init_linux_systemd_creds = __esm({
         this.assertPlatform();
         const f = this.file(id);
         if (existsSync8(f)) throw new UpError("INTERNAL", `a credential file for ${id} already exists; refusing to overwrite it`);
-        const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${boundCredentialName(id, this.homeFn())}`, "-", "-"], { input: privateKey, timeoutMs: this.timeoutMs });
-        if (r.error || r.code !== 0 || r.stdout.length === 0) throw this.mapError(r, "encrypt", [privateKey]);
         await ensureDir(this.dirFn(), 448);
-        await writeFileAtomic(f, r.stdout, 384);
+        await writeFileAtomic(f, await this.encrypt(privateKey, boundCredentialName(id, this.homeFn())), 384);
       }
-      decrypt(blob, name) {
-        return this.run(this.bin(), ["decrypt", "--user", `--name=${name}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
+      // Encrypts `key` under credential name `name` (the ciphertext).
+      async encrypt(key, name) {
+        const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${name}`, "-", "-"], { input: key, timeoutMs: this.timeoutMs });
+        if (r.error || r.code !== 0 || r.stdout.length === 0) throw this.mapError(r, "encrypt", [key]);
+        return r.stdout;
       }
-      /** Opens bound to this folder, only with the 1.x name, or only for another folder; throws when it does not open. */
-      async binding(id) {
-        const blob = await this.blob(id);
-        const opens = async (name) => {
-          const r = await this.decrypt(blob, name);
-          return !r.error && r.code === 0;
-        };
-        if (await opens(boundCredentialName(id, this.homeFn()))) return "bound";
-        if (await opens(credentialName(id))) return "unbound";
-        const any = await this.decrypt(blob, "");
-        if (!any.error && any.code === 0) return "elsewhere";
-        throw this.mapError(any, "decrypt");
-      }
-      /** key rebind: re-encrypt for this folder's name (same key; the old file is kept as .bak). */
-      async rebind(id, fromHome) {
-        this.assertPlatform();
-        const blob = await this.blob(id);
-        const names = [boundCredentialName(id, this.homeFn()), credentialName(id), ...fromHome ? [boundCredentialName(id, fromHome)] : [], ""];
-        for (const [i, name] of names.entries()) {
-          const r = await this.decrypt(blob, name);
-          if (r.error || r.code !== 0) continue;
-          if (i === 0) return { from: "bound" };
-          const key = r.stdout.toString("utf8").trim();
-          registerSecret(key);
-          const enc = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${boundCredentialName(id, this.homeFn())}`, "-", "-"], { input: key, timeoutMs: this.timeoutMs });
-          if (enc.error || enc.code !== 0 || enc.stdout.length === 0) throw this.mapError(enc, "encrypt", [key]);
-          const check = await this.decrypt(enc.stdout, boundCredentialName(id, this.homeFn()));
-          if (check.error || check.code !== 0 || check.stdout.toString("utf8").trim() !== key) throw new UpError("SIGNER_LOCKED", "the rebound credential did not read back; nothing was changed");
-          const f = this.file(id);
-          await writeFileAtomic(`${f}.${i === 1 ? "unbound" : homeBinding(fromHome ?? "elsewhere")}.bak`, blob, 384);
-          await writeFileAtomic(f, enc.stdout, 384);
-          return { from: i === 1 ? "unbound" : "elsewhere" };
-        }
-        throw new UpError("SIGNER_LOCKED", `the credential for ${id} does not open on this machine for any known folder`, { hint: "pass --from <the state folder it was made in>; or restore the key from its backup" });
+      // Decrypts with credential name `name` ("" turns systemd's name check off). A key that comes out is registered with the guard.
+      async decrypt(blob, name) {
+        const r = await this.run(this.bin(), ["decrypt", "--user", `--name=${name}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
+        if (!r.error && r.code === 0) registerSecret(r.stdout.toString("utf8").trim());
+        return r;
       }
       async blob(id) {
         this.assertPlatform();
@@ -4038,12 +4053,7 @@ var init_linux_systemd_creds = __esm({
         const legacy = await this.decrypt(blob, credentialName(id));
         if (!legacy.error && legacy.code === 0) return legacy.stdout.toString("utf8").trim();
         const any = await this.decrypt(blob, "");
-        if (!any.error && any.code === 0) {
-          registerSecret(any.stdout.toString("utf8").trim());
-          throw new UpError("KEY_BOUND_ELSEWHERE", `the key ${id} is bound to another state folder, not to ${this.homeFn()}; it is not used from here`, {
-            hint: "use the state folder the key was made in (UP_HOME); if this folder really is its new home (it was moved), the human approves: up key rebind (KEYSTORE code)"
-          });
-        }
+        if (!any.error && any.code === 0) throw boundElsewhere(id, this.homeFn());
         throw this.mapError(r, "decrypt");
       }
       async deleteSecret(id) {
@@ -4085,6 +4095,7 @@ var init_macos_keychain = __esm({
   "src/signer/macos-keychain.ts"() {
     init_errors();
     init_base();
+    init_home();
     init_proc();
     SECURITY_BIN = "/usr/bin/security";
     KEYCHAIN_LABEL = "Universal Profile controller key";
@@ -4102,8 +4113,10 @@ var init_macos_keychain = __esm({
       platform;
       exists;
       timeoutMs;
+      homeFn;
       constructor(opts = {}) {
         super();
+        this.homeFn = opts.home ?? upHome;
         this.run = opts.run ?? runProcess;
         this.platform = opts.platform ?? process.platform;
         this.exists = opts.exists ?? existsSync9;
@@ -4133,18 +4146,38 @@ var init_macos_keychain = __esm({
         return probeResult(this, "os-keychain", true, "login keychain reachable via /usr/bin/security (default ACL, secret over stdin)");
       }
       async storeSecret(id, privateKey) {
+        await this.write(id, privateKey, false);
+      }
+      // Adds the item bound to this folder; `update` (key rebind only) rewrites the existing item in place (-U).
+      async write(id, privateKey, update) {
         this.assertPlatform();
         const service = keystoreService();
         const hex2 = privateKey.startsWith("0x") ? privateKey.slice(2) : privateKey;
         if (!/^[0-9a-f]{64}$/.test(hex2)) throw new UpError("INTERNAL", "refusing to store a malformed key");
-        const line = `add-generic-password -s ${service} -a ${id} -l "${KEYCHAIN_LABEL}" -w ${hex2}
+        const line = `add-generic-password ${update ? "-U " : ""}-s ${service} -a ${id} -l "${KEYCHAIN_LABEL}" -j ${bindingTag(this.homeFn())} -w ${hex2}
 `;
         const r = await this.run(SECURITY_BIN, ["-i"], { input: line, timeoutMs: this.timeoutMs });
         if (!r.error && r.code === 0) return;
         if (r.code === EXIT_DUPLICATE) throw new UpError("INTERNAL", `a keychain item for ${id} already exists (service ${service}); refusing to overwrite it`);
         throw this.mapError(r, "store the key in", [hex2]);
       }
+      // The item's comment (without -w/-g only public attributes are printed): "up-home:<hash>" on a 2.0 key, null on a 1.x key.
+      async tag(id) {
+        this.assertPlatform();
+        const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id], { timeoutMs: this.timeoutMs });
+        if (r.code === EXIT_NOT_FOUND) throw notFound(id, keystoreService());
+        if (r.error || r.code !== 0) throw this.mapError(r, "look up the key in");
+        const m = /^\s*"icmt"<blob>=(.*)$/m.exec(r.stdout.toString("utf8"));
+        const v = m?.[1].trim();
+        return !v || v === "<NULL>" ? null : v.replace(/^"(.*)"$/, "$1");
+      }
       async readSecret(id) {
+        const tag = await this.tag(id);
+        if (tag !== null && tag !== bindingTag(this.homeFn())) throw boundElsewhere(id, this.homeFn());
+        return this.readRaw(id);
+      }
+      // The secret, without the folder check (readSecret; key rebind).
+      async readRaw(id) {
         this.assertPlatform();
         const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id, "-w"], { timeoutMs: this.timeoutMs });
         if (!r.error && r.code === 0) return r.stdout.toString("utf8").trim();
@@ -4158,11 +4191,10 @@ var init_macos_keychain = __esm({
         throw this.mapError(r, "delete the key from");
       }
       async hasSecret(id) {
-        this.assertPlatform();
-        const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id], { timeoutMs: this.timeoutMs });
-        if (!r.error && r.code === 0) return true;
-        if (r.code === EXIT_NOT_FOUND) return false;
-        throw this.mapError(r, "look up the key in");
+        return this.tag(id).then(
+          () => true,
+          (e) => e.code === "NO_SIGNER" ? false : Promise.reject(e)
+        );
       }
       assertPlatform() {
         if (this.platform !== "darwin") throw new UpError("SIGNER_BACKEND_UNAVAILABLE", "the macos-keychain backend only works on macOS", { hint: "run: up key backend" });
@@ -4360,6 +4392,11 @@ import { randomBytes as randomBytes3 } from "node:crypto";
 function powershellArgs(script) {
   return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
 }
+function parseBlobFile(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const [tag, blob] = lines.length === 2 && /^up-home:[0-9a-f]{16}$/.test(lines[0]) ? [lines[0], lines[1]] : lines.length === 1 ? [null, lines[0]] : [null, ""];
+  return /^[A-Za-z0-9+/]+=*$/.test(blob.trim()) ? { tag, blob: blob.trim() } : null;
+}
 function parsePsOutput(stdout) {
   const i = stdout.indexOf("UPOK:");
   if (i < 0) return null;
@@ -4388,7 +4425,7 @@ function psError(r, secrets2) {
   if (m) return m[1].replace(/:([0-9A-F]{8})$/, " (HRESULT 0x$1)");
   return stderrSummary(r, secrets2) || r.error?.message || `exit ${r.code}`;
 }
-var PS_PRELUDE, PS_ERR, SCOPE, PS_PROTECT, PS_UNPROTECT, PS_CANARY, WindowsDpapiBackend;
+var PS_PRELUDE, PS_ERR, SCOPE, PS_ENTROPY, PS_PROTECT, PS_UNPROTECT, PS_CANARY, WindowsDpapiBackend;
 var init_windows_dpapi = __esm({
   "src/signer/windows-dpapi.ts"() {
     init_errors();
@@ -4399,8 +4436,9 @@ var init_windows_dpapi = __esm({
     PS_PRELUDE = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';";
     PS_ERR = "catch{[Console]::Error.Write('UPERR:'+$_.Exception.GetType().FullName+':'+('{0:X8}' -f $_.Exception.HResult));exit 3}";
     SCOPE = "[Security.Cryptography.DataProtectionScope]::CurrentUser";
-    PS_PROTECT = PS_PRELUDE + `try{Add-Type -AssemblyName System.Security;$s=[Console]::In.ReadToEnd().Trim();$b=[Text.Encoding]::ASCII.GetBytes($s);$p=[Security.Cryptography.ProtectedData]::Protect($b,$null,${SCOPE});[Array]::Clear($b,0,$b.Length);[Console]::Out.Write('UPOK:'+[Convert]::ToBase64String($p))}` + PS_ERR;
-    PS_UNPROTECT = PS_PRELUDE + `try{Add-Type -AssemblyName System.Security;$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());$b=[Security.Cryptography.ProtectedData]::Unprotect($c,$null,${SCOPE});[Console]::Out.Write('UPOK:'+[Text.Encoding]::ASCII.GetString($b));[Array]::Clear($b,0,$b.Length)}` + PS_ERR;
+    PS_ENTROPY = "$e=$null;$t=[Console]::In.ReadLine();if($t){$e=[Text.Encoding]::ASCII.GetBytes($t.Trim())};";
+    PS_PROTECT = PS_PRELUDE + "try{Add-Type -AssemblyName System.Security;" + PS_ENTROPY + `$s=[Console]::In.ReadToEnd().Trim();$b=[Text.Encoding]::ASCII.GetBytes($s);$p=[Security.Cryptography.ProtectedData]::Protect($b,$e,${SCOPE});[Array]::Clear($b,0,$b.Length);[Console]::Out.Write('UPOK:'+[Convert]::ToBase64String($p))}` + PS_ERR;
+    PS_UNPROTECT = PS_PRELUDE + "try{Add-Type -AssemblyName System.Security;" + PS_ENTROPY + `$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());$b=[Security.Cryptography.ProtectedData]::Unprotect($c,$e,${SCOPE});[Console]::Out.Write('UPOK:'+[Text.Encoding]::ASCII.GetString($b));[Array]::Clear($b,0,$b.Length)}` + PS_ERR;
     PS_CANARY = PS_PRELUDE + `try{Add-Type -AssemblyName System.Security;$s=[Console]::In.ReadToEnd().Trim();$b=[Text.Encoding]::ASCII.GetBytes($s);$p=[Security.Cryptography.ProtectedData]::Protect($b,$null,${SCOPE});$u=[Security.Cryptography.ProtectedData]::Unprotect($p,$null,${SCOPE});[Console]::Out.Write('UPOK:'+[Text.Encoding]::ASCII.GetString($u))}` + PS_ERR;
     WindowsDpapiBackend = class extends KeyBackend {
       id;
@@ -4414,8 +4452,10 @@ var init_windows_dpapi = __esm({
       timeoutMs;
       psOverride;
       readFile;
+      homeFn;
       constructor(mode, opts = {}) {
         super();
+        this.homeFn = opts.home ?? upHome;
         this.mode = mode;
         this.id = mode === "windows" ? "windows-dpapi" : "wsl-dpapi";
         this.label = mode === "windows" ? "Windows DPAPI (current user)" : "Windows DPAPI via WSL interop (current Windows user)";
@@ -4448,7 +4488,7 @@ var init_windows_dpapi = __esm({
           ]
         };
       }
-      /** Absolute path to Windows PowerShell 5.1 — never resolved through $PATH. Null when not found (WSL). */
+      // Absolute path to Windows PowerShell 5.1 — never resolved through $PATH. Null when not found (WSL).
       powershellPath() {
         if (this.psOverride) return this.psOverride;
         if (this.mode === "windows") {
@@ -4491,27 +4531,48 @@ var init_windows_dpapi = __esm({
         await this.assertPlatform();
         const f = this.file(id);
         if (existsSync11(f)) throw new UpError("INTERNAL", `a DPAPI blob for ${id} already exists; refusing to overwrite it`);
-        const r = await this.run(this.ps(), powershellArgs(PS_PROTECT), { input: privateKey, timeoutMs: this.timeoutMs });
-        const blob = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
-        if (!blob || !/^[A-Za-z0-9+/]+=*$/.test(blob)) throw this.mapError(r, "protect", [privateKey]);
         await ensureDir(this.dirFn(), 448);
-        await writeFileAtomic(f, blob + "\n", 384);
+        const tag = bindingTag(this.homeFn());
+        await writeFileAtomic(f, `${tag}
+${await this.protect(privateKey, tag)}
+`, 384);
       }
-      async readSecret(id) {
+      // DPAPI-protects `key` with entropy `tag` (the base64 blob).
+      async protect(key, tag) {
+        const r = await this.run(this.ps(), powershellArgs(PS_PROTECT), { input: `${tag}
+${key}`, timeoutMs: this.timeoutMs });
+        const blob = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
+        if (!blob || !/^[A-Za-z0-9+/]+=*$/.test(blob)) throw this.mapError(r, "protect", [key]);
+        return blob;
+      }
+      // Unprotects `blob` with entropy `tag` ("" for a 1.x blob); null when it does not open.
+      async unprotect(blob, tag) {
+        const r = await this.run(this.ps(), powershellArgs(PS_UNPROTECT), { input: `${tag}
+${blob}`, timeoutMs: this.timeoutMs });
+        return { key: r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null, r };
+      }
+      // The blob file, parsed (binding line and blob).
+      async blobFile(id) {
         await this.assertPlatform();
-        let blob;
+        let text;
         try {
-          blob = (await readFile5(this.file(id), "utf8")).trim();
+          text = await readFile5(this.file(id), "utf8");
         } catch (e) {
           if (e.code === "ENOENT") {
             throw new UpError("NO_SIGNER", `no DPAPI blob for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its DPAPI blob file") });
           }
           throw new UpError("SIGNER_LOCKED", `cannot read the DPAPI blob for ${id} (${e.code ?? "error"})`);
         }
-        const r = await this.run(this.ps(), powershellArgs(PS_UNPROTECT), { input: blob, timeoutMs: this.timeoutMs });
-        const out = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
-        if (!out) throw this.mapError(r, "unprotect");
-        return out;
+        const p = parseBlobFile(text);
+        if (!p) throw new UpError("SIGNER_LOCKED", `the DPAPI blob file for ${id} is damaged`, { hint: "restore the key from its backup" });
+        return p;
+      }
+      async readSecret(id) {
+        const { tag, blob } = await this.blobFile(id);
+        if (tag && tag !== bindingTag(this.homeFn())) throw boundElsewhere(id, this.homeFn());
+        const { key, r } = await this.unprotect(blob, tag ?? "");
+        if (!key) throw this.mapError(r, "unprotect");
+        return key;
       }
       async deleteSecret(id) {
         await rm5(this.file(id), { force: true });
@@ -7991,7 +8052,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "ccd626ec31d5" : "source";
+var SOURCE = true ? "d7fcdc4278dd" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8259,8 +8320,7 @@ defineVerb({
     }
     try {
       const { hostGuardCheck, keyBindingCheck } = await import("./backup.mjs");
-      const binding = await keyBindingCheck(cfg);
-      if (binding) checks.push(binding);
+      checks.push(...await keyBindingCheck(cfg));
       checks.push(hostGuardCheck(ctx.home));
     } catch {
     }
@@ -8550,6 +8610,7 @@ defineVerb({
 // src/signer/verbs.ts
 var verbs_exports2 = {};
 __export(verbs_exports2, {
+  chainText: () => chainText,
   importRecorded: () => importRecorded,
   initVerb: () => initVerb,
   keptKeys: () => keptKeys,
@@ -8560,6 +8621,7 @@ __export(verbs_exports2, {
   keyNewCandidateVerb: () => keyNewCandidateVerb,
   keyRebindVerb: () => keyRebindVerb,
   keyVerbs: () => keyVerbs,
+  perChainLines: () => perChainLines,
   readCandidates: () => readCandidates,
   updateCandidates: () => updateCandidates,
   withKeyLock: () => withKeyLock,
@@ -9308,41 +9370,8 @@ var keyBackendVerb = defineVerb({
   summary: "Check every key store on this machine and show which one protects the controller key.",
   risk: "local",
   params: [],
-  async run(ctx) {
-    const cfg = await ctx.config();
-    const [probes, env] = await Promise.all([probeAll(), environment()]);
-    const activeId = cfg.controller?.backend;
-    const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
-    const tpm2 = activeId ? await tpm2Of(activeId) : void 0;
-    const active = activeId ? { address: cfg.controller.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), honest: "", ...tpm2 !== void 0 ? { tpm2 } : {}, custodyWarnings: custody } : null;
-    if (active) active.honest = plainProtection(active.protection, { tpm2 });
-    const perChain2 = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
-    const chainCustody = perChain2.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
-    const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
-    const lines = [];
-    lines.push(active ? `Active: ${active.backend} — ${active.honest}` : "Active: none (run: up init)");
-    lines.push(...perChainLines(ctx, cfg));
-    for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
-    const warnings = [];
-    const ap = activeId ? probes.find((p) => p.id === activeId) : void 0;
-    if (ap && !ap.available) warnings.push(`the active key store ${ap.id} is not available right now: ${ap.reason}`);
-    for (const k of perChain2) {
-      const p = probes.find((x) => x.id === k.backend);
-      if (k.backend !== activeId && p && !p.available) warnings.push(`the key store ${p.id} of the key for ${chainText(ctx, k.chainId)} is not available right now: ${p.reason}`);
-    }
-    warnings.push(...custody, ...chainCustody);
-    for (const w of warnings) lines.push(`Warning: ${w}`);
-    return {
-      data: {
-        active,
-        chainControllers: perChain2,
-        backends: probes,
-        environment: { platform: env.platform, wsl: env.wsl, container: env.container, vm: env.vm, agentHost: env.agentHost, headless: env.headless, ssh: env.ssh, systemdVersion: env.systemdVersion, declaredAgentVm: env.isolated, unattendedHost: env.unattendedHost, hints: env.hints }
-      },
-      text: lines.join("\n"),
-      ...warnings.length ? { warnings } : {}
-    };
-  }
+  // runs from the backup chunk (app.mjs is near its 1 MiB limit), like key backup and key rebind
+  run: (ctx) => import("./backup.mjs").then((m) => m.runKeyBackend(ctx))
 });
 REMOVED_PARAMS["key backup"] = {
   "explicit-consent": "the human's EXPORT code replaces it: run without it; the refusal shows them the code and a generated password",
@@ -9561,7 +9590,7 @@ var keyRebindVerb = defineVerb({
   name: "key rebind",
   group: "key",
   summary: "Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.",
-  description: "Only systemd-creds keys are bound in 2.0.0 (the credential name carries a hash of the folder's real path); keys in other stores are not bound, and plain key files cannot be: whoever can copy the file has the key. Re-encrypts the credential for this folder; the key itself is unchanged and the previous file is kept as a .bak. A rebound key no longer loads in 1.1.x.",
+  description: "Keys made by 2.0 in the macOS keychain, systemd-creds, the desktop keyring or Windows DPAPI are bound to the real path of their folder, next to the key (never inside it); keys made by 1.x are not bound until rebound; plain key files cannot be: whoever can copy the file has the key. The key is unchanged. A key rebound in systemd-creds or DPAPI no longer loads in 1.1.x. For the desktop keyring, pass --from <the old folder> when the key is bound to another one.",
   risk: "secret",
   params: [
     { name: "address", type: "string", positional: 0, description: "The key (default: the agent's default key)." },

@@ -48,11 +48,9 @@ export abstract class KeyBackend implements SignerBackend {
     return this.hasSecret(storageId(address));
   }
 
-  /**
-   * Internal: returns the private key for `address` after verifying it derives
-   * to that address. Only for in-process signing and the encrypted keystore
-   * backup; never returned from a verb.
-   */
+  // Internal: returns the private key for `address` after verifying it derives
+  // to that address. Only for in-process signing and the encrypted keystore
+  // backup; never returned from a verb.
   async exportPrivateKey(address: Address): Promise<Hex> {
     const id = storageId(address);
     const raw = await this.readSecret(id);
@@ -67,10 +65,8 @@ export abstract class KeyBackend implements SignerBackend {
     return key;
   }
 
-  /**
-   * The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
-   * EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
-   */
+  // The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
+  // EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
   async exportForBackup(address: Address): Promise<Hex> {
     return this.exportPrivateKey(address);
   }

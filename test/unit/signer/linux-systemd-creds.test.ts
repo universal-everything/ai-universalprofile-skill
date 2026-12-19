@@ -3,7 +3,8 @@ import { readFile, stat } from "node:fs/promises";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { recoverMessageAddress } from "viem";
-import { LinuxSystemdCredsBackend, boundCredentialName, credentialName } from "../../../src/signer/linux-systemd-creds.ts";
+import { LinuxSystemdCredsBackend, boundCredentialName, credentialName, homeBinding } from "../../../src/signer/linux-systemd-creds.ts";
+import { keyBinding, rebindKey } from "../../../src/signer/binding-run.ts";
 import { catchErr, enoent, errorText, fakeRun, out, tempHome } from "./helpers.ts";
 
 /** Fake systemd-creds: "encrypts" as ENC|<name>|base64(plaintext); decrypt checks the name binding. */
@@ -109,7 +110,7 @@ describe("linux-systemd-creds (mocked)", () => {
     const address = await a.create();
     const id = address.toLowerCase();
     const key = run.calls.find((c) => c.args[0] === "encrypt")!.input;
-    expect(await a.binding(id)).toBe("bound");
+    expect(await keyBinding(a, id)).toBe("bound");
     // the agent points UP_HOME at a second folder holding a copy of the credential file
     const other = mkdtempSync(join(tmpdir(), "up-f7-"));
     mkdirSync(join(other, "keys"));
@@ -119,9 +120,9 @@ describe("linux-systemd-creds (mocked)", () => {
     expect(e.code).toBe("KEY_BOUND_ELSEWHERE");
     expect(e.hint).toMatch(/key rebind/);
     expect(errorText(e)).not.toContain(key.slice(2));
-    expect(await b.binding(id)).toBe("elsewhere");
+    expect(await keyBinding(b, id)).toBe("elsewhere");
     // rebind (the verb asks the human's KEYSTORE code first): loads there, no longer in the first folder; the old file is kept
-    expect(await b.rebind(id)).toEqual({ from: "elsewhere" });
+    expect(await rebindKey(b, id)).toEqual({ from: "elsewhere" });
     const reloaded = await b.load(address);
     expect(reloaded.address).toBe(address);
     expect(await b.exportPrivateKey(address)).toBe(key); // the key payload is byte-identical
@@ -139,10 +140,41 @@ describe("linux-systemd-creds (mocked)", () => {
     mkdirSync(join(home.dir, "keys"), { recursive: true });
     writeFileSync(join(home.dir, "keys", `${id}.cred`), `ENC|${credentialName(id)}|${Buffer.from(key).toString("base64")}`);
     const b = make(run);
-    expect(await b.binding(id)).toBe("unbound");
+    expect(await keyBinding(b, id)).toBe("unbound");
     expect(await b.exportPrivateKey(id as any)).toBe(key);
-    expect(await b.rebind(id)).toEqual({ from: "unbound" });
-    expect(await b.binding(id)).toBe("bound");
+    expect(await rebindKey(b, id)).toEqual({ from: "unbound" });
+    expect(await keyBinding(b, id)).toBe("bound");
     expect(await b.exportPrivateKey(id as any)).toBe(key);
+  });
+
+  it("F7 details: the folder hash ignores ./, a trailing / and folders that do not exist yet; a new key in a folder not made yet loads back; rebind never binds another address's key", async () => {
+    const { mkdirSync, writeFileSync, symlinkSync } = await import("node:fs");
+    const { relative } = await import("node:path");
+    const missing = join(home.dir, "not-yet", "state");
+    expect(homeBinding(`${missing}/`)).toBe(homeBinding(missing));
+    expect(homeBinding(relative(process.cwd(), missing))).toBe(homeBinding(missing));
+    if (process.platform !== "win32") {
+      // a symlinked parent of a folder that does not exist: the real path counts
+      mkdirSync(join(home.dir, "real"));
+      symlinkSync(join(home.dir, "real"), join(home.dir, "link"));
+      expect(homeBinding(join(home.dir, "link", "x"))).toBe(homeBinding(join(home.dir, "real", "x")));
+    }
+    // store into a state folder that is created only by the store itself (ensureDir first): reads back, bound
+    const run = fakeCreds();
+    const fresh = join(home.dir, "fresh-home");
+    const b = new LinuxSystemdCredsBackend({ run, platform: "linux", dir: () => join(fresh, "keys"), which: (n) => n, home: () => fresh });
+    const address = await b.create();
+    expect(await keyBinding(b, address.toLowerCase())).toBe("bound");
+    // a credential file renamed to another address is not rebound (nothing written)
+    const other = "0x" + "22".repeat(32);
+    const { addressOf } = await import("../../../src/signer/local-signer.ts");
+    const victim = addressOf(("0x" + "33".repeat(32)) as any).toLowerCase();
+    mkdirSync(join(home.dir, "keys"), { recursive: true });
+    const swapped = `ENC|${credentialName(victim)}|${Buffer.from(other).toString("base64")}`;
+    writeFileSync(join(home.dir, "keys", `${victim}.cred`), swapped);
+    const e = await catchErr(rebindKey(make(run), victim));
+    expect(e.code).toBe("SIGNER_LOCKED");
+    expect(e.message).toMatch(/different address/);
+    expect(await readFile(join(home.dir, "keys", `${victim}.cred`), "utf8")).toBe(swapped);
   });
 });

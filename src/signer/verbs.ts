@@ -26,7 +26,7 @@ import { readConfigFile } from "../core/context.ts";
 import { writeInitialPolicy } from "../core/policy.ts";
 import { inventoryFile, readInventory, recordKey } from "./inventory.ts";
 import { missingKeyHint } from "./base.ts";
-import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll, tpm2Of } from "./index.ts";
+import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection } from "./index.ts";
 import { chainControllerList, controllerFor } from "./select.ts";
 import type { AgentHost } from "./env.ts";
 
@@ -194,7 +194,7 @@ function explicitChain(args: Record<string, any>): boolean {
 }
 
 /** "Base (8453)" when the registry knows the chain, else "chain 8453". */
-function chainText(ctx: VerbContext, chainId: number): string {
+export function chainText(ctx: VerbContext, chainId: number): string {
   try {
     return `${ctx.registry.chain(chainId).name} (${chainId})`;
   } catch {
@@ -202,7 +202,7 @@ function chainText(ctx: VerbContext, chainId: number): string {
   }
 }
 
-function perChainLines(ctx: VerbContext, cfg: UpConfig): string[] {
+export function perChainLines(ctx: VerbContext, cfg: UpConfig): string[] {
   const own = chainControllerList(cfg);
   return own.length ? [`Own key per chain (used there instead of the default): ${own.map((c) => `${chainText(ctx, c.chainId)} → ${c.address} (${c.backend})`).join("; ")}`] : [];
 }
@@ -385,41 +385,8 @@ export const keyBackendVerb = defineVerb({
   summary: "Check every key store on this machine and show which one protects the controller key.",
   risk: "local",
   params: [],
-  async run(ctx) {
-    const cfg = await ctx.config();
-    const [probes, env] = await Promise.all([probeAll(), environment()]);
-    const activeId = cfg.controller?.backend;
-    const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
-    const tpm2 = activeId ? await tpm2Of(activeId) : undefined;
-    const active = activeId ? { address: cfg.controller!.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), honest: "", ...(tpm2 !== undefined ? { tpm2 } : {}), custodyWarnings: custody } : null;
-    if (active) active.honest = plainProtection(active.protection, { tpm2 });
-    const perChain = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
-    const chainCustody = perChain.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
-    const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
-    const lines: string[] = [];
-    lines.push(active ? `Active: ${active.backend} — ${active.honest}` : "Active: none (run: up init)");
-    lines.push(...perChainLines(ctx, cfg));
-    for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
-    const warnings: string[] = [];
-    const ap = activeId ? probes.find((p) => p.id === activeId) : undefined;
-    if (ap && !ap.available) warnings.push(`the active key store ${ap.id} is not available right now: ${ap.reason}`);
-    for (const k of perChain) {
-      const p = probes.find((x) => x.id === k.backend);
-      if (k.backend !== activeId && p && !p.available) warnings.push(`the key store ${p.id} of the key for ${chainText(ctx, k.chainId)} is not available right now: ${p.reason}`);
-    }
-    warnings.push(...custody, ...chainCustody);
-    for (const w of warnings) lines.push(`Warning: ${w}`);
-    return {
-      data: {
-        active,
-        chainControllers: perChain,
-        backends: probes,
-        environment: { platform: env.platform, wsl: env.wsl, container: env.container, vm: env.vm, agentHost: env.agentHost, headless: env.headless, ssh: env.ssh, systemdVersion: env.systemdVersion, declaredAgentVm: env.isolated, unattendedHost: env.unattendedHost, hints: env.hints },
-      },
-      text: lines.join("\n"),
-      ...(warnings.length ? { warnings } : {}),
-    };
-  },
+  // runs from the backup chunk (app.mjs is near its 1 MiB limit), like key backup and key rebind
+  run: (ctx) => import("../backup/run.ts").then((m) => m.runKeyBackend(ctx)),
 });
 
 // ---------------------------------------------------------------------------
@@ -678,8 +645,8 @@ export const keyRebindVerb = defineVerb({
   group: "key",
   summary: "Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.",
   description:
-    "Only systemd-creds keys are bound in 2.0.0 (the credential name carries a hash of the folder's real path); keys in other stores are not bound, and plain key files cannot be: whoever can copy the file has the key. " +
-    "Re-encrypts the credential for this folder; the key itself is unchanged and the previous file is kept as a .bak. A rebound key no longer loads in 1.1.x.",
+    "Keys made by 2.0 in the macOS keychain, systemd-creds, the desktop keyring or Windows DPAPI are bound to the real path of their folder, next to the key (never inside it); keys made by 1.x are not bound until rebound; plain key files cannot be: whoever can copy the file has the key. " +
+    "The key is unchanged. A key rebound in systemd-creds or DPAPI no longer loads in 1.1.x. For the desktop keyring, pass --from <the old folder> when the key is bound to another one.",
   risk: "secret",
   params: [
     { name: "address", type: "string", positional: 0, description: "The key (default: the agent's default key)." },

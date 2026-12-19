@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { UpConfig } from "../core/types.ts";
+import { keyBinding } from "./binding-run.ts";
 import { internalBackend } from "./index.ts";
+import { localControllers } from "./select.ts";
 
 export interface DoctorCheck {
   name: string;
@@ -14,21 +16,27 @@ export interface DoctorCheck {
   remedy?: string;
 }
 
-/** F7: bound (systemd-creds, 2.0 keys), unbound (1.x credentials, other stores) or cannot be bound (plain files). */
-export async function keyBindingCheck(cfg: UpConfig): Promise<DoctorCheck | undefined> {
-  const c = cfg.controller;
-  if (!c?.address) return undefined;
-  if (c.backend.endsWith("protected-file")) return { name: "key-binding", ok: true, detail: "a plain key file cannot be bound to this folder: whoever can copy the file has the key" };
-  const b = internalBackend(c.backend) as ReturnType<typeof internalBackend> & { binding?: (id: string) => Promise<string> };
-  if (typeof b.binding !== "function") return { name: "key-binding", ok: true, detail: `keys in ${c.backend} are not bound to the state folder in this version` };
-  try {
-    const state = await b.binding(c.address.toLowerCase());
-    if (state === "elsewhere") return { name: "key-binding", ok: false, detail: "the agent's key is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)", remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" };
-    if (state === "unbound") return { name: "key-binding", ok: true, detail: "made by 1.x: not bound to this folder (another UP_HOME with a copy of it could use it)", remedy: "up key rebind binds it (KEYSTORE code); a bound key no longer loads in 1.1.x" };
-    return { name: "key-binding", ok: true, detail: "bound to this state folder" };
-  } catch (e) {
-    return { name: "key-binding", ok: true, detail: `not checked: ${(e as Error).message.slice(0, 120)}` };
+/** F7, per key in use (default and per chain): bound, unbound (made by 1.x) or cannot be bound (plain files). */
+export async function keyBindingCheck(cfg: UpConfig): Promise<DoctorCheck[]> {
+  const out: DoctorCheck[] = [];
+  for (const k of localControllers(cfg)) {
+    const name = k.default ? "key-binding" : `key-binding:${k.chains.join(",")}`;
+    const who = k.default ? "the agent's key" : `the agent's key on chain ${k.chains.join(", ")}`;
+    if (k.backend.endsWith("protected-file")) {
+      out.push({ name, ok: true, detail: `${who} is a plain key file and cannot be bound to this folder: whoever can copy the file has the key` });
+      continue;
+    }
+    try {
+      const state = await keyBinding(internalBackend(k.backend), k.address.toLowerCase());
+      if (state === undefined) out.push({ name, ok: true, detail: `keys in ${k.backend} are not bound to the state folder in this version` });
+      else if (state === "elsewhere") out.push({ name, ok: false, detail: `${who} is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)`, remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" });
+      else if (state === "unbound") out.push({ name, ok: true, detail: `${who} was made by 1.x: not bound to this folder (another UP_HOME could use it)`, remedy: `up key rebind${k.default ? "" : ` ${k.address}`} binds it (KEYSTORE code); a bound key from systemd-creds or DPAPI no longer loads in 1.1.x` });
+      else out.push({ name, ok: true, detail: `${who} is bound to this state folder` });
+    } catch (e) {
+      out.push({ name, ok: true, detail: `not checked: ${(e as Error).message.slice(0, 120)}` });
+    }
   }
+  return out;
 }
 
 const read = (f: string): any => {

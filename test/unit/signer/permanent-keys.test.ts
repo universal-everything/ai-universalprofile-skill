@@ -54,10 +54,15 @@ describe("no key rotation or key deletion in the verb registry", () => {
     walk(src);
     const offenders = files.filter((f) => /\.remove\(/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
-    // deleteSecret() is called in exactly one place: the backend's own remove() (kept for tests only)
+    // deleteSecret() is called in exactly two places: the backend's own remove() (kept for tests only), and the
+    // desktop keyring's key rebind (WP4 F7), which drops the other folder's item only while this folder's item holds
+    // the same key (so the key itself is never deleted)
     const calls = files.flatMap((f) => (readFileSync(f, "utf8").match(/[\w.]*deleteSecret\(/g) ?? []).filter((m) => m !== "deleteSecret(").map((m) => `${f}: ${m}`));
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]).toMatch(/signer[\\/]base\.ts: this\.deleteSecret\($/);
+    expect(calls[1]).toMatch(/signer[\\/]linux-secret-service\.ts: this\.deleteSecret\($/);
+    const keyring = readFileSync(join(src, "signer", "linux-secret-service.ts"), "utf8");
+    expect(keyring).toMatch(/async clearBinding\(id: string, hash: string\)[^]*?const here = await this\.lookupRaw\(id, this\.here\(\)\);\s*if \(!here \|\| here !== \(await this\.lookupRaw\(id, old\)\)[^]*?throw[^]*?await this\.deleteSecret\(id, old\);/);
     const base = readFileSync(join(src, "signer", "base.ts"), "utf8");
     expect(base).toMatch(/async remove\(address: Address\): Promise<void> \{\s*await this\.deleteSecret\(storageId\(address\)\);\s*\}/);
   });

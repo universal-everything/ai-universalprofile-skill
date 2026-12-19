@@ -11,6 +11,10 @@
 //   lookup: secret-tool lookup service <svc> account <addr> → secret on stdout
 //   clear:  secret-tool clear service <svc> account <addr>
 // (`secret-tool search` is never used: it prints secrets.)
+// 2.0 (F7): a new item also carries `up-bound 1` and `up-home <hash of the real path of UP_HOME>`. Read: this
+// folder's item first; else any bound item means "bound elsewhere" (KEY_BOUND_ELSEWHERE, its secret is not used);
+// else a 1.x item (no binding) loads. 1.1.x loads 2.0 items too (it looks up service + account only).
+// Only secret-tool is used (no D-Bus attribute parsing on the load path). key rebind: binding-run.ts.
 // Known residual race: the collection could lock between the check and the
 // secret-tool call; secret-tool would then show an unlock prompt and we time
 // out (SIGNER_LOCKED). Talking D-Bus directly via busctl would avoid that but
@@ -19,11 +23,15 @@
 import { UpError } from "../core/errors.ts";
 import type { BackendProbe, Hex, ProtectionInfo } from "../core/types.ts";
 import { KeyBackend, missingKeyHint, probeResult } from "./base.ts";
+import { boundElsewhere, homeBinding, upHome } from "../core/home.ts";
+import { registerSecret } from "../core/secret-guard.ts";
 import { keystoreService, resolveSystemBinary, runProcess, stderrSummary, type RunFn, type RunOptions, type RunResult, type WhichFn } from "./proc.ts";
 
 export const SECRET_TOOL_BIN = "secret-tool";
 export const SECRET_LABEL = "Universal Profile controller key";
 const DEFAULT_COLLECTION = "/org/freedesktop/secrets/aliases/default";
+// Attributes every 2.0 (bound) item has.
+export const BOUND = ["up-bound", "1"];
 
 export type CollectionState = "unlocked" | "locked" | "no-service" | "no-collection" | "unknown";
 
@@ -32,11 +40,13 @@ export interface SecretServiceOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
-  /** Binary resolver (default: system directories only, never $PATH). */
+  // Binary resolver (default: system directories only, never $PATH).
   which?: WhichFn;
+  // The state folder the keys are bound to (default: UP_HOME).
+  home?: () => string;
 }
 
-/** Parses `busctl … NameHasOwner` ("b true") or gdbus ("(true,)"). */
+// Parses `busctl … NameHasOwner` ("b true") or gdbus ("(true,)").
 export function parseBool(out: string): boolean | null {
   const t = out.trim();
   if (/^b\s+true$/.test(t) || /^\(\s*<?true>?\s*,?\s*\)$/.test(t)) return true;
@@ -52,9 +62,11 @@ export class LinuxSecretServiceBackend extends KeyBackend {
   private readonly env: NodeJS.ProcessEnv;
   private readonly timeoutMs: number;
   private readonly which: WhichFn;
+  readonly homeFn: () => string;
 
   constructor(opts: SecretServiceOptions = {}) {
     super();
+    this.homeFn = opts.home ?? upHome;
     this.which = opts.which ?? ((n) => resolveSystemBinary(n));
     this.run = opts.run ?? runProcess;
     this.platform = opts.platform ?? process.platform;
@@ -76,14 +88,14 @@ export class LinuxSecretServiceBackend extends KeyBackend {
     };
   }
 
-  /** Runs a helper resolved from the system directories; reports ENOENT when it is not installed there. */
+  // Runs a helper resolved from the system directories; reports ENOENT when it is not installed there.
   private async tool(name: string, args: string[], opts: RunOptions): Promise<RunResult> {
     const bin = this.which(name);
     if (!bin) return { code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: "ENOENT", message: `${name} not found in the system directories` } };
     return this.run(bin, args, opts);
   }
 
-  /** Non-prompting lock check (never activates a keyring daemon, never shows a dialog). */
+  // Non-prompting lock check (never activates a keyring daemon, never shows a dialog).
   async collectionState(): Promise<CollectionState> {
     if (!this.env.DBUS_SESSION_BUS_ADDRESS && !this.env.XDG_RUNTIME_DIR) return "no-service";
     // busctl (systemd) first, gdbus (glib) as fallback.
@@ -129,20 +141,41 @@ export class LinuxSecretServiceBackend extends KeyBackend {
   protected async storeSecret(id: string, privateKey: Hex): Promise<void> {
     await this.requireUnlocked();
     if (await this.lookupRaw(id)) throw new UpError("INTERNAL", `a keyring item for ${id} already exists; refusing to overwrite it`);
-    const r = await this.tool(SECRET_TOOL_BIN, ["store", `--label=${SECRET_LABEL}`, "service", keystoreService(), "account", id], { input: privateKey, timeoutMs: this.timeoutMs });
-    if (r.error || r.code !== 0) throw this.mapError(r, "store the key in", [privateKey]);
+    await this.storeBound(id, privateKey);
+  }
+
+  // The attributes of this folder's item.
+  here(): string[] {
+    return [...BOUND, "up-home", homeBinding(this.homeFn())];
+  }
+
+  // Stores a new item bound to this folder (an item with other attributes is never replaced).
+  async storeBound(id: string, key: string): Promise<void> {
+    const r = await this.tool(SECRET_TOOL_BIN, ["store", `--label=${SECRET_LABEL}`, "service", keystoreService(), "account", id, ...this.here()], { input: key, timeoutMs: this.timeoutMs });
+    if (r.error || r.code !== 0) throw this.mapError(r, "store the key in", [key]);
+  }
+
+  // key rebind: drops the item bound to another folder (`hash`), only while this folder's item holds the same key
+  async clearBinding(id: string, hash: string): Promise<void> {
+    const old = ["up-home", hash];
+    const here = await this.lookupRaw(id, this.here());
+    if (!here || here !== (await this.lookupRaw(id, old)) || old[1] === this.here()[3]) throw new UpError("SIGNER_LOCKED", `the keyring item for ${id} was not moved; both are kept`);
+    await this.deleteSecret(id, old);
   }
 
   protected async readSecret(id: string): Promise<string> {
     await this.requireUnlocked();
-    const v = await this.lookupRaw(id);
-    if (!v) throw new UpError("NO_SIGNER", `no keyring item for ${id} (service "${keystoreService()}")`, { hint: missingKeyHint("the desktop keyring") });
-    return v;
+    const v = await this.lookupRaw(id, this.here());
+    if (v) return v;
+    if (await this.lookupRaw(id, BOUND)) throw boundElsewhere(id, this.homeFn());
+    const legacy = await this.lookupRaw(id);
+    if (!legacy) throw new UpError("NO_SIGNER", `no keyring item for ${id} (service "${keystoreService()}")`, { hint: missingKeyHint("the desktop keyring") });
+    return legacy;
   }
 
-  protected async deleteSecret(id: string): Promise<void> {
+  protected async deleteSecret(id: string, extra: string[] = []): Promise<void> {
     await this.requireUnlocked();
-    const r = await this.tool(SECRET_TOOL_BIN, ["clear", "service", keystoreService(), "account", id], { timeoutMs: this.timeoutMs });
+    const r = await this.tool(SECRET_TOOL_BIN, ["clear", "service", keystoreService(), "account", id, ...extra], { timeoutMs: this.timeoutMs });
     if (r.error || (r.code !== 0 && r.code !== 1)) throw this.mapError(r, "delete the key from");
   }
 
@@ -151,17 +184,20 @@ export class LinuxSecretServiceBackend extends KeyBackend {
     return (await this.lookupRaw(id)) !== null;
   }
 
-  /** Secret value or null when absent (secret-tool exits 1 with empty output). */
-  private async lookupRaw(id: string): Promise<string | null> {
-    const r = await this.tool(SECRET_TOOL_BIN, ["lookup", "service", keystoreService(), "account", id], { timeoutMs: this.timeoutMs });
+  // Secret value or null when absent (secret-tool exits 1 with empty output); `extra` narrows the item by attribute. A value found is registered with the guard.
+  async lookupRaw(id: string, extra: string[] = []): Promise<string | null> {
+    const r = await this.tool(SECRET_TOOL_BIN, ["lookup", "service", keystoreService(), "account", id, ...extra], { timeoutMs: this.timeoutMs });
     if (r.error) throw this.mapError(r, "read the key from");
     const v = r.stdout.toString("utf8").trim();
-    if (r.code === 0 && v) return v;
+    if (r.code === 0 && v) {
+      registerSecret(v);
+      return v;
+    }
     if (r.code === 0 || (r.code === 1 && !r.stderr.trim())) return null;
     throw this.mapError(r, "read the key from");
   }
 
-  private async requireUnlocked(): Promise<void> {
+  async requireUnlocked(): Promise<void> {
     if (this.platform !== "linux") throw new UpError("SIGNER_BACKEND_UNAVAILABLE", "the linux-secret-service backend only works on Linux", { hint: "run: up key backend" });
     const state = await this.collectionState();
     if (state === "unlocked") return;
@@ -171,7 +207,7 @@ export class LinuxSecretServiceBackend extends KeyBackend {
     throw new UpError("SIGNER_LOCKED", `the desktop keyring is not reachable without prompting (${state})`, { hint: "run inside your logged-in desktop session; run: up key backend" });
   }
 
-  private mapError(r: RunResult, action: string, secrets: string[] = []): UpError {
+  mapError(r: RunResult, action: string, secrets: string[] = []): UpError {
     if (r.error?.code === "ENOENT") return new UpError("SIGNER_BACKEND_UNAVAILABLE", "secret-tool not found (package libsecret-tools)", { hint: "run: up key backend" });
     if (r.error?.code === "TIMEOUT") return new UpError("SIGNER_LOCKED", `the desktop keyring did not answer when trying to ${action} it (an unlock dialog may be waiting)`, { hint: "unlock the keyring in your desktop session" });
     const detail = stderrSummary(r, secrets) || `exit ${r.code}`;

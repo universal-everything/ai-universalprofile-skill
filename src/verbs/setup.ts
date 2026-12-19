@@ -140,8 +140,7 @@ defineVerb({
     // key storage (WP4): is the key bound to this folder (F7), and which host guard can be seen (never "safe")
     try {
       const { hostGuardCheck, keyBindingCheck } = await import("../backup/run.ts");
-      const binding = await keyBindingCheck(cfg);
-      if (binding) checks.push(binding);
+      checks.push(...(await keyBindingCheck(cfg)));
       checks.push(hostGuardCheck(ctx.home));
     } catch {}
     const chainReports: unknown[] = [];

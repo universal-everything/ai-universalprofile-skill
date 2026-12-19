@@ -17,12 +17,16 @@
 // machine; it is usable after the user logs on (OpenClaw's scheduled task uses
 // an interactive token) but not in S4U / key-based SSH network logons.
 // LocalMachine scope is never used (any local user could decrypt).
+// 2.0 (F7): a new blob is protected with the entropy "up-home:<hash of the real path of UP_HOME>" (line 1 of stdin;
+// the key itself is unchanged) and its file starts with that line in clear, so a blob bound to another folder is
+// refused (KEY_BOUND_ELSEWHERE) without decrypting; editing the line does not help, DPAPI needs the same entropy.
+// 1.x blobs (one line, no entropy) still load, unbound. 2.0-bound blobs do not load in 1.1.x. key rebind: binding-run.ts.
 import { readFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { UpError } from "../core/errors.ts";
-import { ensureDir, paths, upHome, writeFileAtomic } from "../core/home.ts";
+import { bindingTag, boundElsewhere, ensureDir, paths, upHome, writeFileAtomic } from "../core/home.ts";
 import type { BackendProbe, Hex, ProtectionInfo } from "../core/types.ts";
 import { KeyBackend, missingKeyHint, probeResult } from "./base.ts";
 import { environment, type SignerEnvironment } from "./env.ts";
@@ -34,25 +38,30 @@ const PS_PRELUDE = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyC
 const PS_ERR = "catch{[Console]::Error.Write('UPERR:'+$_.Exception.GetType().FullName+':'+('{0:X8}' -f $_.Exception.HResult));exit 3}";
 const SCOPE = "[Security.Cryptography.DataProtectionScope]::CurrentUser";
 
-/** Reads ASCII text from stdin, DPAPI-protects it, prints UPOK:<base64>. */
+// Line 1 of stdin: the entropy (empty: none, 1.x). Kept as byte[] (no pipeline), $null when empty.
+const PS_ENTROPY = "$e=$null;$t=[Console]::In.ReadLine();if($t){$e=[Text.Encoding]::ASCII.GetBytes($t.Trim())};";
+
+// Reads the entropy line, then ASCII text from stdin, DPAPI-protects it, prints UPOK:<base64>.
 export const PS_PROTECT =
   PS_PRELUDE +
   "try{Add-Type -AssemblyName System.Security;" +
+  PS_ENTROPY +
   "$s=[Console]::In.ReadToEnd().Trim();$b=[Text.Encoding]::ASCII.GetBytes($s);" +
-  `$p=[Security.Cryptography.ProtectedData]::Protect($b,$null,${SCOPE});` +
+  `$p=[Security.Cryptography.ProtectedData]::Protect($b,$e,${SCOPE});` +
   "[Array]::Clear($b,0,$b.Length);[Console]::Out.Write('UPOK:'+[Convert]::ToBase64String($p))}" +
   PS_ERR;
 
-/** Reads a base64 DPAPI blob from stdin, unprotects it, prints UPOK:<ascii>. */
+// Reads the entropy line, then a base64 DPAPI blob from stdin, unprotects it, prints UPOK:<ascii>.
 export const PS_UNPROTECT =
   PS_PRELUDE +
   "try{Add-Type -AssemblyName System.Security;" +
+  PS_ENTROPY +
   "$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
-  `$b=[Security.Cryptography.ProtectedData]::Unprotect($c,$null,${SCOPE});` +
+  `$b=[Security.Cryptography.ProtectedData]::Unprotect($c,$e,${SCOPE});` +
   "[Console]::Out.Write('UPOK:'+[Text.Encoding]::ASCII.GetString($b));[Array]::Clear($b,0,$b.Length)}" +
   PS_ERR;
 
-/** Probe: protect + unprotect a random canary from stdin in one process; prints UPOK:<canary>. */
+// Probe: protect + unprotect a random canary from stdin in one process; prints UPOK:<canary>.
 export const PS_CANARY =
   PS_PRELUDE +
   "try{Add-Type -AssemblyName System.Security;" +
@@ -66,7 +75,14 @@ export function powershellArgs(script: string): string[] {
   return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
 }
 
-/** Extracts the payload after the UPOK: marker (ignores BOMs, CLIXML noise, CRLF). */
+// A blob file: optional binding line ("up-home:<16 hex>"), then the base64 blob. Null when it is neither.
+export function parseBlobFile(text: string): { tag: string | null; blob: string } | null {
+  const lines = text.trim().split(/\r?\n/);
+  const [tag, blob] = lines.length === 2 && /^up-home:[0-9a-f]{16}$/.test(lines[0]) ? [lines[0], lines[1]] : lines.length === 1 ? [null, lines[0]] : [null, ""];
+  return /^[A-Za-z0-9+/]+=*$/.test(blob.trim()) ? { tag, blob: blob.trim() } : null;
+}
+
+// Extracts the payload after the UPOK: marker (ignores BOMs, CLIXML noise, CRLF).
 export function parsePsOutput(stdout: string): string | null {
   const i = stdout.indexOf("UPOK:");
   if (i < 0) return null;
@@ -80,12 +96,14 @@ export interface DpapiOptions {
   exists?: (p: string) => boolean;
   dir?: () => string;
   timeoutMs?: number;
-  /** Override of the powershell executable (tests). */
+  // Override of the powershell executable (tests).
   powershell?: string;
   readFile?: (p: string) => string | null;
+  // The state folder the keys are bound to (default: UP_HOME).
+  home?: () => string;
 }
 
-/** WSL automount root from /etc/wsl.conf ([automount] root = /x/), default /mnt/. */
+// WSL automount root from /etc/wsl.conf ([automount] root = /x/), default /mnt/.
 export function wslAutomountRoot(wslConf: string | null): string {
   if (!wslConf) return "/mnt/";
   let section = "";
@@ -117,9 +135,11 @@ export class WindowsDpapiBackend extends KeyBackend {
   private readonly timeoutMs: number;
   private readonly psOverride?: string;
   private readonly readFile: (p: string) => string | null;
+  readonly homeFn: () => string;
 
   constructor(mode: DpapiMode, opts: DpapiOptions = {}) {
     super();
+    this.homeFn = opts.home ?? upHome;
     this.mode = mode;
     this.id = mode === "windows" ? "windows-dpapi" : "wsl-dpapi";
     this.label = mode === "windows" ? "Windows DPAPI (current user)" : "Windows DPAPI via WSL interop (current Windows user)";
@@ -156,7 +176,7 @@ export class WindowsDpapiBackend extends KeyBackend {
     };
   }
 
-  /** Absolute path to Windows PowerShell 5.1 — never resolved through $PATH. Null when not found (WSL). */
+  // Absolute path to Windows PowerShell 5.1 — never resolved through $PATH. Null when not found (WSL).
   powershellPath(): string | null {
     if (this.psOverride) return this.psOverride;
     if (this.mode === "windows") {
@@ -195,7 +215,7 @@ export class WindowsDpapiBackend extends KeyBackend {
     return probeResult(this, level, true, "DPAPI CurrentUser protect/unprotect works for this Windows logon");
   }
 
-  private file(id: string): string {
+  file(id: string): string {
     return join(this.dirFn(), `${id}.dpapi`);
   }
 
@@ -203,28 +223,48 @@ export class WindowsDpapiBackend extends KeyBackend {
     await this.assertPlatform();
     const f = this.file(id);
     if (existsSync(f)) throw new UpError("INTERNAL", `a DPAPI blob for ${id} already exists; refusing to overwrite it`);
-    const r = await this.run(this.ps(), powershellArgs(PS_PROTECT), { input: privateKey, timeoutMs: this.timeoutMs });
-    const blob = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
-    if (!blob || !/^[A-Za-z0-9+/]+=*$/.test(blob)) throw this.mapError(r, "protect", [privateKey]);
-    await ensureDir(this.dirFn(), 0o700);
-    await writeFileAtomic(f, blob + "\n", 0o600);
+    await ensureDir(this.dirFn(), 0o700); // first: the folder's real path is what the entropy binds to
+    const tag = bindingTag(this.homeFn());
+    await writeFileAtomic(f, `${tag}\n${await this.protect(privateKey, tag)}\n`, 0o600);
   }
 
-  protected async readSecret(id: string): Promise<string> {
+  // DPAPI-protects `key` with entropy `tag` (the base64 blob).
+  async protect(key: string, tag: string): Promise<string> {
+    const r = await this.run(this.ps(), powershellArgs(PS_PROTECT), { input: `${tag}\n${key}`, timeoutMs: this.timeoutMs });
+    const blob = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
+    if (!blob || !/^[A-Za-z0-9+/]+=*$/.test(blob)) throw this.mapError(r, "protect", [key]);
+    return blob;
+  }
+
+  // Unprotects `blob` with entropy `tag` ("" for a 1.x blob); null when it does not open.
+  async unprotect(blob: string, tag: string): Promise<{ key: string | null; r: RunResult }> {
+    const r = await this.run(this.ps(), powershellArgs(PS_UNPROTECT), { input: `${tag}\n${blob}`, timeoutMs: this.timeoutMs });
+    return { key: r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null, r };
+  }
+
+  // The blob file, parsed (binding line and blob).
+  async blobFile(id: string): Promise<{ tag: string | null; blob: string }> {
     await this.assertPlatform();
-    let blob: string;
+    let text: string;
     try {
-      blob = (await readFile(this.file(id), "utf8")).trim();
+      text = await readFile(this.file(id), "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") {
         throw new UpError("NO_SIGNER", `no DPAPI blob for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its DPAPI blob file") });
       }
       throw new UpError("SIGNER_LOCKED", `cannot read the DPAPI blob for ${id} (${(e as NodeJS.ErrnoException).code ?? "error"})`);
     }
-    const r = await this.run(this.ps(), powershellArgs(PS_UNPROTECT), { input: blob, timeoutMs: this.timeoutMs });
-    const out = r.code === 0 && !r.error ? parsePsOutput(r.stdout.toString("utf8")) : null;
-    if (!out) throw this.mapError(r, "unprotect");
-    return out;
+    const p = parseBlobFile(text);
+    if (!p) throw new UpError("SIGNER_LOCKED", `the DPAPI blob file for ${id} is damaged`, { hint: "restore the key from its backup" });
+    return p;
+  }
+
+  protected async readSecret(id: string): Promise<string> {
+    const { tag, blob } = await this.blobFile(id);
+    if (tag && tag !== bindingTag(this.homeFn())) throw boundElsewhere(id, this.homeFn());
+    const { key, r } = await this.unprotect(blob, tag ?? "");
+    if (!key) throw this.mapError(r, "unprotect");
+    return key;
   }
 
   protected async deleteSecret(id: string): Promise<void> {
@@ -240,7 +280,7 @@ export class WindowsDpapiBackend extends KeyBackend {
     if (!ok) throw new UpError("SIGNER_BACKEND_UNAVAILABLE", `the ${this.id} backend is not available on this system`, { hint: "run: up key backend" });
   }
 
-  private mapError(r: RunResult, action: "protect" | "unprotect", secrets: string[] = []): UpError {
+  mapError(r: RunResult, action: "protect" | "unprotect", secrets: string[] = []): UpError {
     if (r.error?.code === "ENOENT") {
       return new UpError("SIGNER_BACKEND_UNAVAILABLE", this.mode === "wsl" ? "powershell.exe is not reachable from WSL (interop disabled?)" : "Windows PowerShell not found", { hint: "run: up key backend" });
     }

@@ -1215,7 +1215,7 @@ Generates a new key next to the agent's current key and returns its public addre
 
 Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.
 
-Only systemd-creds keys are bound in 2.0.0 (the credential name carries a hash of the folder's real path); keys in other stores are not bound, and plain key files cannot be: whoever can copy the file has the key. Re-encrypts the credential for this folder; the key itself is unchanged and the previous file is kept as a .bak. A rebound key no longer loads in 1.1.x.
+Keys made by 2.0 in the macOS keychain, systemd-creds, the desktop keyring or Windows DPAPI are bound to the real path of their folder, next to the key (never inside it); keys made by 1.x are not bound until rebound; plain key files cannot be: whoever can copy the file has the key. The key is unchanged. A key rebound in systemd-creds or DPAPI no longer loads in 1.1.x. For the desktop keyring, pass --from <the old folder> when the key is bound to another one.
 
 - CLI: `up key rebind [address] [options]`
 - MCP tool: `up_key_rebind` · risk: **secret**

@@ -1,11 +1,14 @@
 // M1 — macOS login keychain through Apple-signed /usr/bin/security.
 //
 // Store: spawn `/usr/bin/security -i` and write ONE command line to its stdin:
-//   add-generic-password -s <service> -a <address> -l "Universal Profile controller key" -w <hex>
+//   add-generic-password -s <service> -a <address> -l "Universal Profile controller key" -j up-home:<hash> -w <hex>
 // No -A (allow all apps), no -T (would replace the default trusted app list),
-// no keychain path (default = login keychain), no -U (never overwrite).
+// no keychain path (default = login keychain), no -U (never overwrite; only `key rebind` updates in place).
 // Read:  /usr/bin/security find-generic-password -s <service> -a <address> -w
 //        (secret arrives on the stdout pipe)
+// 2.0 (F7): the item's comment (-j, "icmt") binds it to the real path of UP_HOME. It is read without -w first; an
+// item bound to another folder is refused (KEY_BOUND_ELSEWHERE) before its secret is read. 1.x items (no comment)
+// still load, unbound; 1.1.x loads 2.0 items too (it ignores the comment). key rebind: binding-run.ts.
 // Because both create and read go through the same Apple-signed binary, the
 // item's ACL/partition list ("apple-tool:") always matches — Node/OpenClaw
 // upgrades never invalidate access and no dialog appears while the keychain
@@ -19,6 +22,7 @@ import { existsSync } from "node:fs";
 import { UpError } from "../core/errors.ts";
 import type { BackendProbe, Hex, ProtectionInfo } from "../core/types.ts";
 import { KeyBackend, missingKeyHint, probeResult } from "./base.ts";
+import { bindingTag, boundElsewhere, upHome } from "../core/home.ts";
 import { keystoreService, runProcess, stderrSummary, type RunFn, type RunResult } from "./proc.ts";
 
 export const SECURITY_BIN = "/usr/bin/security";
@@ -36,6 +40,8 @@ export interface MacosKeychainOptions {
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;
   timeoutMs?: number;
+  // The state folder the keys are bound to (default: UP_HOME).
+  home?: () => string;
 }
 
 const LOCKED_HINT =
@@ -48,9 +54,11 @@ export class MacosKeychainBackend extends KeyBackend {
   private readonly platform: NodeJS.Platform;
   private readonly exists: (p: string) => boolean;
   private readonly timeoutMs: number;
+  readonly homeFn: () => string;
 
   constructor(opts: MacosKeychainOptions = {}) {
     super();
+    this.homeFn = opts.home ?? upHome;
     this.run = opts.run ?? runProcess;
     this.platform = opts.platform ?? process.platform;
     this.exists = opts.exists ?? existsSync;
@@ -84,19 +92,42 @@ export class MacosKeychainBackend extends KeyBackend {
   }
 
   protected async storeSecret(id: string, privateKey: Hex): Promise<void> {
+    await this.write(id, privateKey, false);
+  }
+
+  // Adds the item bound to this folder; `update` (key rebind only) rewrites the existing item in place (-U).
+  async write(id: string, privateKey: string, update: boolean): Promise<void> {
     this.assertPlatform();
     const service = keystoreService();
     const hex = privateKey.startsWith("0x") ? privateKey.slice(2) : privateKey;
     if (!/^[0-9a-f]{64}$/.test(hex)) throw new UpError("INTERNAL", "refusing to store a malformed key");
-    // All tokens are [0-9a-zA-Z._-] or the fixed label → no quoting/injection issues in security's line parser.
-    const line = `add-generic-password -s ${service} -a ${id} -l "${KEYCHAIN_LABEL}" -w ${hex}\n`;
+    // All tokens are [0-9a-zA-Z:._-] or the fixed label → no quoting/injection issues in security's line parser.
+    const line = `add-generic-password ${update ? "-U " : ""}-s ${service} -a ${id} -l "${KEYCHAIN_LABEL}" -j ${bindingTag(this.homeFn())} -w ${hex}\n`;
     const r = await this.run(SECURITY_BIN, ["-i"], { input: line, timeoutMs: this.timeoutMs });
     if (!r.error && r.code === 0) return;
     if (r.code === EXIT_DUPLICATE) throw new UpError("INTERNAL", `a keychain item for ${id} already exists (service ${service}); refusing to overwrite it`);
     throw this.mapError(r, "store the key in", [hex]);
   }
 
+  // The item's comment (without -w/-g only public attributes are printed): "up-home:<hash>" on a 2.0 key, null on a 1.x key.
+  async tag(id: string): Promise<string | null> {
+    this.assertPlatform();
+    const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id], { timeoutMs: this.timeoutMs });
+    if (r.code === EXIT_NOT_FOUND) throw notFound(id, keystoreService());
+    if (r.error || r.code !== 0) throw this.mapError(r, "look up the key in");
+    const m = /^\s*"icmt"<blob>=(.*)$/m.exec(r.stdout.toString("utf8"));
+    const v = m?.[1].trim();
+    return !v || v === "<NULL>" ? null : v.replace(/^"(.*)"$/, "$1");
+  }
+
   protected async readSecret(id: string): Promise<string> {
+    const tag = await this.tag(id);
+    if (tag !== null && tag !== bindingTag(this.homeFn())) throw boundElsewhere(id, this.homeFn());
+    return this.readRaw(id);
+  }
+
+  // The secret, without the folder check (readSecret; key rebind).
+  async readRaw(id: string): Promise<string> {
     this.assertPlatform();
     const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id, "-w"], { timeoutMs: this.timeoutMs });
     if (!r.error && r.code === 0) return r.stdout.toString("utf8").trim();
@@ -112,12 +143,10 @@ export class MacosKeychainBackend extends KeyBackend {
   }
 
   protected async hasSecret(id: string): Promise<boolean> {
-    this.assertPlatform();
-    // Without -w/-g only public attributes are printed.
-    const r = await this.run(SECURITY_BIN, ["find-generic-password", "-s", keystoreService(), "-a", id], { timeoutMs: this.timeoutMs });
-    if (!r.error && r.code === 0) return true;
-    if (r.code === EXIT_NOT_FOUND) return false;
-    throw this.mapError(r, "look up the key in");
+    return this.tag(id).then(
+      () => true,
+      (e) => (e.code === "NO_SIGNER" ? false : Promise.reject(e)),
+    );
   }
 
   private assertPlatform(): void {

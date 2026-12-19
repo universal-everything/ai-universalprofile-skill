@@ -22,7 +22,7 @@ The folders to protect (defaults; `UP_HOME` moves all of them):
 | Variable | Set by | Effect |
 | --- | --- | --- |
 | `UP_AGENT_HOST=dots\|muse\|vm` | the human, in the host's MCP or server configuration | declares a cloud agent VM: `auto` then picks `vm-protected-file` without a code. Declared by the agent itself (`up start --host`), the same choice needs the human's `KEYSTORE` code |
-| `UP_HOME` | the human | the state folder. New `linux-systemd-creds` keys are bound to its real path (`KEY_BOUND_ELSEWHERE` from any other folder; `up key rebind` with a `KEYSTORE` code after a real move) |
+| `UP_HOME` | the human | the state folder. New keys in the macOS keychain, systemd-creds, the desktop keyring and DPAPI are bound to its real path (`KEY_BOUND_ELSEWHERE` from any other folder; `up key rebind` with a `KEYSTORE` code after a real move) |
 | `UP_HOST_CONFIRM=1` | the human, in the host's MCP server configuration | the optional host confirmation box for ordinary actions (`references/platforms.md`); never for `LIMIT`, `LEVEL`, `CONFIG`, `KEYSTORE` or `EXPORT` |
 
 ## Per host

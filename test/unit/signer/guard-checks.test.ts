@@ -40,9 +40,13 @@ describe("doctor host-guard", () => {
 
 describe("doctor key-binding", () => {
   it("a plain key file cannot be bound; other stores without binding say so", async () => {
-    expect((await keyBindingCheck({ version: 1, controller: { address: ADDR, backend: "protected-file", createdAt: "x" } }))!.detail).toMatch(/cannot be bound/);
-    expect((await keyBindingCheck({ version: 1, controller: { address: ADDR, backend: "memory", createdAt: "x" } }))!.detail).toMatch(/not bound to the state folder in this version/);
-    expect(await keyBindingCheck({ version: 1 })).toBeUndefined();
+    expect((await keyBindingCheck({ version: 1, controller: { address: ADDR, backend: "protected-file", createdAt: "x" } }))[0].detail).toMatch(/cannot be bound/);
+    expect((await keyBindingCheck({ version: 1, controller: { address: ADDR, backend: "memory", createdAt: "x" } }))[0].detail).toMatch(/not bound to the state folder in this version/);
+    expect(await keyBindingCheck({ version: 1 })).toEqual([]);
+    // per-chain keys are checked too
+    const perChain = await keyBindingCheck({ version: 1, controller: { address: ADDR, backend: "memory", createdAt: "x" }, chainControllers: { "8453": { address: "0x00000000000000000000000000000000000000b2", backend: "protected-file", createdAt: "x" } } } as any);
+    expect(perChain.map((c) => c.name)).toEqual(["key-binding", "key-binding:8453"]);
+    expect(perChain[1].detail).toMatch(/on chain 8453 is a plain key file/);
   });
 });
 

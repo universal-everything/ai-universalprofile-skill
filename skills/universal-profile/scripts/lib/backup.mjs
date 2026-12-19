@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint ccd626ec31d5 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint d7fcdc4278dd (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -9,7 +9,7 @@ const require = __upCreateRequire(import.meta.url);
 // src/backup/run.ts
 import { lstat as lstat3, readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import { basename as basename2 } from "node:path";
-const { UpError: UpError10 } = $s10;
+const { UpError: UpError11 } = $s10;
 const { paths: paths4 } = $s11;
 const { readProfileRecord: readProfileRecord2 } = $s15;
 
@@ -44,7 +44,7 @@ function assertNoKeyMaterial(what, value) {
 
 // src/backup/run.ts
 const { safeFileText: safeFileText3 } = $s16;
-const { chooseBackend, internalBackend: internalBackend6 } = $s34;
+const { chooseBackend, internalBackend: internalBackend7 } = $s34;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
@@ -1350,17 +1350,138 @@ sha256: ${sha256}`,
 // src/signer/rebind-run.ts
 import { getAddress as getAddress6 } from "./vendor-viem.mjs";
 const { configKeys } = $s9;
+const { UpError: UpError10 } = $s10;
+
+// src/signer/binding-run.ts
 const { UpError: UpError9 } = $s10;
+const { bindingTag, homeBinding, writeFileAtomic } = $s11;
+const { registerSecret: registerSecret2 } = $s17;
+const { addressOf: addressOf3, normalizePrivateKey: normalizePrivateKey3 } = $s36;
+var legacyName = (id) => `up-signer-${id}`;
+var boundName = (id, home) => `up-signer-${id}-${homeBinding(home)}`;
+var BOUND = ["up-bound", "1"];
+function store(b) {
+  const any = b;
+  if (b.id === "linux-systemd-creds") return { kind: "systemd", b: any };
+  if (b.id === "macos-keychain") return { kind: "keychain", b: any };
+  if (b.id === "linux-secret-service") return { kind: "keyring", b: any };
+  if (b.id === "windows-dpapi" || b.id === "wsl-dpapi") return { kind: "dpapi", b: any };
+  return void 0;
+}
+function ownKey(raw, id) {
+  const key = normalizePrivateKey3(raw);
+  registerSecret2(key);
+  if (addressOf3(key).toLowerCase() !== id) throw new UpError9("SIGNER_LOCKED", `the key stored for ${id} belongs to a different address; nothing was changed`, { hint: "the store entry was replaced or corrupted; do not sign with it — run: up key backend" });
+  return key;
+}
+function didNotReadBack() {
+  return new UpError9("SIGNER_LOCKED", "the rebound key did not read back; the key is unchanged in its store");
+}
+async function keyBinding(backend, id) {
+  const s = store(backend);
+  if (s?.kind === "systemd") {
+    const { b } = s;
+    const blob = await b.blob(id);
+    const opens = async (name) => {
+      const r = await b.decrypt(blob, name);
+      return !r.error && r.code === 0 ? true : r;
+    };
+    if (await opens(boundName(id, b.homeFn())) === true) return "bound";
+    if (await opens(legacyName(id)) === true) return "unbound";
+    const any = await opens("");
+    if (any === true) return "elsewhere";
+    throw b.mapError(any, "decrypt");
+  }
+  if (s?.kind === "keyring") {
+    const { b } = s;
+    await b.requireUnlocked();
+    if (await b.lookupRaw(id, b.here())) return "bound";
+    if (await b.lookupRaw(id, BOUND)) return "elsewhere";
+    if (await b.lookupRaw(id)) return "unbound";
+    throw new UpError9("NO_SIGNER", `no keyring item for ${id}`);
+  }
+  if (s?.kind === "keychain" || s?.kind === "dpapi") {
+    const tag = s.kind === "keychain" ? await s.b.tag(id) : (await s.b.blobFile(id)).tag;
+    return tag === null ? "unbound" : tag === bindingTag(s.b.homeFn()) ? "bound" : "elsewhere";
+  }
+  return void 0;
+}
+async function rebindKey(backend, id, fromHome) {
+  const s = store(backend);
+  const state = await keyBinding(backend, id);
+  if (!s || state === void 0) throw new UpError9("NOT_SUPPORTED", `keys in ${backend.id} are not bound to a state folder`);
+  if (state === "bound") return { from: "bound" };
+  if (s.kind === "systemd") {
+    const { b: b2 } = s;
+    const blob2 = await b2.blob(id);
+    const names = [legacyName(id), ...fromHome ? [boundName(id, fromHome)] : [], ""];
+    for (const name of names) {
+      const r = await b2.decrypt(blob2, name);
+      if (r.error || r.code !== 0) continue;
+      const key2 = ownKey(r.stdout.toString("utf8").trim(), id);
+      const here2 = boundName(id, b2.homeFn());
+      const enc = await b2.encrypt(key2, here2);
+      const check2 = await b2.decrypt(enc, here2);
+      if (check2.error || check2.code !== 0 || normalizePrivateKey3(check2.stdout.toString("utf8").trim()) !== key2) throw didNotReadBack();
+      const f2 = b2.file(id);
+      await writeFileAtomic(`${f2}.${state === "unbound" ? "unbound" : fromHome ? homeBinding(fromHome) : "elsewhere"}.bak`, blob2, 384);
+      await writeFileAtomic(f2, enc, 384);
+      return { from: state };
+    }
+    throw new UpError9("SIGNER_LOCKED", `the credential for ${id} does not open on this machine for any known folder`, { hint: "pass --from <the state folder it was made in>; or restore the key from its backup" });
+  }
+  if (s.kind === "keychain") {
+    const { b: b2 } = s;
+    const key2 = ownKey(await b2.readRaw(id), id);
+    await b2.write(id, key2, true);
+    if (await b2.tag(id) !== bindingTag(b2.homeFn()) || normalizePrivateKey3(await b2.readRaw(id)) !== key2) throw didNotReadBack();
+    return { from: state };
+  }
+  if (s.kind === "keyring") {
+    const { b: b2 } = s;
+    const old = state === "elsewhere" ? fromHome ? ["up-home", homeBinding(fromHome)] : void 0 : [];
+    if (!old) throw new UpError9("BAD_ARGS", `the keyring item for ${id} is bound to another state folder`, { hint: "pass --from <the state folder it is bound to> (the keyring keeps only a hash of it)" });
+    const raw = await b2.lookupRaw(id, old);
+    if (!raw) throw new UpError9("SIGNER_LOCKED", `the keyring item for ${id} is not bound to ${fromHome ?? "that folder"}`, { hint: "pass --from <the state folder it is bound to>" });
+    const key2 = ownKey(raw, id);
+    await b2.storeBound(id, key2);
+    const back = await b2.lookupRaw(id, b2.here());
+    if (!back || normalizePrivateKey3(back) !== key2) throw didNotReadBack();
+    if (old.length) await b2.clearBinding(id, old[1]);
+    return { from: state };
+  }
+  const { b } = s;
+  const { tag, blob } = await b.blobFile(id);
+  let opened = await b.unprotect(blob, tag ?? "");
+  if (!opened.key && fromHome) opened = await b.unprotect(blob, bindingTag(fromHome));
+  if (!opened.key) throw b.mapError(opened.r, "unprotect");
+  const key = ownKey(opened.key, id);
+  const here = bindingTag(b.homeFn());
+  const fresh = await b.protect(key, here);
+  const check = await b.unprotect(fresh, here);
+  if (!check.key || normalizePrivateKey3(check.key) !== key) throw didNotReadBack();
+  const f = b.file(id);
+  await writeFileAtomic(`${f}.${tag ? tag.slice(8) : "unbound"}.bak`, `${tag ? `${tag}
+` : ""}${blob}
+`, 384);
+  await writeFileAtomic(f, `${here}
+${fresh}
+`, 384);
+  return { from: state };
+}
+
+// src/signer/rebind-run.ts
 const { internalBackend: internalBackend4 } = $s34;
-const { withKeyLock: withKeyLock2 } = $s38;
+const { readCandidates: readCandidates2, withKeyLock: withKeyLock2 } = $s38;
 var sameAddress4 = (a, b) => a.toLowerCase() === b.toLowerCase();
 async function runKeyRebind(ctx, args) {
   const cfg = await ctx.config();
-  const c = args.address ? configKeys(cfg).find((k) => sameAddress4(k.address, String(args.address))) : cfg.controller;
-  if (!c) throw new UpError9(args.address ? "BAD_ARGS" : "NO_SIGNER", args.address ? `${String(args.address).slice(0, 42)} is not one of the agent's keys here` : "no controller key is configured", { hint: "up key address lists the agent's keys" });
+  const keys = [...configKeys(cfg), ...await readCandidates2(ctx.home)];
+  const c = args.address ? keys.find((k) => sameAddress4(k.address, String(args.address))) : cfg.controller;
+  if (!c) throw new UpError10(args.address ? "BAD_ARGS" : "NO_SIGNER", args.address ? `${String(args.address).slice(0, 42)} is not one of the agent's keys here` : "no controller key is configured", { hint: "up key address lists the agent's keys" });
   const backend = internalBackend4(c.backend);
-  if (typeof backend.rebind !== "function") {
-    throw new UpError9("NOT_SUPPORTED", `keys in ${c.backend} are not bound to a state folder in this version`, { hint: c.backend.endsWith("protected-file") ? "a plain key file cannot be bound: whoever can copy the file has the key" : "nothing to rebind" });
+  if (c.backend.endsWith("protected-file") || await keyBinding(backend, c.address.toLowerCase()).catch(() => null) === void 0) {
+    throw new UpError10("NOT_SUPPORTED", `keys in ${c.backend} are not bound to a state folder in this version`, { hint: c.backend.endsWith("protected-file") ? "a plain key file cannot be bound: whoever can copy the file has the key" : "nothing to rebind" });
   }
   const from = typeof args.from === "string" && args.from.trim() ? args.from.trim() : void 0;
   await ctx.consent({
@@ -1371,30 +1492,77 @@ async function runKeyRebind(ctx, args) {
     summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...from ? { from } : {}, note: "the key is unchanged; a rebound key does not load in 1.1.x" }
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, address: c.address, backend: c.backend, home: ctx.home }, text: `Dry run: ${c.address} would be bound to ${ctx.home}.` };
-  const r = await withKeyLock2(ctx.home, () => backend.rebind(c.address.toLowerCase(), from));
+  const r = await withKeyLock2(ctx.home, () => rebindKey(backend, c.address.toLowerCase(), from));
   ctx.log(`key ${c.address} bound to ${ctx.home} (was ${r.from})`);
   return { data: { address: c.address, backend: c.backend, home: ctx.home, previously: r.from, changed: r.from !== "bound" }, text: r.from === "bound" ? `${c.address} is already bound to this folder.` : `${c.address} is now bound to ${ctx.home}.` };
+}
+
+// src/signer/backend-run.ts
+const { custodyWarnings, environment, internalBackend: internalBackend5, plainProtection, probeAll, tpm2Of } = $s34;
+const { chainControllerList: chainControllerList3 } = $s37;
+const { chainText, perChainLines } = $s38;
+async function runKeyBackend(ctx) {
+  const cfg = await ctx.config();
+  const [probes, env] = await Promise.all([probeAll(), environment()]);
+  const activeId = cfg.controller?.backend;
+  const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
+  const tpm2 = activeId ? await tpm2Of(activeId) : void 0;
+  const active = activeId ? { address: cfg.controller.address, backend: activeId, protection: internalBackend5(activeId).protectionInfo(), honest: "", ...tpm2 !== void 0 ? { tpm2 } : {}, custodyWarnings: custody } : null;
+  if (active) active.honest = plainProtection(active.protection, { tpm2 });
+  const perChain = chainControllerList3(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
+  const chainCustody = perChain.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
+  const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
+  const lines = [];
+  lines.push(active ? `Active: ${active.backend} — ${active.honest}` : "Active: none (run: up init)");
+  lines.push(...perChainLines(ctx, cfg));
+  for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
+  const warnings = [];
+  const ap = activeId ? probes.find((p) => p.id === activeId) : void 0;
+  if (ap && !ap.available) warnings.push(`the active key store ${ap.id} is not available right now: ${ap.reason}`);
+  for (const k of perChain) {
+    const p = probes.find((x) => x.id === k.backend);
+    if (k.backend !== activeId && p && !p.available) warnings.push(`the key store ${p.id} of the key for ${chainText(ctx, k.chainId)} is not available right now: ${p.reason}`);
+  }
+  warnings.push(...custody, ...chainCustody);
+  for (const w of warnings) lines.push(`Warning: ${w}`);
+  return {
+    data: {
+      active,
+      chainControllers: perChain,
+      backends: probes,
+      environment: { platform: env.platform, wsl: env.wsl, container: env.container, vm: env.vm, agentHost: env.agentHost, headless: env.headless, ssh: env.ssh, systemdVersion: env.systemdVersion, declaredAgentVm: env.isolated, unattendedHost: env.unattendedHost, hints: env.hints }
+    },
+    text: lines.join("\n"),
+    ...warnings.length ? { warnings } : {}
+  };
 }
 
 // src/signer/guard-checks.ts
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as join2, resolve as resolve2 } from "node:path";
-const { internalBackend: internalBackend5 } = $s34;
+const { internalBackend: internalBackend6 } = $s34;
+const { localControllers } = $s37;
 async function keyBindingCheck(cfg) {
-  const c = cfg.controller;
-  if (!c?.address) return void 0;
-  if (c.backend.endsWith("protected-file")) return { name: "key-binding", ok: true, detail: "a plain key file cannot be bound to this folder: whoever can copy the file has the key" };
-  const b = internalBackend5(c.backend);
-  if (typeof b.binding !== "function") return { name: "key-binding", ok: true, detail: `keys in ${c.backend} are not bound to the state folder in this version` };
-  try {
-    const state = await b.binding(c.address.toLowerCase());
-    if (state === "elsewhere") return { name: "key-binding", ok: false, detail: "the agent's key is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)", remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" };
-    if (state === "unbound") return { name: "key-binding", ok: true, detail: "made by 1.x: not bound to this folder (another UP_HOME with a copy of it could use it)", remedy: "up key rebind binds it (KEYSTORE code); a bound key no longer loads in 1.1.x" };
-    return { name: "key-binding", ok: true, detail: "bound to this state folder" };
-  } catch (e) {
-    return { name: "key-binding", ok: true, detail: `not checked: ${e.message.slice(0, 120)}` };
+  const out = [];
+  for (const k of localControllers(cfg)) {
+    const name = k.default ? "key-binding" : `key-binding:${k.chains.join(",")}`;
+    const who = k.default ? "the agent's key" : `the agent's key on chain ${k.chains.join(", ")}`;
+    if (k.backend.endsWith("protected-file")) {
+      out.push({ name, ok: true, detail: `${who} is a plain key file and cannot be bound to this folder: whoever can copy the file has the key` });
+      continue;
+    }
+    try {
+      const state = await keyBinding(internalBackend6(k.backend), k.address.toLowerCase());
+      if (state === void 0) out.push({ name, ok: true, detail: `keys in ${k.backend} are not bound to the state folder in this version` });
+      else if (state === "elsewhere") out.push({ name, ok: false, detail: `${who} is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)`, remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" });
+      else if (state === "unbound") out.push({ name, ok: true, detail: `${who} was made by 1.x: not bound to this folder (another UP_HOME could use it)`, remedy: `up key rebind${k.default ? "" : ` ${k.address}`} binds it (KEYSTORE code); a bound key from systemd-creds or DPAPI no longer loads in 1.1.x` });
+      else out.push({ name, ok: true, detail: `${who} is bound to this state folder` });
+    } catch (e) {
+      out.push({ name, ok: true, detail: `not checked: ${e.message.slice(0, 120)}` });
+    }
   }
+  return out;
 }
 var read = (f) => {
   try {
@@ -1458,7 +1626,7 @@ function decisionData(d, x) {
   };
 }
 async function verifyRoundTrip(text, built, keys, password, iterations) {
-  const fail = () => new UpError10("INTERNAL", "backup verification failed: the file does not read back as intended; nothing was written");
+  const fail = () => new UpError11("INTERNAL", "backup verification failed: the file does not read back as intended; nothing was written");
   const opened = await openBackup(text, password).catch(() => {
     throw fail();
   });
@@ -1469,8 +1637,8 @@ async function verifyRoundTrip(text, built, keys, password, iterations) {
 async function runExport(ctx, a) {
   const mode = a.mode;
   const legacy = a.legacy === true;
-  if (mode !== "encrypted" && (hasPasswordArgs(a) || a.hint)) throw new UpError10("BAD_ARGS", `a password or hint only applies to an encrypted backup (this one is ${mode})`);
-  if (mode !== "encrypted" && legacy) throw new UpError10("BAD_ARGS", `--legacy only applies to an encrypted backup (this one is ${mode})`);
+  if (mode !== "encrypted" && (hasPasswordArgs(a) || a.hint)) throw new UpError11("BAD_ARGS", `a password or hint only applies to an encrypted backup (this one is ${mode})`);
+  if (mode !== "encrypted" && legacy) throw new UpError11("BAD_ARGS", `--legacy only applies to an encrypted backup (this one is ${mode})`);
   const iterations = mode === "encrypted" ? legacy ? LEGACY_ITERATIONS : DEFAULT_ITERATIONS : void 0;
   const kdf = iterations !== void 0 ? kdfDescription(iterations) : void 0;
   const compatibility = iterations !== void 0 ? legacy ? COMPATIBILITY.legacy : COMPATIBILITY.default : void 0;
@@ -1481,8 +1649,8 @@ async function runExport(ctx, a) {
   const cfg = await ctx.config();
   const only = a.profiles?.length ? await Promise.all(a.profiles.map((p) => ctx.resolveAddress(p))) : void 0;
   const state = await collectState(ctx, { only, refresh: a.refresh === true });
-  if (!state.profiles.length && !state.keys.length) throw new UpError10("BAD_ARGS", "there is nothing to back up yet: no profile and no key on this machine", { hint: "set up the profile first (up start)" });
-  if (mode !== "public" && !state.keys.length) throw new UpError10("NO_SIGNER", "none of the agent's keys is in a key store here, so there are no keys to back up", { hint: "a backup without keys is --mode public" });
+  if (!state.profiles.length && !state.keys.length) throw new UpError11("BAD_ARGS", "there is nothing to back up yet: no profile and no key on this machine", { hint: "set up the profile first (up start)" });
+  if (mode !== "public" && !state.keys.length) throw new UpError11("NO_SIGNER", "none of the agent's keys is in a key store here, so there are no keys to back up", { hint: "a backup without keys is --mode public" });
   const built = buildBackup(ctx, cfg, state, mode);
   const appCompatible = built.appIncompatible.length === 0 && (iterations === void 0 || iterations === LEGACY_ITERATIONS);
   assertNoKeyMaterial("an account name, alias or label of the backup", built.file);
@@ -1525,12 +1693,12 @@ async function runExport(ctx, a) {
     return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...iterations !== void 0 ? { iterations, legacy, kdf, handling: BACKUP_HANDLING } : {}, appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
   }
   const password = mode === "encrypted" ? supplied?.password ?? generatedPassword : void 0;
-  if (mode === "encrypted" && !password) throw new UpError10("INTERNAL", "the approved export has no password; nothing was written", { hint: "run the same command again without --approval to get a new EXPORT code" });
+  if (mode === "encrypted" && !password) throw new UpError11("INTERNAL", "the approved export has no password; nothing was written", { hint: "run the same command again without --approval to get a new EXPORT code" });
   const hint = password ? checkHint(a.hint, password) : void 0;
   const secretKeys = [];
   for (const k of built.keys) {
-    const backend = internalBackend6(k.backend);
-    if (!backend.exportForBackup) throw new UpError10("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
+    const backend = internalBackend7(k.backend);
+    if (!backend.exportForBackup) throw new UpError11("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
     secretKeys.push({ address: k.address, privateKey: await backend.exportForBackup(k.address) });
   }
   const secrets = mode === "encrypted" ? { encrypted: true, ...hint ? { passwordHint: hint } : {}, encryptionType: ENCRYPTION_TYPE, iterations, data: await encryptSecrets(secretKeys, password, iterations) } : { encrypted: false, data: [] };
@@ -1539,14 +1707,14 @@ async function runExport(ctx, a) {
   await verifyRoundTrip(text, built, secretKeys, password, iterations);
   assertNoKeyMaterial("an account name, alias, hint or the destination of the backup", { file: built.file, hint, path: dest });
   await appendIndex(ctx.home, { at: (/* @__PURE__ */ new Date()).toISOString(), event: "reserved", file: dest }).catch(() => {
-    throw new UpError10("INTERNAL", "the backups index cannot be written, so no backup was made; nothing was written", { hint: `check that ${paths4.backups(ctx.home)} is writable and not full` });
+    throw new UpError11("INTERNAL", "the backups index cannot be written, so no backup was made; nothing was written", { hint: `check that ${paths4.backups(ctx.home)} is writable and not full` });
   });
   let written;
   try {
     written = await writeBackup(dest, text);
   } catch (e) {
     const exists = await lstat3(dest).then(() => true, () => false);
-    const ours = exists && !(e instanceof UpError10 && /already exists/.test(e.message));
+    const ours = exists && !(e instanceof UpError11 && /already exists/.test(e.message));
     await appendIndex(ctx.home, { at: (/* @__PURE__ */ new Date()).toISOString(), event: ours ? "committed" : "cancelled", file: dest }).catch(() => {
     });
     throw e;
@@ -1659,7 +1827,7 @@ ${issues.map((i) => `- ${i.message}`).join("\n")}`, warnings: [] };
     try {
       opened = await openBackup(f.text, void 0);
     } catch (e) {
-      issues.push({ level: "error", code: "bad-key", message: e instanceof UpError10 ? e.message : "a key in the file is not valid" });
+      issues.push({ level: "error", code: "bad-key", message: e instanceof UpError11 ? e.message : "a key in the file is not valid" });
     }
   }
   const keyedBy = (idx) => idx !== void 0;
@@ -1747,7 +1915,7 @@ async function runImport(ctx, a) {
   let analyses = analyseAccounts(opened, new Set(known.keys()));
   if (a.profiles?.length) {
     const wanted2 = await Promise.all(a.profiles.map((p) => ctx.resolveAddress(p)));
-    for (const w of wanted2) if (!analyses.some((x) => sameAddress5(x.account.address, w))) throw new UpError10("BAD_ARGS", `the backup has no profile ${w}`, { hint: "list them with: up backup inspect <file>" });
+    for (const w of wanted2) if (!analyses.some((x) => sameAddress5(x.account.address, w))) throw new UpError11("BAD_ARGS", `the backup has no profile ${w}`, { hint: "list them with: up backup inspect <file>" });
     analyses = analyses.filter((x) => wanted2.some((w) => sameAddress5(w, x.account.address)));
   }
   for (const x of analyses) assertProfileRecordClean(x);
@@ -1847,6 +2015,7 @@ export {
   runExport,
   runImport,
   runInspect,
+  runKeyBackend,
   runKeyBackup,
   runKeyRebind,
   runList,
