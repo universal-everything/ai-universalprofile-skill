@@ -27,7 +27,7 @@ import { PERMISSION_COPY } from "./copy.ts";
 import { joinAnd } from "./format.ts";
 import { buildActivity, parseSince, type AuditLine } from "./activity.ts";
 import { tokensInLogs } from "./changes.ts";
-import { explainAction, isTokenCall, type ActionInput, type PlannedCall } from "./explain.ts";
+import { KM_EXECUTE_SELECTOR, explainAction, isTokenCall, type ActionInput, type PlannedCall } from "./explain.ts";
 import { REPAIR_PERMISSIONS, type Snapshot, type SnapshotController } from "./risk.ts";
 import { approvalSay, failureSay, whatInWords, type LimitReason, type Words, whyInWords } from "./say.ts";
 import { explainSignature, type SignatureInput } from "./signature.ts";
@@ -298,12 +298,21 @@ export async function explainConsent(ctx: VerbContext, req: ConsentRequest): Pro
         const target = await tryRead<Address>(ctx, chainId, newOwner, ERC165, "target").catch(() => undefined);
         facts.newOwnerIsKeyManager = !!target && target.toLowerCase() === profile.toLowerCase();
       }
-      // a call through another contract's execute(bytes): it is read as a call on the profile only when the chain
-      // says that contract is a Key Manager of this profile (e.g. the pending one that accepts ownership)
-      for (const c of all) {
-        if (c.to.toLowerCase() === profile.toLowerCase() || !c.data.startsWith("0x09c5eabe")) continue;
-        const target = await tryRead<Address>(ctx, chainId, c.to, ERC165, "target").catch(() => undefined);
-        if (target && target.toLowerCase() === profile.toLowerCase()) (facts.keyManagers ??= []).push(c.to);
+      // A call through another contract's execute(bytes) is read as a call on the profile only when the PROFILE
+      // names that contract: as its owner() (its Key Manager), or as its pendingOwner() (the Key Manager that may
+      // accept ownership, and nothing else). What the called contract says about itself is never enough: anyone can
+      // deploy a contract whose target() is this profile. Its target() is only asked on top, so an owner that is
+      // no Key Manager is not read as one.
+      const through = all.filter((c) => c.to.toLowerCase() !== profile.toLowerCase() && c.data.slice(0, 10).toLowerCase() === KM_EXECUTE_SELECTOR);
+      if (through.length) {
+        const [owner, pending] = await Promise.all((["owner", "pendingOwner"] as const).map((fn) => tryRead<Address>(ctx, chainId, profile, UP_ABI, fn).catch(() => undefined)));
+        const same = (a: string | undefined, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
+        for (const c of through) {
+          const named = same(owner, c.to) ? "owner" : same(pending, c.to) ? "pending" : undefined;
+          if (!named || !same(await tryRead<Address>(ctx, chainId, c.to, ERC165, "target").catch(() => undefined), profile)) continue;
+          if (named === "owner") (facts.keyManagers ??= []).push(c.to);
+          else facts.pendingKeyManager = c.to;
+        }
       }
     }
     const input: ActionInput = { verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), ...(snapshot ? { snapshot } : {}), ...(simulation ? { simulation } : {}), functionName, facts };

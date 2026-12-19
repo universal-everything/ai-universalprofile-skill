@@ -45,7 +45,14 @@ export interface ActionInput {
   /** The name of a function from the known-function registry (the bundled selector table), if it has one. */
   functionName?: (selector: string) => string | undefined;
   /** Facts only the chain can tell (read by run.ts): is the new owner a Key Manager of this profile, which renounce step. */
-  facts?: { newOwnerIsKeyManager?: boolean; renounceFinal?: boolean; /** Contracts whose target() is this profile: its Key Managers (also a pending one). */ keyManagers?: string[] };
+  facts?: {
+    newOwnerIsKeyManager?: boolean;
+    renounceFinal?: boolean;
+    /** The profile's Key Manager, as the profile itself says: its owner() (run.ts). Never a contract on its own word. */
+    keyManagers?: string[];
+    /** The Key Manager waiting to take the profile over, as the profile itself says: its pendingOwner(). */
+    pendingKeyManager?: string;
+  };
   /** true: the action ran; say what happened (the simulation holds the receipt's logs). */
   done?: boolean;
 }
@@ -113,6 +120,9 @@ const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLow
 const sel = (data: Hex | undefined): string => (data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x");
 const NO_UNDO_SEND = "A transfer can't be taken back. Only the recipient can send it back.";
 const KM_EXECUTE = parseAbi(["function execute(bytes payload) payable returns (bytes)"]);
+/** execute(bytes) of a Key Manager, and the one call a pending owner can make on the profile: acceptOwnership(). */
+export const KM_EXECUTE_SELECTOR = "0x09c5eabe";
+const ACCEPT_OWNERSHIP = "0x79ba5097";
 /** At most this many dangers of one kind are spelled out; the rest are counted. */
 const MAX_SAME_DANGER = 5;
 
@@ -152,14 +162,30 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
 
   // the profile's own functions, reached through execute (or as the raw payload): data writes, ownership, nested calls
   const onProfile = eq(c.to, L.profile);
-  // a call through a Key Manager of this profile (also a pending one, e.g. to accept ownership): what it carries runs
-  // on the profile. Only for a contract the chain says is this profile's Key Manager (facts), never on its word.
-  if (!onProfile && L.profile && depth < 3 && s === "0x09c5eabe" && input.facts?.keyManagers?.some((k) => eq(k, c.to))) {
-    try {
-      const km = decodeFunctionData({ abi: KM_EXECUTE, data: c.data });
-      readCall({ to: L.profile, value: c.value, data: km.args[0], operation: 0 }, input, depth + 1, out);
-      return;
+  // A call through the profile's Key Manager, execute(bytes): what it carries runs on the profile. Only for the
+  // contract the PROFILE names as its owner (facts, read from the profile in run.ts): what the called contract says
+  // about itself counts for nothing, anyone can deploy one whose target() is this profile. A pending owner can only
+  // accept ownership, so only that is read through it. Any other execute(bytes) is a call to a contract like any other.
+  if (!onProfile && L.profile && depth < 3 && s === KM_EXECUTE_SELECTOR) {
+    const owner = input.facts?.keyManagers?.some((k) => eq(k, c.to)) === true;
+    const pending = eq(input.facts?.pendingKeyManager, c.to);
+    let payload: Hex | undefined;
+    if (owner || pending) try {
+      payload = decodeFunctionData({ abi: KM_EXECUTE, data: c.data }).args[0];
     } catch {}
+    if (payload !== undefined && (owner || payload.toLowerCase() === ACCEPT_OWNERSHIP)) {
+      const before = out.acts.length;
+      readCall({ to: L.profile, value: 0n, data: payload, operation: 0 }, input, depth + 1, out);
+      // Money sent along is never dropped: it is named first, and with it the call is never routine.
+      if (c.value > 0n) {
+        const amount = nativeAmount(c.value, L);
+        out.acts.splice(before, 0, {
+          kind: "known-call", title: `Send ${amount} through the Key Manager`, line: t(`send ${amount} from ${source} along with a call through the Key Manager ${target}`, `sent ${amount} from ${source} along with a call through the Key Manager ${target}`),
+          severity: "notable", dangers: [], reversible: "no", reversibleNote: NO_UNDO_SEND, reason: "it sends money along with a call through the Key Manager",
+        });
+      }
+      return;
+    }
   }
   let up;
   try {
