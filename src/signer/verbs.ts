@@ -28,6 +28,7 @@ import { inventoryFile, readInventory, recordKey } from "./inventory.ts";
 import { missingKeyHint } from "./base.ts";
 import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll, tpm2Of } from "./index.ts";
 import { chainControllerList, controllerFor } from "./select.ts";
+import type { AgentHost } from "./env.ts";
 
 // ---------------------------------------------------------------------------
 // Additional keys not in use yet — public data only, <UP_HOME>/keys/candidates.json
@@ -277,12 +278,13 @@ export const initVerb = defineVerb({
 
     // a brand-new state folder (no controller, no policy.json yet) gets the first policy.json (Own account) once
     const brandNew = !existsSync(paths.policy(ctx.home));
-    const backend = await chooseBackend(requested);
+    // `auto` is free (first key, no friction); a store the agent picks, or a VM host it declares itself (start
+    // --host, not the host's own UP_AGENT_HOST), is the human's choice: KEYSTORE code (2.0.0, WP4 F5 / SKILL-15).
+    // The declared host counts for this call only (an environment override, never process.env).
+    const host = ["dots", "muse", "vm"].includes(args.declaredHost) ? (args.declaredHost as AgentHost) : undefined;
+    const backend = await chooseBackend(requested, host ? { ...(await environment()), agentHost: host, isolated: true } : undefined);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
-    // `auto` is free (first key, no friction); a store the agent picks, or a VM host it declares itself (start
-    // --host, not the host's own UP_AGENT_HOST), is the human's choice: KEYSTORE code (2.0.0, WP4 F5 / SKILL-15)
-    const host = typeof args.declaredHost === "string" ? args.declaredHost : undefined;
     if (requested !== "auto" || host) {
       await ctx.consent({
         verb: "init",

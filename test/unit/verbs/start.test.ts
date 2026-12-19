@@ -1,8 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../../src/verbs/index.ts";
 import { getVerb } from "../../../src/core/verbs.ts";
 import { resetMemoryBackend } from "../../../src/signer/memory.ts";
-import { fakeContext, tempHome } from "../signer/helpers.ts";
+import { env, fakeContext, tempHome } from "../signer/helpers.ts";
 import { testContext } from "../../support/context.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,6 +88,67 @@ describe("start", () => {
     await getVerb("start")!.run(ctx, { host: "dots" });
     expect(consents.filter((c) => c.verb === "init")).toEqual([]);
     expect(process.env.UP_AGENT_HOST).toBe("dots");
+  });
+
+  describe("a host the agent declares counts for that call only (never process.env; long-running MCP process)", () => {
+    // memory off and no OS store: the environment decides, as on a real machine
+    const realStores = async () => {
+      delete process.env.UP_TEST_EPHEMERAL_KEY;
+      const { setBackendsForTests } = await import("../../../src/signer/index.ts");
+      const { ProtectedFileBackend } = await import("../../../src/signer/protected-file.ts");
+      const { setEnvironmentForTests } = await import("../../../src/signer/env.ts");
+      setBackendsForTests([new ProtectedFileBackend("protected-file"), new ProtectedFileBackend("vm-protected-file")]);
+      setEnvironmentForTests(env({ platform: "linux" })); // a desktop: no agent VM declared, not headless
+      return () => {
+        setBackendsForTests();
+        setEnvironmentForTests(undefined);
+      };
+    };
+
+    it("after a cached `start` fallback, `start --host vm` asks for the KEYSTORE code (it is not refused again), and a later or concurrent `init` gets no host", async () => {
+      const restore = await realStores();
+      try {
+        const first: any = await getVerb("start")!.run(fakeContext(home.dir).ctx, {});
+        expect(first.data.stage).toBe("key-store");
+        const vm = fakeContext(home.dir);
+        await expect(getVerb("start")!.run(vm.ctx, { host: "vm" })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+        expect(vm.consents.at(-1)).toMatchObject({ verb: "init", body: { backend: "vm-protected-file", host: "vm" } });
+        expect(process.env.UP_AGENT_HOST).toBeUndefined();
+        // the same process later: plain init does not inherit the host
+        await expect(getVerb("init")!.run(fakeContext(home.dir).ctx, { backend: "auto" })).rejects.toMatchObject({ code: "SIGNER_BACKEND_UNAVAILABLE" });
+        // at the same time: neither does an init running while `start --host vm` waits
+        const [s, i] = await Promise.allSettled([getVerb("start")!.run(fakeContext(home.dir).ctx, { host: "vm" }), getVerb("init")!.run(fakeContext(home.dir).ctx, { backend: "auto" })]);
+        expect(s).toMatchObject({ status: "rejected", reason: { code: "CONSENT_REQUIRED" } });
+        expect(i).toMatchObject({ status: "rejected", reason: { code: "SIGNER_BACKEND_UNAVAILABLE" } });
+        // with the human's code the key is made in the VM file store
+        const ok = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
+        const r: any = await getVerb("start")!.run(ok.ctx, { host: "vm" });
+        expect(r.data.keyCreated).toBe(true);
+        expect(ok.getConfig().controller?.backend).toBe("vm-protected-file");
+      } finally {
+        restore();
+      }
+    });
+
+    it("a `start --host` that stops at the environment check leaves nothing declared for the next call", async () => {
+      const restore = await realStores();
+      const doctor = getVerb("doctor")!;
+      const spy = vi.spyOn(doctor, "run").mockResolvedValue({ data: { checks: [{ name: "state-dir", ok: false, detail: "x", remedy: "y" }] } } as any);
+      try {
+        const r: any = await getVerb("start")!.run(fakeContext(home.dir).ctx, { host: "dots" });
+        expect(r.data.stage).toBe("environment");
+      } finally {
+        spy.mockRestore();
+      }
+      try {
+        expect(process.env.UP_AGENT_HOST).toBeUndefined();
+        const denied = fakeContext(home.dir);
+        await expect(getVerb("init")!.run(denied.ctx, { backend: "auto" })).rejects.toMatchObject({ code: "SIGNER_BACKEND_UNAVAILABLE" });
+        expect(denied.getConfig().controller).toBeUndefined();
+      } finally {
+        restore();
+      }
+    });
   });
 
   it("--backend other than auto needs the KEYSTORE code; with it the key is created (one consent per run)", async () => {

@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2a0a2799f057 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint ccd626ec31d5 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -3708,9 +3708,6 @@ function checkEphemeralHome(home, deps = {}) {
     }
   }
   return { ephemeral: false };
-}
-function setEnvironmentForTests(env) {
-  cached2 = env ? Promise.resolve(env) : void 0;
 }
 var VM_VENDORS, cached2, TMP_PREFIXES, VOLATILE_FS;
 var init_env = __esm({
@@ -7994,7 +7991,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "2a0a2799f057" : "source";
+var SOURCE = true ? "ccd626ec31d5" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -9219,10 +9216,10 @@ var initVerb = defineVerb({
       return existingResult(ctx.home, existing, warnings);
     }
     const brandNew = !existsSync14(paths.policy(ctx.home));
-    const backend = await chooseBackend(requested);
+    const host = ["dots", "muse", "vm"].includes(args.declaredHost) ? args.declaredHost : void 0;
+    const backend = await chooseBackend(requested, host ? { ...await environment(), agentHost: host, isolated: true } : void 0);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
-    const host = typeof args.declaredHost === "string" ? args.declaredHost : void 0;
     if (requested !== "auto" || host) {
       await ctx.consent({
         verb: "init",
@@ -18446,7 +18443,6 @@ defineVerb({
 init_verbs();
 init_errors();
 init_signer();
-init_env();
 var HOSTS = ["dots", "muse", "vm"];
 function chainName5(ctx, id) {
   try {
@@ -18489,15 +18485,8 @@ defineVerb({
   ],
   examples: ["up start", "up start --host dots"],
   async run(ctx, a) {
-    const hostBefore = process.env.UP_AGENT_HOST;
-    const declaredHost = a.host && hostBefore?.trim().toLowerCase() !== String(a.host) ? String(a.host) : void 0;
-    if (a.host) process.env.UP_AGENT_HOST = String(a.host);
-    const forgetHost = () => {
-      if (!declaredHost) return;
-      if (hostBefore === void 0) delete process.env.UP_AGENT_HOST;
-      else process.env.UP_AGENT_HOST = hostBefore;
-      setEnvironmentForTests(void 0);
-    };
+    const own = process.env.UP_AGENT_HOST?.trim().toLowerCase();
+    const declaredHost = a.host && (own === "cloud" || own === "cloud-vm" ? "vm" : own) !== String(a.host) ? String(a.host) : void 0;
     const doctor = await getVerb("doctor").run(ctx, { offline: true });
     const failed = doctor.data.checks.filter((c) => !c.ok && c.name !== "controller");
     const missing = failed.filter((c) => c.name.startsWith("controller-key"));
@@ -18535,9 +18524,7 @@ defineVerb({
     let key;
     try {
       key = await getVerb("init").run(ctx, { backend: a.backend ?? "auto", ...declaredHost ? { declaredHost } : {} });
-      if (!key.data?.created) forgetHost();
     } catch (e) {
-      forgetHost();
       if (e instanceof UpError && e.code === "SIGNER_BACKEND_UNAVAILABLE") {
         return {
           data: {
