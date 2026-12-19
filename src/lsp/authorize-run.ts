@@ -170,12 +170,16 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
   const first6 = key.address.slice(0, 8); // "0x" + 6
   const last6 = key.address.slice(-6);
   const asks = humanAsks(req);
+  // S7: the broad token and NFT rights are said as broad, with the narrower choice offered; the long link stands on
+  // its own line at the end, after the QR code and the words
+  const broad = asks.some((x) => /^send any of your (tokens|NFTs)/.test(x));
   const say = [
-    "To let me act for your Universal Profile, please open this link and connect your profile:",
-    req.url,
-    `It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app${qr ? " (on a computer you can also scan the attached QR code with your phone)" : ""}.`,
-    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
+    `To let me act for your Universal Profile, please ${qr ? "scan the attached QR code with your phone, or tap the link at the end of this message" : "tap the link at the end of this message"}, and connect your profile.`,
+    "It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app.",
+    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}.${broad ? " If that's more than you want, tell me which tokens or which people instead." : ""} I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
     `Nothing happens until you approve it in your wallet. Tell me "done" when you have${req.profile ? "" : ", and send me your profile address (the page shows it at the end)"}.`,
+    "The link:",
+    req.url,
   ].join("\n");
 
   // the link is built from checked public data; released so the output's URL mask (allowedDataKeys) leaves it whole
@@ -322,7 +326,7 @@ export async function runCheckGrant(ctx: VerbContext, a: Record<string, any>): P
       next:
         status === "not-authorised"
           ? ["Wait for the human, then run this check again. Do not act on the profile and do not make a new link unless the human asks for different permissions."]
-          : [`${join}`, `up profile status --chain ${chainId}`, "This profile belongs to the human: never deploy a new one for it, and keep it apart from your own profile."],
+          : [`${join}`, `up profile status --chain ${chainId}`, "This profile belongs to the human: never deploy a new one for it, and keep it apart from your own profile.", "The level Own account is meant for a profile of your own. For the human's profile offer Ask me (or Budget when they give you money to spend): up policy preset ask-me, with their LEVEL code. up autonomy show says which level is set."],
     },
     text: `${status}: ${req.controller} on ${profile} (chain ${chainId}) has ${info.permissions.names.join(", ") || "no permissions"}${missing.length ? `; not granted: ${missing.join(", ")}` : ""}${extra.names.length ? `; more than requested: ${extra.names.join(", ")}` : ""}`,
     warnings: warnings.length ? warnings : undefined,
