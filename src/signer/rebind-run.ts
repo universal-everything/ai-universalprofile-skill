@@ -16,10 +16,13 @@ export async function runKeyRebind(ctx: VerbContext, args: Record<string, any>):
   const c = args.address ? keys.find((k) => sameAddress(k.address, String(args.address))) : cfg.controller;
   if (!c) throw new UpError(args.address ? "BAD_ARGS" : "NO_SIGNER", args.address ? `${String(args.address).slice(0, 42)} is not one of the agent's keys here` : "no controller key is configured", { hint: "up key address lists the agent's keys" });
   const backend = internalBackend(c.backend);
-  if (c.backend.endsWith("protected-file") || (await keyBinding(backend, c.address.toLowerCase()).catch(() => null)) === undefined) {
+  const state = c.backend.endsWith("protected-file") ? undefined : await keyBinding(backend, c.address.toLowerCase()).catch(() => null);
+  if (state === undefined) {
     throw new UpError("NOT_SUPPORTED", `keys in ${c.backend} are not bound to a state folder in this version`, { hint: c.backend.endsWith("protected-file") ? "a plain key file cannot be bound: whoever can copy the file has the key" : "nothing to rebind" });
   }
   const from = typeof args.from === "string" && args.from.trim() ? args.from.trim() : undefined;
+  // checked before the human is asked for a code: the keyring keeps only a hash of the other folder
+  if (state === "elsewhere" && c.backend === "linux-secret-service" && !from) throw new UpError("BAD_ARGS", "this keyring key is bound to another state folder: name it", { hint: "pass --from <the state folder it is bound to>" });
   await ctx.consent({
     verb: "key rebind",
     risk: "secret",

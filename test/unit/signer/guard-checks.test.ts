@@ -59,4 +59,27 @@ describe("key rebind", () => {
     expect(e.hint).toMatch(/plain key file cannot be bound/);
     expect(consents).toEqual([]);
   });
+
+  it("a keyring key bound to another folder without --from is refused before the human is asked for a code", async () => {
+    const { LinuxSecretServiceBackend } = await import("../../../src/signer/linux-secret-service.ts");
+    const { setBackendsForTests } = await import("../../../src/signer/index.ts");
+    const { fakeRun, out } = await import("./helpers.ts");
+    const run = fakeRun((cmd, args) => {
+      if (cmd === "busctl") return { stdout: out(args.includes("NameHasOwner") ? "b true\n" : "b false\n") };
+      if (args[0] === "lookup") return args.includes("up-home") ? { code: 1 } : { stdout: out("0x" + "11".repeat(32)) }; // bound, not here
+      return { code: 1, stderr: "unexpected" };
+    });
+    const home = mkdtempSync(join(tmpdir(), "up-rebind-kr-"));
+    setBackendsForTests([new LinuxSecretServiceBackend({ run, platform: "linux", env: { DBUS_SESSION_BUS_ADDRESS: "x" }, which: (n) => n, home: () => home })]);
+    try {
+      const { ctx, consents } = fakeContext(home, { approval: "KEYSTORE ABC-DEF" }, { version: 1, controller: { address: ADDR, backend: "linux-secret-service", createdAt: "x" } });
+      const e = await catchErr(keyRebindVerb.run(ctx, coerceArgs(keyRebindVerb, {})));
+      expect(e.code).toBe("BAD_ARGS");
+      expect(e.hint).toMatch(/--from/);
+      expect(consents).toEqual([]);
+    } finally {
+      setBackendsForTests();
+    }
+  });
 });
+

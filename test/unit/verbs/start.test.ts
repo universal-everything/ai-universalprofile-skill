@@ -130,6 +130,25 @@ describe("start", () => {
       }
     });
 
+    it("through the MCP server: a second call does not inherit the first call's --host", async () => {
+      const restore = await realStores();
+      const { handleMcpMessage } = await import("../../../src/mcp/server.ts");
+      const call = async (tool: string, args: object): Promise<any> => ((await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: tool, arguments: args } })) as any).result;
+      try {
+        const first = await call("up_start", { host: "vm" });
+        expect(first.structuredContent.error.code).toBe("CONSENT_REQUIRED");
+        expect(first.structuredContent.error.details.approval.kind).toBe("KEYSTORE");
+        const second = await call("up_init", {});
+        expect(second.structuredContent.error.code).toBe("SIGNER_BACKEND_UNAVAILABLE");
+        const [a, b] = await Promise.all([call("up_start", { host: "vm" }), call("up_init", {})]);
+        expect(a.structuredContent.error.code).toBe("CONSENT_REQUIRED");
+        expect(b.structuredContent.error.code).toBe("SIGNER_BACKEND_UNAVAILABLE");
+        expect(process.env.UP_AGENT_HOST).toBeUndefined();
+      } finally {
+        restore();
+      }
+    });
+
     it("a `start --host` that stops at the environment check leaves nothing declared for the next call", async () => {
       const restore = await realStores();
       const doctor = getVerb("doctor")!;

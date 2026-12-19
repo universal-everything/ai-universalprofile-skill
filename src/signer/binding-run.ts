@@ -87,7 +87,8 @@ export async function keyBinding(backend: InternalBackend, id: string): Promise<
 /** key rebind: binds the key `id` to this folder. `fromHome`: the folder it is bound to (needed for Secret Service). */
 export async function rebindKey(backend: InternalBackend, id: string, fromHome?: string): Promise<{ from: Binding }> {
   const s = store(backend);
-  const state = await keyBinding(backend, id);
+  // systemd-creds: if not even the empty name opens it (systemd may keep checking the name), --from is the way in
+  const state = await keyBinding(backend, id).catch((e) => (s?.kind === "systemd" ? ("elsewhere" as const) : Promise.reject(e)));
   if (!s || state === undefined) throw new UpError("NOT_SUPPORTED", `keys in ${backend.id} are not bound to a state folder`);
   if (state === "bound") return { from: "bound" };
 

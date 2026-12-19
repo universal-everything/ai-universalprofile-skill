@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 88677396cd91 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint d42425c2cd75 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1408,7 +1408,7 @@ async function keyBinding(backend, id) {
 }
 async function rebindKey(backend, id, fromHome) {
   const s = store(backend);
-  const state = await keyBinding(backend, id);
+  const state = await keyBinding(backend, id).catch((e) => s?.kind === "systemd" ? "elsewhere" : Promise.reject(e));
   if (!s || state === void 0) throw new UpError9("NOT_SUPPORTED", `keys in ${backend.id} are not bound to a state folder`);
   if (state === "bound") return { from: "bound" };
   if (s.kind === "systemd") {
@@ -1480,10 +1480,12 @@ async function runKeyRebind(ctx, args) {
   const c = args.address ? keys.find((k) => sameAddress4(k.address, String(args.address))) : cfg.controller;
   if (!c) throw new UpError10(args.address ? "BAD_ARGS" : "NO_SIGNER", args.address ? `${String(args.address).slice(0, 42)} is not one of the agent's keys here` : "no controller key is configured", { hint: "up key address lists the agent's keys" });
   const backend = internalBackend4(c.backend);
-  if (c.backend.endsWith("protected-file") || await keyBinding(backend, c.address.toLowerCase()).catch(() => null) === void 0) {
+  const state = c.backend.endsWith("protected-file") ? void 0 : await keyBinding(backend, c.address.toLowerCase()).catch(() => null);
+  if (state === void 0) {
     throw new UpError10("NOT_SUPPORTED", `keys in ${c.backend} are not bound to a state folder in this version`, { hint: c.backend.endsWith("protected-file") ? "a plain key file cannot be bound: whoever can copy the file has the key" : "nothing to rebind" });
   }
   const from = typeof args.from === "string" && args.from.trim() ? args.from.trim() : void 0;
+  if (state === "elsewhere" && c.backend === "linux-secret-service" && !from) throw new UpError10("BAD_ARGS", "this keyring key is bound to another state folder: name it", { hint: "pass --from <the state folder it is bound to>" });
   await ctx.consent({
     verb: "key rebind",
     risk: "secret",

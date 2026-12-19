@@ -177,4 +177,27 @@ describe("linux-systemd-creds (mocked)", () => {
     expect(e.message).toMatch(/different address/);
     expect(await readFile(join(home.dir, "keys", `${victim}.cred`), "utf8")).toBe(swapped);
   });
+
+  it("F7: when systemd does not open a credential with the empty name, key rebind --from <old folder> still moves it", async () => {
+    const strict = fakeRun((cmd, args, input) => {
+      const name = args.find((a) => a.startsWith("--name="))!.slice(7);
+      if (args[0] === "encrypt") return { stdout: out(`ENC|${name}|${Buffer.from(input).toString("base64")}`) };
+      const [, n, b64] = input.split("|");
+      if (n !== name) return { code: 1, stderr: "Embedded credential name does not match" }; // "" is checked too
+      return { stdout: Buffer.from(b64, "base64") };
+    });
+    const { mkdtempSync, copyFileSync, mkdirSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const address = await make(strict).create();
+    const id = address.toLowerCase();
+    const other = mkdtempSync(join(tmpdir(), "up-f7-strict-"));
+    mkdirSync(join(other, "keys"));
+    copyFileSync(join(home.dir, "keys", `${id}.cred`), join(other, "keys", `${id}.cred`));
+    const b = new LinuxSystemdCredsBackend({ run: strict, platform: "linux", dir: () => join(other, "keys"), which: (n) => n, home: () => other });
+    const e = await catchErr(rebindKey(b, id));
+    expect(e.code).toBe("SIGNER_LOCKED");
+    expect(e.hint).toMatch(/--from/);
+    expect(await rebindKey(b, id, home.dir)).toEqual({ from: "elsewhere" });
+    expect((await b.load(address)).address).toBe(address);
+  });
 });
