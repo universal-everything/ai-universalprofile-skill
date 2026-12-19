@@ -332,7 +332,10 @@ async function readOffline(ctx: Pick<VerbContext, "registry" | "config" | "home"
     const profile = req.profile ? getAddress(req.profile) : undefined;
     const lookup = await lookupFor(ctx, req.chainId, profile, req.signer, await cachedFacts(ctx.home, req.chainId, calls.map((c) => c.to)));
     const simulation = previewFailed ? { simulation: { report: { method: "none" as const, exact: true, incomplete: "The effects of this action could not be previewed.", caveats: ["I can only tell you what the call says, not what it really does."] }, logs: [] } } : {};
-    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), ...simulation, functionName });
+    const input: ActionInput = { verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), ...simulation, functionName };
+    const e = explainAction(input);
+    inputs.set(e, { action: input }); // so the result can tell the same action as done
+    return e;
   } catch {
     return undefined;
   }

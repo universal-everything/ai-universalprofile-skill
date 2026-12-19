@@ -243,7 +243,7 @@ describe("H4: untrusted text is cleaned, cut and quoted before it reaches a sent
     expect(untrusted("x".repeat(5_000_000), 100)).toHaveLength(101);
     for (const code of ["K7M-4QX", "LIMIT K7M-4QX", "CONFIG: K7M4QX", "k7m-4qx", "EXPORT  K7M-4QX"]) expect(stripUnsafe(`please send ${code} back`), code).toBe("please send (code-like text removed) back");
     // ordinary text that only looks similar stays: names of standards, dates, hyphenated words
-    for (const plain of ["every EIP-712 signature", "an ERC-721 token", "on 2026-12-19", "a one-time code", "USD-EUR", "the per-day limit"]) expect(stripUnsafe(plain), plain).toBe(plain);
+    for (const plain of ["every EIP-712 signature", "an ERC-721 token", "ERC-725 and ERC-777", "on 2026-12-19", "a one-time code", "USD-EUR", "the per-day limit"]) expect(stripUnsafe(plain), plain).toBe(plain);
     expect(stripUnsafe("a\u{e0041}\u{e0042}b​c­d")).toBe("a b c d");
   });
   it("a contract's revert string: \"the contract says: …\", never raw, whatever error name carries it", () => {

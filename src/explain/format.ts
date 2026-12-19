@@ -54,11 +54,12 @@ const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f
 const KIND_WORD = "(?:LIMIT|LEVEL|CONFIG|KEYSTORE|EXPORT)";
 /**
  * The shapes of a one-time code (core/approval.ts): "K7M-4QX", "LIMIT K7M-4QX", "LIMIT K7M4QX", "k7m-4qx". Only
- * the code alphabet counts (no 0, 1, I, L, O, U), so "EIP-712", "ERC-721" or "USD-EUR" are never taken for one.
+ * the code alphabet counts (no 0, 1, I, L, O, U), so "EIP-712", "ERC-721" or "USD-EUR" are never taken for one, and
+ * the names of standards ("ERC-725", "ERC-777") are left alone.
  */
 const C = "[2-9A-HJKMNP-TV-Z]";
 const c = "[2-9A-HJKMNP-TV-Za-hjkmnp-tv-z]";
-const CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)${c}{3}-${c}{3}\\b`, "g");
+const CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?(?!ERC-)${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)(?![Ee][Rr][Cc]-)${c}{3}-${c}{3}\\b`, "g");
 const CODE_REMOVED = "(code-like text removed)";
 const looksLikeCode = (s: string) => new RegExp(CODE_LIKE.source).test(s);
 

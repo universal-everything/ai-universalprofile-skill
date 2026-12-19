@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 709cca3f8352 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 41911144bc19 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s30, $s33, $s34, $s35, $s43 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -169,7 +169,7 @@ var UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u
 var KIND_WORD = "(?:LIMIT|LEVEL|CONFIG|KEYSTORE|EXPORT)";
 var C = "[2-9A-HJKMNP-TV-Z]";
 var c = "[2-9A-HJKMNP-TV-Za-hjkmnp-tv-z]";
-var CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)${c}{3}-${c}{3}\\b`, "g");
+var CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?(?!ERC-)${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)(?![Ee][Rr][Cc]-)${c}{3}-${c}{3}\\b`, "g");
 var CODE_REMOVED = "(code-like text removed)";
 var looksLikeCode = (s2) => new RegExp(CODE_LIKE.source).test(s2);
 function stripUnsafe(s2, max2 = 400) {
@@ -2711,7 +2711,10 @@ async function readOffline(ctx, req, previewFailed = false) {
     const profile = req.profile ? getAddress5(req.profile) : void 0;
     const lookup = await lookupFor(ctx, req.chainId, profile, req.signer, await cachedFacts(ctx.home, req.chainId, calls.map((c2) => c2.to)));
     const simulation = previewFailed ? { simulation: { report: { method: "none", exact: true, incomplete: "The effects of this action could not be previewed.", caveats: ["I can only tell you what the call says, not what it really does."] }, logs: [] } } : {};
-    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...payload ? { payload } : {}, ...simulation, functionName });
+    const input = { verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...payload ? { payload } : {}, ...simulation, functionName };
+    const e = explainAction(input);
+    inputs.set(e, { action: input });
+    return e;
   } catch {
     return void 0;
   }
