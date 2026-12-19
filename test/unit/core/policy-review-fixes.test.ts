@@ -1,4 +1,5 @@
-// Session B review fixes (REVIEW-B.md HIGH-1..4, MEDIUM-1..4, LOW-1/2): each reviewer scenario as a table test.
+// Session B review fixes (REVIEW-B.md HIGH-1..4, MEDIUM-1..4, LOW-1/2) as table tests. The on-chain part of MEDIUM-4
+// (the key's permission bits and AllowedCalls in autonomy show) has no test of its own here.
 import { describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import { testContext } from "../../support/context.ts";
 import { DEFAULT_POLICY, INITIAL_POLICY, savePolicy, type DelegationPolicy } from "../../../src/core/policy.ts";
 import { evaluatePolicy, expandCalls, recordAction } from "../../../src/core/policy-eval.ts";
 import { delegated } from "../../../src/core/token-guard.ts";
-import { LOOK_CEILINGS, isPolicyV2, levelPreset, looseningReasons, policyFromFile, unknownFields } from "../../../src/verbs/autonomy-run.ts";
+import { LOOK_CEILINGS, isPolicyV2, levelPreset, looseningReasons, policyFromFile, presetPolicy, unknownFields } from "../../../src/verbs/autonomy-run.ts";
 import { signMessageRule } from "../../../src/lsp/sign-run.ts";
 import { levelLink } from "../../../src/lsp/authorize-run.ts";
 import { recommend } from "../../../src/lsp/controllers.ts";
@@ -237,6 +238,22 @@ describe("MEDIUM-3: authorize-link / recommend --level ask-me never asks for tok
     const rec = recommend(ME, undefined, { level: "ask-me", levelPreset: levelPreset("ask-me", {}) });
     expect(rec.text).toMatch(/Worst case: whatever the ticked contracts allow/);
     expect(recommend(ME, undefined, { preset: "agent-operator" }).text).toMatch(/can move every token and NFT/);
+  });
+});
+
+describe("MEDIUM-4: autonomy show (offline part)", () => {
+  it("the Social baseline is the registry and the active profile: another contract added to policy.targets is flagged", async () => {
+    const home = tmp();
+    writeFileSync(join(home, "config.json"), JSON.stringify({ defaultProfile: PROFILE }));
+    const show = async () => {
+      const v = getVerb("autonomy show")!;
+      return (await v.run(testContext(home, undefined, { yes: false }), coerceArgs(v, { offline: true }))) as any;
+    };
+    const social = presetPolicy("social", { profiles: [PROFILE] });
+    await savePolicy(home, social);
+    expect((await show()).data.flags ?? []).toEqual([]);
+    await savePolicy(home, { ...social, targets: [...social.targets, OTHER] });
+    expect((await show()).data.flags.join(" ")).toMatch(new RegExp(`wider than the Social preset: targets adds ${OTHER}`, "i"));
   });
 });
 
