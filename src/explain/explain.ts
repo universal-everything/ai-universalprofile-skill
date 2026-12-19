@@ -472,7 +472,7 @@ export function explainAction(input: ActionInput): Explanation {
     for (const c of shown) effects.push(cap(c.text));
   }
 
-  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${cutUnread ? ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)` : ""}. Everything was checked, also what is not listed.`);
+  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${!cutUnread ? "" : cut === 1 ? " (an event I can't read)" : ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)`}. Everything was checked, also what is not listed.`);
 
   if (sim?.report.reverted && !done) {
     severity = worst(severity, "caution");

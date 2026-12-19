@@ -237,7 +237,7 @@ export async function runSimulation(ctx: VerbContext, chainId: number, plan: Sim
   if (alreadyChecked) return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   try {
     const first = plan.calls[0];
-    await ask<Hex>(chainId, "eth_call", [{ from: first.from, ...(first.to ? { to: first.to } : {}), data: first.data, ...(first.value > 0n ? { value: hex(first.value) } : {}) }, "latest"], TIMEOUT_MS());
+    await ask<Hex>(chainId, "eth_call", [{ from: first.from, ...(first.to ? { to: first.to } : {}), data: first.data, ...(first.value > 0n ? { value: hex(first.value) } : {}) }, "latest"], TIMEOUT_MS(), readCapped);
     return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   } catch (e) {
     const data = revertData(e);

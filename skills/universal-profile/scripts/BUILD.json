@@ -1,66 +1,66 @@
 {
   "version": "2.0.0",
-  "source": "41911144bc19",
+  "source": "6319e606914c",
   "files": {
     "scripts/lib/app.mjs": {
       "bytes": 1046657,
-      "sha256": "a8eac2d1ed7cbeebf990a0a89468a3c4ef39605833b98c8361161ad21cc6c11f"
+      "sha256": "b281e8b6dfa305fd769bc3bbe15ca05aa02785d327359587740d7076882dddb2"
     },
     "scripts/lib/approval.mjs": {
       "bytes": 50818,
-      "sha256": "c122cf3c033d4996790b1faf6aab08dd34427125ca11df0022ad33661e3f6164"
+      "sha256": "cb621f226f9fcc5dc89afe3669cf2ab62e170fdc9d88b1de23fb31cae5a0dd5d"
     },
     "scripts/lib/authorize.mjs": {
       "bytes": 38524,
-      "sha256": "28cd18153b043cd8fb2130c95150ec3e242e036a8f95e58c550018bfe30c18d6"
+      "sha256": "4b2c96baf733e6079b7eec34cdb3387908d4592451bbbcc56d9491a1a2599c72"
     },
     "scripts/lib/autonomy.mjs": {
       "bytes": 33838,
-      "sha256": "622ff44f6fc828b4afa7c0dfbe7e61b2f60a72d0ae57f2ce351e14c3cb7963c1"
+      "sha256": "aa1eef3e60673ecde35e60d1d0736e61b20a68e398e1a49a3ead5b96eb813a14"
     },
     "scripts/lib/backup.mjs": {
       "bytes": 123970,
-      "sha256": "9a673dd261b2c7207b8f59267bf45a6eca8b49934c3fffa78ea659695bb7debe"
+      "sha256": "8ca62a086ff2ea7d8933eb677640cc24e3d4d9317b3f7ec185e61e9ea3d0fd9a"
     },
     "scripts/lib/explain.mjs": {
-      "bytes": 199294,
-      "sha256": "5e4ee5c9825ff8abefb766dba315bbbbbf8d73bdb3d0178902732a37578d3045"
+      "bytes": 199348,
+      "sha256": "2cf5b561b91f258cd5917f0d35a7e59fd5de4e91fe51f7abde2269576ebfc316"
     },
     "scripts/lib/sign.mjs": {
       "bytes": 11301,
-      "sha256": "fd8dd880a4db4dbb85589e026450f15877f869cc41a1e90547b09dc201b35d2d"
+      "sha256": "cd81fe1dd9c04a855e3d822a7fc52a11537823f2a9b4fa9ad097b6c3cb1c9202"
     },
     "scripts/lib/tokens.mjs": {
       "bytes": 29926,
-      "sha256": "8cc01be6158ba0bf7379e583a6a3dffacdde298ed2897021466f25fda20729d5"
+      "sha256": "d72b42392acdc185f48e7abbc561c1dd0c7447c787bc11d0c6a2ad22ec7e5a3b"
     },
     "scripts/lib/vendor-erc725.mjs": {
       "bytes": 123261,
-      "sha256": "d948451fb624092a0cc87ac745eecb580325e75056aa6eacfde1746606e7685e"
+      "sha256": "391d0c5adbac3c78e479f4aefa4b36e66d7c2fe35b0bb1a08a6da2e00a83a134"
     },
     "scripts/lib/vendor-qrcode.mjs": {
       "bytes": 145622,
-      "sha256": "fded89bb77339d38a8ecae3b0e395157d505f7bf47adc503b60c94f22c41f1d0"
+      "sha256": "378b769948a3e5a37f8118166df5f6036c960fbc27f1d76a3c015faab00abc1c"
     },
     "scripts/lib/vendor-viem.mjs": {
       "bytes": 946188,
-      "sha256": "eb42369fe6a5df8fe889063234b98b551122024522431762ad2764a7afe85ef1"
+      "sha256": "3572bba3244098c84369533a22d3750e03108b1701bc1311b3382e44067c18e4"
     },
     "scripts/lib/x402.mjs": {
       "bytes": 37676,
-      "sha256": "88a4548a6bf94661991e9d8662e02faebc7045fb781c4f1f9df097fe4b828747"
+      "sha256": "2b22a1248793c6d1ca57758d1d0cb13fa445dc24a947491e696ff088a48d87b0"
     },
     "scripts/up-doctor.mjs": {
       "bytes": 585,
-      "sha256": "f9d4e52558ff62dd27b8187c7008fbc2edfe7d0d6a2f21186f35dd26699e29a8"
+      "sha256": "415fdaa43c5794fe4c681d8526eaf1c12a9ede50a4d65fc92239fe60a758f3f1"
     },
     "scripts/up-mcp.mjs": {
       "bytes": 539,
-      "sha256": "2bdd5d3497a5178bd31bd72db4a901d8a3b37cabbb63aeb5d43a7214158a9066"
+      "sha256": "513c3745758ba3ca3cf8f6b6d5ee1b15f203b8299ae88d6669df69054c00a3ea"
     },
     "scripts/up.mjs": {
       "bytes": 563,
-      "sha256": "5f8cb581ffbbe7b221e62fe088755ccefac826dad43fd35a6ca7e68518810861"
+      "sha256": "a6dc45077c80904f25e0a73649d5c511fba8d561bfda3e6c306eee78be550504"
     }
   }
 }

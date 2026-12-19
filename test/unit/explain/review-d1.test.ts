@@ -129,6 +129,12 @@ describe("H2: cutting the list for display hides nothing", () => {
     expect(e.effects.some((x) => /may take an UNLIMITED amount of USDC/.test(x))).toBe(true);
     expect(e.effects.at(-1)).toBe("…and 21 more changes that are not listed here (all of them events I can't read). Everything was checked, also what is not listed.");
     expect(e.dangers.find((d) => d.id === "X7")!.text).toMatch(/^100 events in the simulation are of a kind I can't read/);
+    // exactly the review's case (80 of them): one entry is cut, and it is said in the singular
+    const eighty = explain([call(DEX, "0xdeadbeef")], { simulation: sim([...noise(80), approvalLog]) });
+    expect(ids(eighty)).toContain("X3");
+    expect(eighty.effects.at(-1)).toBe("…and 1 more change that is not listed here (an event I can't read). Everything was checked, also what is not listed.");
+    // nothing is cut at 80 entries
+    expect(explain([call(DEX, "0xdeadbeef")], { simulation: sim([...noise(79), approvalLog]) }).effects.at(-1)).not.toMatch(/not listed here/);
   });
   it("the same for a change of ownership and for a permission write on the profile", () => {
     const owner = explain([call(DEX, "0xdeadbeef")], { simulation: sim([...noise(90), { address: PROFILE, topics: [OWNERSHIP_STARTED, topic(KM), topic(DEX)], data: "0x" }]) });

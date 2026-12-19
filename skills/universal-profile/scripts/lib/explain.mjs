@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 41911144bc19 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 6319e606914c (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s30, $s33, $s34, $s35, $s43 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1635,7 +1635,7 @@ function explainAction(input) {
     for (const a of parts.acts) effects.push(cap(line(a.line)));
     for (const c2 of shown) effects.push(cap(c2.text));
   }
-  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${cutUnread ? ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)` : ""}. Everything was checked, also what is not listed.`);
+  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${!cutUnread ? "" : cut === 1 ? " (an event I can't read)" : ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)`}. Everything was checked, also what is not listed.`);
   if (sim?.report.reverted && !done) {
     severity = worst(severity, "caution");
     dangers.unshift({ id: "X0", tone: "caution", text: `Right now it would fail (${stripUnsafe(sim.report.reverted, 260)}), and nothing would change.` });
@@ -2467,7 +2467,7 @@ async function runSimulation(ctx, chainId, plan, alreadyChecked = false) {
   if (alreadyChecked) return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   try {
     const first = plan.calls[0];
-    await ask(chainId, "eth_call", [{ from: first.from, ...first.to ? { to: first.to } : {}, data: first.data, ...first.value > 0n ? { value: hex(first.value) } : {} }, "latest"], TIMEOUT_MS());
+    await ask(chainId, "eth_call", [{ from: first.from, ...first.to ? { to: first.to } : {}, data: first.data, ...first.value > 0n ? { value: hex(first.value) } : {} }, "latest"], TIMEOUT_MS(), readCapped);
     return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   } catch (e) {
     const data = revertData(e);
