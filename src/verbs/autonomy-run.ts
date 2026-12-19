@@ -267,6 +267,21 @@ export function conversionNotes(raw: unknown, state: "none" | "file" | "damaged"
   ];
 }
 
+/** The doctor line for policy.json: the level, each conversion of a 1.x file, the widest settings; not ok for a damaged or unknown file. */
+export async function policyCheck(home: string): Promise<{ name: string; ok: boolean; detail: string; remedy?: string }> {
+  const f = await readPolicyFile(home);
+  const policy = f.state === "damaged" ? LOOK_CEILINGS : policyFromFile(f.raw);
+  const notes = conversionNotes(f.raw, f.state);
+  const bad = policy === LOOK_CEILINGS;
+  const widest = describeLimits(policy).widest;
+  return {
+    name: "policy",
+    ok: !bad,
+    detail: [`level ${LEVEL_NAMES[policy.level]}`, ...notes, ...widest].join("; "),
+    ...(bad ? { remedy: "every write needs the human's code until a coded up policy preset or up policy set writes a valid file" } : widest.length ? { remedy: "narrow it with up policy set (the human's code), e.g. a per-day token amount instead of \"unlimited\"" } : {}),
+  };
+}
+
 export async function runPolicyShow(ctx: VerbContext): Promise<VerbResult> {
   const f = await readPolicyFile(ctx.home);
   const policy = f.state === "damaged" ? LOOK_CEILINGS : policyFromFile(f.raw);

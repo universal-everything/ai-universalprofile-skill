@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d307a56642ba (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint aed8a8771753 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7940,7 +7940,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "d307a56642ba" : "source";
+var SOURCE = true ? "aed8a8771753" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8215,6 +8215,7 @@ defineVerb({
         checks.push({ name: `rpc:${id}`, ok, detail: ok ? `${health.filter((h) => h.ok).length} healthy endpoint(s)` : "no healthy endpoint", remedy: ok ? void 0 : `run: up chains rpc find ${id}` });
       }
     }
+    checks.push(await (await import("./autonomy.mjs")).policyCheck(ctx.home));
     const allOk = checks.every((c) => c.ok);
     return {
       data: { version: VERSION, source: SOURCE, platform: `${process.platform}-${process.arch}`, home: ctx.home, checks, custodyWarnings: custodyWarnings2, signerBackends: backends, chains: chainReports, ok: allOk },

@@ -234,3 +234,19 @@ describe("autonomy show (offline)", () => {
     expect(describeLimits(policyFromFile(undefined)).alone.join(" ")).toMatch(/50 actions a day/);
   });
 });
+
+describe("doctor: the policy line (plan 4.1)", () => {
+  it("names the level and every conversion of a 1.x file; a damaged file is not ok", async () => {
+    const home = tmp();
+    await savePolicy(home, { ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: ["*"] });
+    const policy = (r: any) => r.data.checks.find((c: any) => c.name === "policy");
+    const v1 = policy(await run(home, "doctor", { offline: true }));
+    expect(v1).toMatchObject({ ok: true });
+    expect(v1.detail).toMatch(/level Custom; policy.json is a 1.x file.*maxValuePerDay.*"unlimited".*siweDomains/);
+    expect(v1.remedy).toMatch(/narrow it/);
+    await savePolicy(home, presetPolicy("look"));
+    expect(policy(await run(home, "doctor", { offline: true }))).toEqual({ name: "policy", ok: true, detail: "level Look" });
+    writeFileSync(join(home, "policy.json"), "[1");
+    expect(policy(await run(home, "doctor", { offline: true }))).toMatchObject({ ok: false, detail: expect.stringMatching(/could not be read/) });
+  });
+});

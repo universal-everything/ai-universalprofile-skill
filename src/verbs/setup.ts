@@ -146,6 +146,8 @@ defineVerb({
         checks.push({ name: `rpc:${id}`, ok, detail: ok ? `${health.filter((h) => h.ok).length} healthy endpoint(s)` : "no healthy endpoint", remedy: ok ? undefined : `run: up chains rpc find ${id}` });
       }
     }
+    // policy.json (plan 4.1): the level and every 1.x conversion; a damaged or unknown file (the Look limits apply)
+    checks.push(await (await import("./autonomy-run.ts")).policyCheck(ctx.home));
     const allOk = checks.every((c) => c.ok);
     return {
       data: { version: VERSION, source: SOURCE, platform: `${process.platform}-${process.arch}`, home: ctx.home, checks, custodyWarnings, signerBackends: backends, chains: chainReports, ok: allOk },
