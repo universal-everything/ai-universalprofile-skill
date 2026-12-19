@@ -86,5 +86,5 @@ export const CONDITIONAL_APPROVAL: Readonly<Record<string, string>> = {
   "account manifest export": "only with --out (writes a file)",
   "backup export": "only for key-carrying modes",
   "account 4337 deploy-extension": "only when the extension is not deployed yet",
-  "config set": "only for default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url (setup.ts HUMAN_CONFIG_KEYS)",
+  "config set": "only for default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url (setup.ts HUMAN_CONFIG_KEYS); not for a default-profile that this state folder deployed itself (explain/run.ts ownDeployedProfile)",
 };
