@@ -47,6 +47,8 @@ export const VERB_APPROVAL_KINDS: Readonly<Record<string, VerbApprovalKind>> = {
   "x402 pay": "action",
   // LIMIT: policy set (loosening; until session B's loosening rule every policy set, fail closed)
   "policy set": "LIMIT",
+  // LEVEL: policy preset (session B)
+  "policy preset": "LEVEL",
   // CONFIG: whom the skill trusts or acts for
   "bundler set": "CONFIG",
   "chains rpc set": "CONFIG",

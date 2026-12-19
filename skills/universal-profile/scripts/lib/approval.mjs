@@ -1,7 +1,7 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 29339dac7415 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
+// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -19,16 +19,19 @@ const { writeFileAtomic, isJsonObject } = $s10;
 const { withLock: withLock2 } = $s12;
 const { releaseKeys } = $s11;
 const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s16;
-const { x402Suspension } = $s40;
+const { x402Suspension } = $s41;
 
 // src/core/policy-eval.ts
-const { DEFAULT_USEROP_FEE_CEILING, policyAllows, utcDay } = $s13;
+import { readdir, unlink } from "node:fs/promises";
+import { decodeFunctionData, parseAbi as parseAbi2, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
+const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s13;
 const { paths, readJson, writeJson } = $s10;
 const { UpError: UpError2 } = $s9;
 const { withLock } = $s12;
 
 // src/core/token-guard.ts
 import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
+const { budgetFor } = $s13;
 const { UpError } = $s9;
 var TOKEN_SAFE_SELECTORS = new Set(
   [
@@ -116,8 +119,12 @@ async function isTokenContract(ctx, chainId, target) {
   cache.set(key, token);
   return token;
 }
-function delegated(policy, target) {
-  return policy.allowTokenMoves && (policy.tokenTargets.includes("*") || policy.tokenTargets.map((t) => t.toLowerCase()).includes(target.toLowerCase()));
+async function isErc721(ctx, chainId, target) {
+  const r = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "supportsInterface", args: [NFT_IDS[0]] }));
+  return Boolean(r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n);
+}
+function delegated(policy, chainId, target) {
+  return budgetFor(policy, chainId, target)?.perDay === "unlimited";
 }
 async function guardTokenMoves(ctx, policy, req) {
   if (req.chainId === void 0) return;
@@ -125,7 +132,7 @@ async function guardTokenMoves(ctx, policy, req) {
   for (const c of calls) {
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
-    if (delegated(policy, c.target)) continue;
+    if (delegated(policy, req.chainId, c.target)) continue;
     let token;
     try {
       token = await isTokenContract(ctx, req.chainId, c.target);
@@ -137,8 +144,8 @@ async function guardTokenMoves(ctx, policy, req) {
       });
     }
     if (token) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
-        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set",
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (no "unlimited" budget for it in policy.tokenBudgets)`, {
+        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set (LIMIT code)",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel }
       });
     }
@@ -146,44 +153,257 @@ async function guardTokenMoves(ctx, policy, req) {
 }
 
 // src/core/policy-eval.ts
+var VALUE_MOVING_SIGNATURES = [
+  // LSP7 / LSP8
+  "function transfer(address,address,uint256,bool,bytes)",
+  "function transfer(address,address,bytes32,bool,bytes)",
+  "function transferBatch(address[],address[],uint256[],bool[],bytes[])",
+  "function transferBatch(address[],address[],bytes32[],bool[],bytes[])",
+  "function authorizeOperator(address,uint256,bytes)",
+  "function authorizeOperator(address,bytes32,bytes)",
+  "function increaseAllowance(address,uint256,bytes)",
+  // ERC-20 / 721 / 1155 / 2612
+  "function transfer(address,uint256)",
+  "function transferFrom(address,address,uint256)",
+  "function approve(address,uint256)",
+  "function increaseAllowance(address,uint256)",
+  "function safeTransferFrom(address,address,uint256)",
+  "function safeTransferFrom(address,address,uint256,bytes)",
+  "function safeTransferFrom(address,address,uint256,uint256,bytes)",
+  "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)",
+  "function setApprovalForAll(address,bool)",
+  "function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
+  // Permit2, WETH, EntryPoint deposit, Hyperlane, CoW
+  "function approve(address,address,uint160,uint48)",
+  "function transferFrom(address,address,uint160,address)",
+  "function withdraw(uint256)",
+  "function withdrawTo(address,uint256)",
+  "function transferRemote(uint32,bytes32,uint256)",
+  "function setPreSignature(bytes,bool)"
+];
+var VALUE_MOVING_SELECTORS = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector2(s).toLowerCase()));
 var selectorOf = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
-var counterFile = (home) => paths.cache(home, "daily-counter.json");
-var COUNTER_LOCK = "counter";
-async function evaluatePolicy(ctx, policy, req) {
-  const top = policyAllows(policy, req);
-  if (!top.ok) return top.reason;
-  if (req.feeCeiling !== void 0 && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) return `fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`;
-  for (const c2 of req.calls ?? []) {
-    const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c2.to, selector: selectorOf(c2.data), value: c2.value });
-    if (!v.ok) return `call to ${c2.to}: ${v.reason}`;
+var inList = (list, v) => list.includes("*") || list.some((x) => String(x).toLowerCase() === v.toLowerCase());
+function policyAllows(p, req) {
+  if (req.outside) return { ok: false, reason: req.outside };
+  if (req.chainId !== void 0 && !inList(p.chains, String(req.chainId))) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
+  if (req.target && !inList(p.targets, req.target)) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
+  if (req.selector !== void 0 && !inList(p.selectors, req.selector)) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
+  if (req.value !== void 0 && req.value > 0n) {
+    const cap = perChain(p.maxValuePerTx, req.chainId ?? "*");
+    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
   }
-  if (req.risk === "write") {
-    try {
-      await guardTokenMoves(ctx, policy, req);
-    } catch (e) {
-      if (e instanceof UpError2 && e.code === "POLICY_DENIED") return e.message.replace(/^outside the delegated policy: /, "");
-      throw e;
+  return { ok: true };
+}
+var MAX_NESTING = 3;
+var NEST_ABI = parseAbi2([
+  "function execute(uint256,address,uint256,bytes)",
+  // ERC725X (profile, vault)
+  "function executeBatch(uint256[],address[],uint256[],bytes[])",
+  "function execute(bytes)",
+  // LSP6 Key Manager
+  "function executeBatch(uint256[],bytes[])"
+]);
+var NEST = Object.fromEntries(NEST_ABI.map((f) => [toFunctionSelector2(f).toLowerCase(), f.inputs.length]));
+var RELAY_SELECTORS = new Set(["function executeRelayCall(bytes,uint256,uint256,bytes)", "function executeRelayCallBatch(bytes[],uint256[],uint256[],uint256[],bytes[])"].map((s) => toFunctionSelector2(s).toLowerCase()));
+function innerCalls(c) {
+  const sel = selectorOf(c.data);
+  if (RELAY_SELECTORS.has(sel)) return { reason: "a signed relay call made from inside a call is not checked on its own" };
+  if (!(sel in NEST)) return void 0;
+  let d;
+  try {
+    d = decodeFunctionData({ abi: NEST_ABI, data: c.data });
+  } catch {
+    return { reason: `function ${sel} looks like execute but its calls could not be decoded` };
+  }
+  const a = d.args;
+  if (a.length === 4 && !Array.isArray(a[0])) return { calls: [{ operation: Number(a[0]), to: a[1], value: BigInt(a[2]), data: a[3] }] };
+  if (a.length === 4) {
+    const [ops, tos, values, datas] = a;
+    if (ops.length !== tos.length || tos.length !== values.length || values.length !== datas.length) return { reason: "executeBatch with lists of different lengths" };
+    return { calls: ops.map((op, i) => ({ operation: Number(op), to: tos[i], value: BigInt(values[i]), data: datas[i] })) };
+  }
+  const payloads = a.length === 1 ? [a[0]] : a[1];
+  const out = [];
+  for (const payload of payloads) {
+    const r = innerCalls({ to: c.to, value: 0n, data: payload });
+    if (!r || "reason" in r || NEST[selectorOf(payload)] !== 4) return { reason: "a Key Manager call whose payload is not an execute/executeBatch is not checked on its own" };
+    out.push(...r.calls);
+  }
+  return { calls: out };
+}
+function expandCalls(calls, depth = 0) {
+  const out = [];
+  for (const c of calls) {
+    out.push(c);
+    const inner = innerCalls(c);
+    if (!inner) continue;
+    if ("reason" in inner) return { calls: out, reason: `call to ${c.to}: ${inner.reason}` };
+    if (depth + 1 > MAX_NESTING) return { calls: out, reason: `calls nested more than ${MAX_NESTING} levels deep (execute inside execute) are not checked on their own` };
+    const r = expandCalls(inner.calls, depth + 1);
+    out.push(...r.calls);
+    if (r.reason) return { calls: out, reason: r.reason };
+  }
+  return { calls: out };
+}
+var sum = (xs) => xs.reduce((t, x) => t + BigInt(x), 0n);
+var AMOUNT_RULES = [
+  ["function transfer(address,address,uint256,bool,bytes)", (a) => ({ amount: a[2] })],
+  // LSP7
+  ["function transferBatch(address[],address[],uint256[],bool[],bytes[])", (a) => ({ amount: sum(a[2]) })],
+  ["function authorizeOperator(address,uint256,bytes)", (a) => ({ amount: a[1], grant: true })],
+  ["function increaseAllowance(address,uint256,bytes)", (a) => ({ amount: a[1], grant: true })],
+  ["function transfer(address,address,bytes32,bool,bytes)", () => ({ amount: 1n })],
+  // LSP8
+  ["function transferBatch(address[],address[],bytes32[],bool[],bytes[])", (a) => ({ amount: BigInt(a[2].length) })],
+  ["function authorizeOperator(address,bytes32,bytes)", () => ({ amount: 1n })],
+  ["function transfer(address,uint256)", (a) => ({ amount: a[1] })],
+  // ERC-20
+  ["function transferFrom(address,address,uint256)", async (a, nft) => await nft() ? { amount: 1n } : { amount: a[2] }],
+  // ERC-20 or ERC-721
+  ["function approve(address,uint256)", async (a, nft) => await nft() ? { amount: 1n } : { amount: a[1], grant: true }],
+  ["function increaseAllowance(address,uint256)", (a) => ({ amount: a[1], grant: true })],
+  ["function safeTransferFrom(address,address,uint256)", () => ({ amount: 1n })],
+  // ERC-721
+  ["function safeTransferFrom(address,address,uint256,bytes)", () => ({ amount: 1n })],
+  ["function safeTransferFrom(address,address,uint256,uint256,bytes)", (a) => ({ amount: a[3] })],
+  // ERC-1155
+  ["function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", (a) => ({ amount: sum(a[3]) })]
+];
+var AMOUNT_ABI = parseAbi2(AMOUNT_RULES.map(([s]) => s));
+var RULE_BY_SELECTOR = new Map(AMOUNT_RULES.map(([s, r]) => [toFunctionSelector2(s).toLowerCase(), r]));
+var UNLIMITED_GRANT = 2n ** 255n;
+var tokenKey = (chainId, token) => `${chainId}:${token.toLowerCase()}`;
+var COUNTER_LOCK = "counter";
+var legacyCounter = (home) => paths.cache(home, "daily-counter.json");
+async function readSpend(home, day = utcDay()) {
+  const s = await readJson(spendFile(home, day), null);
+  if (s && s.day === day) return { day, count: Number(s.count) || 0, native: { ...s.native }, tokens: { ...s.tokens } };
+  const old = await readJson(legacyCounter(home), {});
+  return { day, count: old.day === day ? Number(old.count) || 0 : 0, native: {}, tokens: {} };
+}
+async function analyse(ctx, policy, req) {
+  const usage = { native: 0n, tokens: /* @__PURE__ */ new Map() };
+  let reason;
+  const why = (r) => reason ??= r;
+  const top = policyAllows(policy, req);
+  if (!top.ok) why(top.reason);
+  if (req.feeCeiling !== void 0 && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) why(`fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`);
+  if (req.relayValidity !== void 0) {
+    const w = req.relayValidity === "unlimited" ? void 0 : BigInt(req.relayValidity);
+    if (w === void 0) why("the relay call would be valid without end (no validity limit)");
+    else if (w > BigInt(policy.maxRelayValiditySeconds)) why(`the relay call would stay valid for ${w} s, longer than policy.maxRelayValiditySeconds (${policy.maxRelayValiditySeconds} s)`);
+  }
+  const expanded = expandCalls(req.calls ?? []);
+  if (expanded.reason) why(expanded.reason);
+  for (const c of expanded.calls) {
+    const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c.to, selector: selectorOf(c.data), value: c.value });
+    if (!v.ok) why(`call to ${c.to}: ${v.reason}`);
+  }
+  usage.native = req.calls?.length ? expanded.calls.reduce((t, c) => t + c.value, 0n) : req.value ?? 0n;
+  const chainId = req.chainId;
+  if (req.risk === "write" && chainId !== void 0) {
+    const spend = await readSpend(ctx.home);
+    const checked = req.calls?.length ? expanded.calls : req.target && req.selector ? [{ to: req.target, value: req.value ?? 0n, data: req.selector }] : [];
+    for (const c of checked) {
+      const sel = selectorOf(c.data);
+      if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel) || sel in NEST) continue;
+      const rule = RULE_BY_SELECTOR.get(sel);
+      const budget = budgetFor2(policy, chainId, c.to);
+      if (budget?.perDay === "unlimited" && budget.perTx === void 0) continue;
+      if (rule) {
+        let a;
+        let unknown;
+        try {
+          const d = decodeFunctionData({ abi: AMOUNT_ABI, data: c.data });
+          a = await rule([...d.args ?? []], () => isErc721(ctx, chainId, c.to));
+        } catch (e) {
+          unknown = e instanceof TokenCheckUnavailable ? `could not check whether ${c.to} is an ERC-721 token (RPC error), so the amount of function ${sel} is unknown` : `function ${sel} on ${c.to}: its amount could not be decoded`;
+        }
+        const key = tokenKey(chainId, c.to);
+        const total = (usage.tokens.get(key) ?? 0n) + BigInt(a?.amount ?? 0n);
+        if (a) usage.tokens.set(key, total);
+        if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`);
+        else if (!a) why(unknown);
+        else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`);
+        else if (budget.perTx !== void 0 && BigInt(a.amount) > BigInt(budget.perTx)) why(`token ${c.to}: ${a.amount} is above its per-transaction budget (${budget.perTx})`);
+        else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`);
+        continue;
+      }
+      if (delegated(policy, chainId, c.to)) continue;
+      if (VALUE_MOVING_SELECTORS.has(sel)) {
+        why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
+        continue;
+      }
+      try {
+        await guardTokenMoves(ctx, policy, { ...req, calls: [{ to: c.to, value: c.value, data: c.data }] });
+      } catch (e) {
+        if (e instanceof UpError2 && e.code === "POLICY_DENIED") why(e.message.replace(/^outside the delegated policy: /, ""));
+        else throw e;
+      }
     }
   }
-  const c = await readJson(counterFile(ctx.home), { day: utcDay(), count: 0 });
-  if (c.day === utcDay() && c.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  if (usage.native > 0n && chainId !== void 0) {
+    const spend = await readSpend(ctx.home);
+    const cap = perChain(policy.maxValuePerDay, chainId);
+    const after = BigInt(spend.native[String(chainId)] ?? "0") + usage.native;
+    if (after > cap) why(`value ${usage.native} wei would bring today's native total on chain ${chainId} to ${after} wei, above policy.maxValuePerDay (${cap} wei)`);
+  }
+  return { reason, usage };
+}
+var analysed = /* @__PURE__ */ new WeakMap();
+async function evaluatePolicy(ctx, policy, req) {
+  const { reason, usage } = await analyse(ctx, policy, req);
+  analysed.set(req, usage);
+  if (reason) return reason;
+  const spend = await readSpend(ctx.home);
+  if (spend.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
   return void 0;
 }
-async function recordAction(ctx, _policy, _req, _via) {
+var add = (m, k, v) => {
+  const n = BigInt(m[k] ?? "0") + v;
+  if (n > 0n) m[k] = n.toString();
+  else delete m[k];
+};
+async function prune(home, day) {
+  const cutoff = new Date(Date.parse(day) - 31 * 864e5).toISOString().slice(0, 10);
+  try {
+    for (const n of await readdir(paths.cache(home))) {
+      const m = /^spend-(\d{4}-\d{2}-\d{2})\.json$/.exec(n);
+      if (m && m[1] < cutoff) await unlink(paths.cache(home, n)).catch(() => {
+      });
+    }
+  } catch {
+  }
+}
+async function recordAction(ctx, policy, req, _via) {
   const home = ctx.home;
+  let usage = analysed.get(req);
+  if (!usage) usage = await analyse(ctx, policy, req).then((r) => r.usage, () => ({ native: 0n, tokens: /* @__PURE__ */ new Map() }));
+  const u = usage;
+  const chain = req.chainId === void 0 ? void 0 : String(req.chainId);
+  const apply = (s, sign) => {
+    s.count = Math.max(0, s.count + Number(sign));
+    if (chain !== void 0 && u.native > 0n) add(s.native, chain, sign * u.native);
+    for (const [k, v] of u.tokens) add(s.tokens, k, sign * v);
+  };
   const day = await withLock(home, COUNTER_LOCK, async () => {
-    const c = await readJson(counterFile(home), { day: utcDay(), count: 0 });
-    const cur = c.day === utcDay() ? c : { day: utcDay(), count: 0 };
-    await writeJson(counterFile(home), { day: cur.day, count: cur.count + 1 });
-    return cur.day;
+    const s = await readSpend(home);
+    const fresh = !await readJson(spendFile(home, s.day), null);
+    apply(s, 1n);
+    await writeJson(spendFile(home, s.day), s);
+    if (fresh) await prune(home, s.day);
+    return s.day;
   });
   let released = false;
   return async () => {
     if (released) return;
     released = true;
     await withLock(home, COUNTER_LOCK, async () => {
-      const c = await readJson(counterFile(home), { day: utcDay(), count: 0 });
-      if (c.day === day && c.count > 0) await writeJson(counterFile(home), { day: c.day, count: c.count - 1 });
+      if (day !== utcDay()) return;
+      const s = await readSpend(home, day);
+      apply(s, -1n);
+      await writeJson(spendFile(home, day), s);
     });
   };
 }
@@ -232,6 +452,8 @@ var VERB_APPROVAL_KINDS = {
   "x402 pay": "action",
   // LIMIT: policy set (loosening; until session B's loosening rule every policy set, fail closed)
   "policy set": "LIMIT",
+  // LEVEL: policy preset (session B)
+  "policy preset": "LEVEL",
   // CONFIG: whom the skill trusts or acts for
   "bundler set": "CONFIG",
   "chains rpc set": "CONFIG",
@@ -399,7 +621,7 @@ async function readStore(home) {
 async function writeStore(home, s) {
   await writeFileAtomic(pendingFile(home), JSON.stringify(s) + "\n", 384);
 }
-function prune(s, now) {
+function prune2(s, now) {
   for (const e of s.entries) if (e.expiresAt <= now) s.past.push({ digest: e.digest, salt: e.salt, codeHash: e.codeHash, reason: "expired", at: now });
   s.entries = s.entries.filter((e) => e.expiresAt > now);
   s.wrong = s.wrong.filter((t) => now - t < WRONG_WINDOW_MS);
@@ -481,7 +703,7 @@ async function issueCode(home, req, opts = {}) {
   const password = generate ? generatePassword() : void 0;
   await withLock2(home, "approvals", async () => {
     const { store } = await readStore(home);
-    prune(store, now);
+    prune2(store, now);
     for (const e of store.entries.filter((x) => x.digest === digest)) store.past.push({ digest, salt: e.salt, codeHash: e.codeHash, reason: "replaced-by-newer", at: now });
     store.entries = store.entries.filter((x) => x.digest !== digest);
     while (store.entries.length >= MAX_PENDING) {
@@ -524,7 +746,7 @@ async function consumeCode(home, req, given) {
       await writeStore(home, empty());
       throw damagedStore();
     }
-    prune(store, now);
+    prune2(store, now);
     const entry = store.entries.find((e) => e.digest === digest);
     const matches = !!entry && sameHash(entry.codeHash, hashCode(entry.salt, digest, given.code));
     const wordOk = isSensitive(kind) ? given.word === kind : given.word === void 0;

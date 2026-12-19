@@ -1,4 +1,5 @@
-// Setup verbs: doctor, config, chains, chains rpc.
+// Setup verbs: doctor, config, chains, chains rpc (policy and autonomy verbs: autonomy.ts).
+import "./autonomy.ts";
 import { toJson } from "../core/json.ts";
 import { getAddress, isAddress } from "viem";
 import { existsSync, accessSync, constants, readFileSync, readdirSync } from "node:fs";
@@ -9,8 +10,6 @@ import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import { ensureDir } from "../core/home.ts";
 import { meetsNodeFloor } from "../core/node-floor.ts";
-import { loadPolicy, savePolicy, DEFAULT_POLICY } from "../core/policy.ts";
-import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
 import { VERSION, SOURCE } from "../version.ts";
 import { addChain, findRpcs, refreshRegistry } from "../chain/discovery.ts";
 import { LSP } from "../chain/registry.ts";
@@ -278,57 +277,6 @@ defineVerb({
     // never echo values: credentials must not come back into the conversation
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
     return { data: { saved: a.key, ...(secret ? { stored: v ? "[redacted]" : "removed" } : {}) }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
-  },
-});
-
-defineVerb({
-  name: "policy show",
-  group: "setup",
-  summary: "Show the delegated-autonomy policy (skill-side limits; on-chain limits are the LSP6 permissions).",
-  risk: "local",
-  params: [],
-  async run(ctx) {
-    return { data: await loadPolicy(ctx.home) };
-  },
-});
-
-defineVerb({
-  name: "policy set",
-  group: "setup",
-  summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.",
-  risk: "admin",
-  params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
-  async run(ctx, a) {
-    if (a.policy && typeof a.policy === "object" && "level" in a.policy) {
-      // N4: the level is changed only by policy preset (a LEVEL code), never by policy set
-      throw new UpError("BAD_ARGS", "policy set does not change the autonomy level", { hint: "use: up policy preset <level> (it needs the human's LEVEL code)" });
-    }
-    const p = { ...DEFAULT_POLICY, ...(typeof a.policy === "object" ? a.policy : {}) };
-    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
-      const v = p[field];
-      if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
-    }
-    // A suspended x402 pay (the agent's key appeared in paid content) is lifted only here, by the human's approval,
-    // which is always required for policy set. The confirmation shows it; it holds no origin or nonce (audit log).
-    const suspended = await x402Suspension(ctx.home);
-    const lifts = suspended && { since: suspended.at ?? "unknown", ...(suspended.chainId && { chainId: suspended.chainId }), ...(suspended.controller && { leakedController: suspended.controller }),
-      note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile." };
-    // LIMIT: until the loosening rule (session B) tells a tightening change apart, every policy set is LIMIT (fail
-    // closed); while the x402 suspension exists every policy set lifts it, so it is LIMIT then anyway. The digest
-    // holds the SHA-256 of the resulting file, so the code never produces a different file than the one confirmed.
-    const resulting = toJson(p) + "\n";
-    await ctx.consent({
-      verb: "policy set", risk: "admin", kind: "LIMIT",
-      summary: { newPolicy: p, ...(lifts && { liftsX402Suspension: lifts }) },
-      body: { resultingPolicySha256: createHash("sha256").update(resulting).digest("hex"), liftsX402Suspension: !!suspended },
-      describe: `replace my limits (policy.json) with the policy shown${lifts ? ", and lift the x402 suspension" : ""}`,
-    });
-    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...(lifts && { liftsX402Suspension: lifts }) } };
-    await savePolicy(ctx.home, p);
-    if (!suspended) return { data: p, text: "policy saved" };
-    await liftX402Suspension(ctx.home);
-    return { data: { ...p, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
   },
 });
 

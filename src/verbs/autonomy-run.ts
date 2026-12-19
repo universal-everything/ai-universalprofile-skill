@@ -1,0 +1,500 @@
+// Policy v2 verbs and autonomy levels (plan WP2): policy show / set (the loosening rule) / preset, autonomy show,
+// the sign-in (EIP-4361) rule of sign message. A lazy chunk of the bundle (lib/autonomy.mjs): the verb
+// declarations in setup.ts, autonomy.ts and verbs-sign.ts load it with import() when one of them runs.
+//
+// Owner model: inside the limits there is no approval; above them a one-time code; approving never raises a limit.
+// Changing the limits is itself coded: a policy set that loosens any effective value (or lifts the x402 suspension)
+// needs LIMIT, one that only tightens an action code, a level preset LEVEL. The SHA-256 of the resulting file and of
+// the file the change starts from are in the digest, so a code never produces another file than the one confirmed.
+import { createHash } from "node:crypto";
+import { getAddress, isAddress, parseAbi, type Address, type Hex } from "viem";
+import type { VerbContext, VerbResult } from "../core/types.ts";
+import { UpError } from "../core/errors.ts";
+import { toJson } from "../core/json.ts";
+import { readJson } from "../core/home.ts";
+import {
+  DEFAULT_POLICY, INITIAL_POLICY, LEVELS, budgetFor, perChain, readPolicyFile, savePolicy, spendFile, utcDay,
+  type DaySpend, type DelegationPolicy, type Level, type TokenBudget,
+} from "../core/policy.ts";
+import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
+import { parseValue } from "../exec/inputs.ts";
+import { lsp26Registry } from "../social/lsp26.ts";
+import { tryRead, getBalance, hasCode } from "../lsp/read.ts";
+import { readControllerPermissions, readControllers } from "../lsp/profile.ts";
+import { ADMIN_PERMISSIONS, PERMISSIONS } from "../lsp/constants.ts";
+
+// ---------------------------------------------------------------------------
+// Reading a policy file (plan 4.1): conversion and the fail-closed cases (loadPolicy in core/policy.ts calls these)
+// ---------------------------------------------------------------------------
+
+/** A damaged or unknown policy.json: every write needs a code (fail closed). */
+export const LOOK_CEILINGS: DelegationPolicy = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
+
+const UINT = /^(0|[1-9][0-9]{0,77})$/;
+const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
+const list = (v: unknown, item: (x: unknown) => boolean) => Array.isArray(v) && v.every(item);
+const amounts = (v: unknown, extra?: string) => isObj(v) && Object.values(v).every((x) => typeof x === "string" && (UINT.test(x) || x === extra));
+const nat = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+
+/** True when p is a well-formed version-2 policy (types and amounts; unknown fields are allowed and ignored). */
+export function isPolicyV2(p: unknown): p is DelegationPolicy {
+  if (!isObj(p) || p.version !== 2 || !(LEVELS as string[]).concat("custom").includes(p.level)) return false;
+  const usdc = (v: unknown) => v === undefined || (typeof v === "string" && /^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v));
+  return (
+    list(p.chains, (c) => c === "*" || nat(c)) && list(p.targets, (t) => typeof t === "string") && list(p.selectors, (s) => typeof s === "string") &&
+    amounts(p.maxValuePerTx) && amounts(p.maxValuePerDay) && nat(p.maxTxPerDay) && nat(p.maxRelayValiditySeconds) && typeof p.allowAdmin === "boolean" &&
+    isObj(p.tokenBudgets) && Object.values(p.tokenBudgets).every((b) => isObj(b) && (UINT.test(b.perDay) || b.perDay === "unlimited") && (b.perTx === undefined || UINT.test(b.perTx))) &&
+    isObj(p.signing) && list(p.signing.siweDomains, (d) => typeof d === "string") && usdc(p.x402MonthlyUSDC) && usdc(p.x402MaxPerPaymentUSDC) &&
+    (p.budget === undefined || (isObj(p.budget) && typeof p.budget.sourceProfile === "string" && (p.budget.chains === undefined || list(p.budget.chains, nat))))
+  );
+}
+
+/**
+ * The effective v2 policy of a policy.json value (plan 4.1): undefined (no file) or version 1 → the 1.x conversion
+ * (level custom; maxValuePerDay = maxValuePerTx × maxTxPerDay per key; allowTokenMoves → "unlimited" budgets for
+ * tokenTargets; sign-in messages "*"; relay window 3600 s); version 2 → as written over the Own-account base;
+ * anything else → the Look ceilings.
+ */
+export function policyFromFile(raw: unknown): DelegationPolicy {
+  try {
+    if (isObj(raw) && raw.version === 2) {
+      const p = { ...INITIAL_POLICY, ...raw };
+      return isPolicyV2(p) ? p : LOOK_CEILINGS;
+    }
+    if (raw !== undefined && !(isObj(raw) && (raw.version === undefined || raw.version === 1))) return LOOK_CEILINGS;
+    const v1 = { ...DEFAULT_POLICY, ...(raw as object) };
+    const n = BigInt(v1.maxTxPerDay);
+    const p: DelegationPolicy = {
+      version: 2,
+      level: "custom",
+      chains: v1.chains,
+      targets: v1.targets,
+      selectors: v1.selectors,
+      maxValuePerTx: v1.maxValuePerTx,
+      maxValuePerDay: Object.fromEntries(Object.entries(v1.maxValuePerTx).map(([k, v]) => [k, (BigInt(v) * n).toString()])),
+      maxTxPerDay: v1.maxTxPerDay,
+      tokenBudgets: v1.allowTokenMoves ? Object.fromEntries(v1.tokenTargets.map((t) => [t === "*" ? "*:*" : `*:${t.toLowerCase()}`, { perDay: "unlimited" }])) : {},
+      signing: { siweDomains: ["*"] },
+      maxRelayValiditySeconds: 3600,
+      allowAdmin: v1.allowAdmin,
+      ...(v1.x402MonthlyUSDC !== undefined && { x402MonthlyUSDC: v1.x402MonthlyUSDC }),
+      ...(v1.x402MaxPerPaymentUSDC !== undefined && { x402MaxPerPaymentUSDC: v1.x402MaxPerPaymentUSDC }),
+    };
+    return isPolicyV2(p) ? p : LOOK_CEILINGS;
+  } catch {
+    return LOOK_CEILINGS;
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Levels
+// ---------------------------------------------------------------------------
+
+export const LEVEL_NAMES: Record<Level, string> = { look: "Look", social: "Social", "ask-me": "Ask me", budget: "Budget", "own-account": "Own account", custom: "Custom" };
+/** The worst case of each level, in the plan's words (what an agent that goes around the skill could do). */
+export const WORST_CASE: Record<Level, string> = {
+  look: "Nothing can be moved or signed.",
+  social: "Unwanted follows or a changed profile picture.",
+  "ask-me": "Whatever the ticked contracts allow, if the agent goes around the skill.",
+  budget: "The money in the agent's profile plus any unused allowance.",
+  "own-account": "Everything in this profile, and the profile itself.",
+  custom: "Set by hand: see the limits below and the key's on-chain permissions.",
+};
+/** LSP26 follow, unfollow, followBatch, unfollowBatch; ERC725Y setData, setDataBatch. */
+const SOCIAL_SELECTORS = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e", "0x7f23690c", "0x97902421"];
+
+export interface PresetOptions {
+  nativePerDay?: string;
+  nativePerTx?: string;
+  tokens?: string[];
+  siweDomains?: string[];
+  targets?: string[];
+  sourceProfile?: string;
+  maxTxPerDay?: number;
+  profiles?: Address[];
+}
+
+const bad = (m: string, hint?: string) => new UpError("BAD_ARGS", m, hint ? { hint } : undefined);
+
+/** "--token <address>:<perDay>[:<perTx>]" (raw units; NFTs: items; perDay may be "unlimited"), optionally "<chainId>:<address>:…". */
+export function parseTokenBudget(raw: string): [string, TokenBudget] {
+  const parts = raw.trim().split(":");
+  const chain = parts.length === 4 || (parts.length === 3 && /^(\d+|\*)$/.test(parts[0]) && isAddress(parts[1])) ? parts.shift()! : "*";
+  const [token, perDay, perTx] = parts;
+  if (!token || !(token === "*" || isAddress(token))) throw bad(`--token ${raw}: expected <address>:<perDay>[:<perTx>] (raw units, NFTs as items)`);
+  if (!perDay || !(/^\d+$/.test(perDay) || perDay === "unlimited")) throw bad(`--token ${raw}: the per-day amount must be raw units (digits) or "unlimited"`);
+  if (perTx !== undefined && !/^\d+$/.test(perTx)) throw bad(`--token ${raw}: the per-transaction amount must be raw units (digits)`);
+  return [`${chain}:${token === "*" ? "*" : token.toLowerCase()}`, { perDay: perDay === "unlimited" ? perDay : BigInt(perDay).toString(), ...(perTx !== undefined && { perTx: BigInt(perTx).toString() }) }];
+}
+
+/** The local ceilings a level preset writes (plan WP2 "Levels"). Amounts only for Budget and Own account. */
+export function presetPolicy(level: Level, o: PresetOptions = {}): DelegationPolicy {
+  if (!(LEVELS as string[]).includes(level)) throw bad(`unknown level "${level}"`, `use one of: ${LEVELS.join(", ")}`);
+  const money = o.nativePerDay !== undefined || o.nativePerTx !== undefined || (o.tokens?.length ?? 0) > 0 || o.sourceProfile !== undefined || (o.targets?.length ?? 0) > 0;
+  if (money && level !== "budget" && level !== "own-account") throw bad(`level ${level} has no amounts or targets to set`, "amounts, tokens, targets and --source-profile belong to: up policy preset budget | own-account");
+  const base: DelegationPolicy = { ...INITIAL_POLICY, level, ...(o.siweDomains?.length && { signing: { siweDomains: o.siweDomains.map((d) => d.trim().toLowerCase()) } }) };
+  if (level === "look" || level === "ask-me") return { ...base, maxTxPerDay: 0 };
+  if (level === "social") {
+    let registry: Address | undefined;
+    try {
+      registry = lsp26Registry().address;
+    } catch {}
+    return { ...base, targets: [...(registry ? [registry] : []), ...(o.profiles ?? [])], selectors: SOCIAL_SELECTORS };
+  }
+  const perDay = o.nativePerDay !== undefined ? parseValue(o.nativePerDay) : 0n;
+  const perTx = o.nativePerTx !== undefined ? parseValue(o.nativePerTx) : perDay;
+  const out: DelegationPolicy = {
+    ...base,
+    maxValuePerTx: { "*": perTx.toString() },
+    maxValuePerDay: { "*": perDay.toString() },
+    tokenBudgets: Object.fromEntries((o.tokens ?? []).map(parseTokenBudget)),
+    ...(o.maxTxPerDay !== undefined && { maxTxPerDay: o.maxTxPerDay }),
+  };
+  if (level === "budget") {
+    if (o.targets?.length) out.targets = o.targets.map((t) => (t === "*" ? t : getAddress(t)));
+    if (o.sourceProfile !== undefined) {
+      if (!isAddress(o.sourceProfile)) throw bad("--source-profile must be the human's profile address");
+      out.budget = { sourceProfile: getAddress(o.sourceProfile) };
+    }
+  }
+  if (!isPolicyV2(out)) throw bad("the preset options give an invalid policy");
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The loosening rule (plan WP2, F5)
+// ---------------------------------------------------------------------------
+
+export const V2_FIELDS = new Set(["version", "level", "chains", "targets", "selectors", "maxValuePerTx", "maxValuePerDay", "maxTxPerDay", "tokenBudgets", "signing", "maxRelayValiditySeconds", "allowAdmin", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC", "budget"]);
+const lc = (xs: (string | number)[]) => xs.map((x) => String(x).toLowerCase());
+const micro = (v: string | undefined) => {
+  const [i, f = ""] = (v ?? "0").split(".");
+  return BigInt(i) * 1_000_000n + BigInt((f + "000000").slice(0, 6));
+};
+
+/**
+ * Every way `after` is looser than `before`, on effective values (per chain and per token, after the "*" fallback):
+ * a list gaining an entry or "*", a higher amount, count or window, a new or "unlimited" token budget, a removed
+ * per-transaction token amount, allowAdmin on, a set or changed budget source, and any unknown field. Empty: the
+ * change only tightens (or changes nothing).
+ */
+export function looseningReasons(before: DelegationPolicy, after: DelegationPolicy, unknown: string[] = []): string[] {
+  const out: string[] = unknown.map((k) => `unknown field ${k} (counts as loosening)`);
+  const list = (name: string, b: (string | number)[], a: (string | number)[]) => {
+    const B = lc(b);
+    if (B.includes("*")) return;
+    const added = lc(a).filter((x) => !B.includes(x));
+    if (added.length) out.push(`${name} adds ${added.join(", ")}`);
+  };
+  list("chains", before.chains, after.chains);
+  list("targets", before.targets, after.targets);
+  list("selectors", before.selectors, after.selectors);
+  list("signing.siweDomains", before.signing.siweDomains, after.signing.siweDomains);
+  for (const f of ["maxValuePerTx", "maxValuePerDay"] as const) {
+    for (const k of new Set(["*", ...Object.keys(before[f]), ...Object.keys(after[f])])) {
+      if (perChain(after[f], k) > perChain(before[f], k)) out.push(`${f} on ${k === "*" ? "chains without their own key" : `chain ${k}`} rises from ${perChain(before[f], k)} to ${perChain(after[f], k)} wei`);
+    }
+  }
+  for (const f of ["maxTxPerDay", "maxRelayValiditySeconds"] as const) if (after[f] > before[f]) out.push(`${f} rises from ${before[f]} to ${after[f]}`);
+  for (const f of ["x402MaxPerPaymentUSDC", "x402MonthlyUSDC"] as const) if (micro(after[f]) > micro(before[f])) out.push(`${f} rises from ${before[f] ?? "0"} to ${after[f]}`);
+  for (const key of new Set([...Object.keys(before.tokenBudgets), ...Object.keys(after.tokenBudgets)].map((k) => k.toLowerCase()))) {
+    const [chain, token] = key.split(":");
+    const b = budgetFor(before, chain, token);
+    const a = budgetFor(after, chain, token);
+    if (!a) continue;
+    if (!b) out.push(`a new token budget for ${key}`);
+    else if (a.perDay === "unlimited" && b.perDay !== "unlimited") out.push(`the token budget for ${key} becomes "unlimited"`);
+    else if (a.perDay !== "unlimited" && b.perDay !== "unlimited" && BigInt(a.perDay) > BigInt(b.perDay)) out.push(`the daily token budget for ${key} rises from ${b.perDay} to ${a.perDay}`);
+    else if (b.perTx !== undefined && (a.perTx === undefined || BigInt(a.perTx) > BigInt(b.perTx))) out.push(`the per-transaction token budget for ${key} rises or is removed`);
+  }
+  if (after.allowAdmin && !before.allowAdmin) out.push("allowAdmin is switched on");
+  if (after.budget !== undefined && JSON.stringify(after.budget) !== JSON.stringify(before.budget)) out.push("budget.sourceProfile is set or changed");
+  return out;
+}
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+/** The effective policy now and the bytes it comes from (the hash of the starting file is bound to the code). */
+async function current(home: string): Promise<{ policy: DelegationPolicy; fileSha256: string; state: "none" | "file" | "damaged" }> {
+  const f = await readPolicyFile(home);
+  return { policy: f.state === "damaged" ? LOOK_CEILINGS : policyFromFile(f.raw), fileSha256: f.text === undefined ? "none" : sha(f.text), state: f.state };
+}
+
+// ---------------------------------------------------------------------------
+// policy show / set / preset
+// ---------------------------------------------------------------------------
+
+/** The fields a 1.x file was converted to (plan 4.1), each with what it means. */
+export function conversionNotes(raw: unknown, state: "none" | "file" | "damaged"): string[] {
+  if (state === "damaged") return ["policy.json could not be read: the Look ceilings apply (every write needs a code) until a coded policy set or policy preset writes a new file"];
+  const v = raw as { version?: unknown } | undefined;
+  if (v && typeof v === "object" && v.version === 2) return isPolicyV2({ ...INITIAL_POLICY, ...v }) ? [] : ["policy.json is not a valid version-2 policy: the Look ceilings apply (every write needs a code)"];
+  if (v !== undefined && !(typeof v === "object" && v !== null && (v.version === undefined || v.version === 1))) return ["policy.json has an unknown version: the Look ceilings apply (every write needs a code)"];
+  const p = policyFromFile(raw);
+  return [
+    `${state === "none" ? "no policy.json: the 1.x defaults are used" : "policy.json is a 1.x file"}, converted in memory (the file is not rewritten until a coded policy set or policy preset)`,
+    "level: custom (1.x limits; review them with up autonomy show)",
+    `maxValuePerDay: maxValuePerTx × maxTxPerDay per chain key = ${JSON.stringify(p.maxValuePerDay)} wei (the 1.x daily maximum)`,
+    Object.keys(p.tokenBudgets).length ? `tokenBudgets: ${Object.keys(p.tokenBudgets).join(", ")} "unlimited" (1.x allowTokenMoves: any call to these tokens, unlimited approvals included; the widest setting — narrow it with a per-day amount: up policy set with a LIMIT or action code)` : "tokenBudgets: none (1.x allowTokenMoves false: every token move needs a code, as in 1.x)",
+    'signing.siweDomains: ["*"] (every EIP-4361 sign-in message passes as in 1.x; any other message to sign now needs a code)',
+    "maxRelayValiditySeconds: 3600 (relay windows longer than one hour need a code)",
+  ];
+}
+
+export async function runPolicyShow(ctx: VerbContext): Promise<VerbResult> {
+  const f = await readPolicyFile(ctx.home);
+  const policy = f.state === "damaged" ? LOOK_CEILINGS : policyFromFile(f.raw);
+  const converted = conversionNotes(f.raw, f.state);
+  return { data: { ...policy, ...(converted.length && { converted }) }, text: [toJson(policy), ...converted.map((c) => `converted: ${c}`)].join("\n") };
+}
+
+export async function runPolicySet(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
+  const input = a.policy;
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw bad("the policy must be a JSON object");
+  // N4: the level is changed only by policy preset (a LEVEL code), never by policy set
+  if ("level" in input) throw bad("policy set does not change the autonomy level", "use: up policy preset <level> (it needs the human's LEVEL code)");
+  if (input.version !== undefined && input.version !== 1 && input.version !== 2) throw bad(`unknown policy version ${JSON.stringify(input.version)} (2, or 1 for a 1.x document)`);
+  const now = await current(ctx.home);
+  // a 1.x document (allowTokenMoves / tokenTargets / version 1) is converted as a 1.x file would be; otherwise the given
+  // fields replace the current ones and the rest stays as it is
+  const v1 = input.version === 1 || "allowTokenMoves" in input || "tokenTargets" in input;
+  const next: DelegationPolicy = v1 ? { ...policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }), level: now.policy.level } : { ...now.policy, ...input, version: 2, level: now.policy.level };
+  if (v1 && !isPolicyV2(policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }))) throw bad("the 1.x policy document is not valid");
+  for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
+    const v = next[field];
+    if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw bad(`${field} must be a non-negative decimal string with at most six fractional digits`);
+  }
+  if (!isPolicyV2(next)) throw bad("the resulting policy is not valid", "amounts are decimal wei strings, tokenBudgets {\"<chainId|*>:<token|*>\": {\"perDay\": \"<units>|unlimited\", \"perTx\"?: \"<units>\"}}, signing {\"siweDomains\": [...]}, counts are whole numbers");
+  const unknown = v1 ? Object.keys(input).filter((k) => !V2_FIELDS.has(k) && k !== "allowTokenMoves" && k !== "tokenTargets") : Object.keys(input).filter((k) => !V2_FIELDS.has(k));
+  const loosens = looseningReasons(now.policy, next, unknown);
+  // A suspended x402 pay (the agent's key appeared in paid content) is lifted only here: every policy set then lifts
+  // it, so it needs LIMIT even when it only tightens. The confirmation shows it; it holds no origin or nonce (audit log).
+  const suspended = await x402Suspension(ctx.home);
+  const lifts = suspended && { since: suspended.at ?? "unknown", ...(suspended.chainId && { chainId: suspended.chainId }), ...(suspended.controller && { leakedController: suspended.controller }),
+    note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile." };
+  const kind = loosens.length || suspended ? "LIMIT" : "action";
+  const resulting = toJson(next) + "\n";
+  await ctx.consent({
+    verb: "policy set", risk: "admin", kind,
+    summary: { newPolicy: next, ...(loosens.length ? { loosens } : { onlyTightens: true }), ...(lifts && { liftsX402Suspension: lifts }) },
+    body: { resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256, liftsX402Suspension: !!suspended },
+    describe: `${loosens.length ? `loosen my limits (${loosens.slice(0, 3).join("; ")}${loosens.length > 3 ? "; …" : ""})` : "tighten my limits"} in policy.json as shown${lifts ? ", and lift the x402 suspension" : ""}`,
+  });
+  if (ctx.flags.dryRun) return { data: { dryRun: true, policy: next, kind, ...(loosens.length && { loosens }), ...(lifts && { liftsX402Suspension: lifts }) } };
+  await savePolicy(ctx.home, next);
+  if (!suspended) return { data: next, text: "policy saved" };
+  await liftX402Suspension(ctx.home);
+  return { data: { ...next, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
+}
+
+export function presetOptions(a: Record<string, any>): PresetOptions {
+  return {
+    ...(a["native-per-day"] !== undefined && { nativePerDay: String(a["native-per-day"]) }),
+    ...(a["native-per-tx"] !== undefined && { nativePerTx: String(a["native-per-tx"]) }),
+    ...(a.token?.length && { tokens: a.token }),
+    ...(a["siwe-domain"]?.length && { siweDomains: a["siwe-domain"] }),
+    ...(a.targets?.length && { targets: a.targets }),
+    ...(a["source-profile"] !== undefined && { sourceProfile: String(a["source-profile"]) }),
+    ...(a["max-tx-per-day"] !== undefined && { maxTxPerDay: Number(a["max-tx-per-day"]) }),
+  };
+}
+
+export async function runPolicyPreset(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
+  const level = String(a.level ?? "") as Level;
+  if (!(LEVELS as string[]).includes(level)) throw bad(`unknown level "${a.level}"`, `use one of: ${LEVELS.join(", ")}`);
+  const o = presetOptions(a);
+  if (level === "social") {
+    try {
+      o.profiles = [await ctx.profile(a.profile)];
+    } catch {}
+  }
+  const next = presetPolicy(level, o);
+  const now = await current(ctx.home);
+  const resulting = toJson(next) + "\n";
+  await ctx.consent({
+    verb: "policy preset", risk: "admin", kind: "LEVEL",
+    summary: { level, levelName: LEVEL_NAMES[level], worstCase: WORST_CASE[level], from: now.policy.level, newPolicy: next },
+    body: { level, resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256 },
+    describe: `set my autonomy level to ${LEVEL_NAMES[level]} (worst case: ${WORST_CASE[level]})`,
+  });
+  if (ctx.flags.dryRun) return { data: { dryRun: true, level, worstCase: WORST_CASE[level], policy: next } };
+  await savePolicy(ctx.home, next);
+  return { data: { level, worstCase: WORST_CASE[level], policy: next }, text: `autonomy level ${LEVEL_NAMES[level]} saved. Worst case: ${WORST_CASE[level]}` };
+}
+
+// ---------------------------------------------------------------------------
+// sign message: the sign-in rule (SKILL-11)
+// ---------------------------------------------------------------------------
+
+export interface SiweFields {
+  domain: string;
+  address: string;
+  uri: string;
+  version: string;
+  chainId: number;
+  nonce: string;
+}
+
+/** Parses a well-formed EIP-4361 message (its required lines in order); undefined for anything else. */
+export function parseSiwe(message: string): SiweFields | undefined {
+  const lines = message.replace(/\r\n/g, "\n").split("\n");
+  const head = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^\s/?#]+) wants you to sign in with your Ethereum account:$/.exec(lines[0] ?? "");
+  if (!head || !/^0x[0-9a-fA-F]{40}$/.test(lines[1] ?? "") || lines[2] !== "") return undefined;
+  let i = 3;
+  if (lines[i] !== undefined && !lines[i].startsWith("URI: ")) {
+    if (lines[i + 1] !== "") return undefined; // a statement line, then an empty line
+    i += 2;
+  }
+  const field = (name: string) => {
+    const m = new RegExp(`^${name}: (.+)$`).exec(lines[i] ?? "");
+    if (m) i++;
+    return m?.[1];
+  };
+  const uri = field("URI");
+  const version = field("Version");
+  const chainId = field("Chain ID");
+  const nonce = field("Nonce");
+  const issuedAt = field("Issued At");
+  if (!uri || version !== "1" || !chainId || !/^\d+$/.test(chainId) || !nonce || !/^[a-zA-Z0-9]{8,}$/.test(nonce) || !issuedAt || Number.isNaN(Date.parse(issuedAt))) return undefined;
+  for (const name of ["Expiration Time", "Not Before", "Request ID"]) field(name);
+  if (lines[i] === "Resources:") {
+    i++;
+    while (lines[i]?.startsWith("- ")) i++;
+  }
+  if (lines.slice(i).some((l) => l !== "")) return undefined;
+  try {
+    new URL(uri);
+  } catch {
+    return undefined;
+  }
+  return { domain: head[2].toLowerCase(), address: lines[1], uri, version, chainId: Number(chainId), nonce };
+}
+
+/**
+ * Why a message to sign needs the human's code (undefined: it passes on the policy). Without a code only a well-formed
+ * EIP-4361 message passes whose domain is in signing.siweDomains, whose chain id is the signing chain and whose URI
+ * host is the domain; "*" (converted 1.x files) accepts any well-formed EIP-4361 message without those checks.
+ */
+export async function signMessageRule(home: string, message: string | { raw: Hex }, chainId: number | undefined): Promise<string | undefined> {
+  const { policy } = await current(home);
+  const text = typeof message === "string" ? message : undefined;
+  const siwe = text === undefined ? undefined : parseSiwe(text);
+  const domains = policy.signing.siweDomains.map((d) => d.toLowerCase());
+  const need = "only well-formed sign-in (EIP-4361) messages for the domains in policy.signing.siweDomains are signed without the human's code";
+  if (!siwe) return `this is not a sign-in (EIP-4361) message: ${need}`;
+  if (domains.includes("*")) return undefined;
+  if (!domains.includes(siwe.domain)) return `sign-in for ${siwe.domain}, which is not in policy.signing.siweDomains: ${need}`;
+  if (chainId !== undefined && siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
+  let host = "";
+  try {
+    host = new URL(siwe.uri).host.toLowerCase();
+  } catch {}
+  if (host !== siwe.domain) return `the sign-in message's URI host (${host || siwe.uri}) is not its domain ${siwe.domain}`;
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// autonomy show
+// ---------------------------------------------------------------------------
+
+const ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function authorizedAmountFor(address operator, address tokenOwner) view returns (uint256)"]);
+
+/** What the agent does alone and what needs a code, from the local ceilings. */
+export function describeLimits(p: DelegationPolicy): { alone: string[]; needsCode: string[]; widest: string[] } {
+  const alone: string[] = [];
+  const needsCode: string[] = [];
+  const widest: string[] = [];
+  if (p.maxTxPerDay === 0) needsCode.push("every write (maxTxPerDay is 0)");
+  else {
+    alone.push(`up to ${p.maxTxPerDay} actions a day on ${p.chains.includes("*") ? "any configured chain" : `chains ${p.chains.join(", ")}`}, to ${p.targets.includes("*") ? "any target" : `${p.targets.length} listed targets`}, ${p.selectors.includes("*") ? "any function" : `${p.selectors.length} listed functions`}`);
+    const day = Object.entries(p.maxValuePerDay).filter(([, v]) => v !== "0");
+    alone.push(day.length ? `native value per day: ${day.map(([k, v]) => `${v} wei on ${k === "*" ? "each other chain" : `chain ${k}`}`).join(", ")} (per transaction ${JSON.stringify(p.maxValuePerTx)})` : "no native value (maxValuePerDay 0)");
+    for (const [k, b] of Object.entries(p.tokenBudgets)) alone.push(`token ${k}: ${b.perDay === "unlimited" ? "unlimited" : `${b.perDay} units/items a day`}${b.perTx ? `, ${b.perTx} per transaction` : ""}`);
+    if (p.signing.siweDomains.length) alone.push(`sign-in (EIP-4361) messages for ${p.signing.siweDomains.join(", ")}`);
+    alone.push(`relay windows up to ${p.maxRelayValiditySeconds} s`);
+    if (p.allowAdmin) alone.push("admin changes (controllers, permissions) — allowAdmin");
+  }
+  needsCode.push("anything above these limits (action code); tokens without a budget; other messages to sign; typed data; relay windows above the cap", "policy set (LIMIT to loosen, action to tighten), policy preset (LEVEL), relayers/RPC/default profile (CONFIG), key stores (KEYSTORE), key backups (EXPORT)");
+  for (const [k, b] of Object.entries(p.tokenBudgets)) if (b.perDay === "unlimited") widest.push(`token budget ${k} is "unlimited": any call to that token, unlimited approvals included (the widest setting)`);
+  if (p.signing.siweDomains.includes("*")) widest.push('signing.siweDomains is ["*"]: any EIP-4361 sign-in message, for any site');
+  if (p.allowAdmin) widest.push("allowAdmin is on: admin changes pass with --yes");
+  return { alone, needsCode, widest };
+}
+
+export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
+  const f = await readPolicyFile(ctx.home);
+  const policy = f.state === "damaged" ? LOOK_CEILINGS : policyFromFile(f.raw);
+  const converted = conversionNotes(f.raw, f.state);
+  const limits = describeLimits(policy);
+  const spend = await readJson<Partial<DaySpend> | null>(spendFile(ctx.home, utcDay()), null);
+  const legacy = await readJson<{ day?: string; count?: number }>(spendFile(ctx.home, utcDay()).replace(/spend-[^/\\]+$/, "daily-counter.json"), {});
+  const used: DaySpend = spend?.day === utcDay() ? { day: utcDay(), count: spend.count ?? 0, native: spend.native ?? {}, tokens: spend.tokens ?? {} } : { day: utcDay(), count: legacy.day === utcDay() ? (legacy.count ?? 0) : 0, native: {}, tokens: {} };
+  const today = {
+    day: used.day,
+    actionsLeft: Math.max(0, policy.maxTxPerDay - used.count),
+    nativeSpent: used.native,
+    tokensSpent: used.tokens,
+  };
+  const presetDiff = policy.level === "custom" || policy.level === "budget" || policy.level === "own-account" ? [] : looseningReasons(presetPolicy(policy.level, policy.level === "social" ? { profiles: policy.targets.filter((t) => t !== "*" && isAddress(t)).map((t) => getAddress(t)) } : {}), policy);
+  const flags: string[] = [...limits.widest, ...presetDiff.map((d) => `ceilings wider than the ${LEVEL_NAMES[policy.level]} preset: ${d}`)];
+  // on chain: the agent key's own permission and AllowedCalls (read from its permission key, not the controller list),
+  // other admin controllers (from the controller list: index-only, SKILL-18), balances and allowances
+  let chain: Record<string, unknown> | undefined;
+  if (!a.offline) {
+    try {
+      const chainId = ctx.chainId(a.chain);
+      const signer = await ctx.signer(chainId).catch(() => undefined);
+      const profile = await ctx.profile(a.profile, chainId);
+      chain = { chainId, profile };
+      if (!(await hasCode(ctx, chainId, profile))) chain.deployed = "no: the profile is not deployed on this chain; the first key would control this address if anyone deployed it here";
+      else {
+        chain.nativeBalance = (await getBalance(ctx, chainId, profile)).toString();
+        if (signer) {
+          const me = await readControllerPermissions(ctx, chainId, profile, signer.address);
+          const value = me.permissions.value;
+          chain.agentKey = { address: signer.address, permissions: me.permissions.names, allowedCalls: me.allowedCallsDescribed, allowedDataKeys: me.allowedDataKeys };
+          const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && !/^0x(ff){4}$/i.test(c.standard) && (c.callTypes & 2) !== 0) || (value & (PERMISSIONS.SUPER_CALL | PERMISSIONS.SUPER_TRANSFERVALUE)) !== 0n;
+          if (tokenWide && (policy.level === "look" || policy.level === "social" || policy.level === "ask-me")) flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId}: narrow it with a new authorize link`);
+          if ((value & ADMIN_PERMISSIONS) !== 0n && policy.level !== "own-account" && policy.level !== "custom") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key can change controllers or ownership on chain ${chainId}`);
+          if (policy.level === "look" && (value & PERMISSIONS.SIGN) !== 0n) flags.push("level Look but the agent's key has SIGN");
+          const all = await readControllers(ctx, chainId, profile, { limit: 20 }).catch(() => undefined);
+          if (all) chain.otherAdmins = { addresses: all.controllers.filter((c) => c.address !== signer.address && (c.permissions.value & ADMIN_PERMISSIONS) !== 0n).map((c) => c.address), note: "from the controller list (AddressPermissions[]) only: a key with permissions that is not listed is not seen (SKILL-18)" };
+        }
+        const tokens = Object.keys(policy.tokenBudgets).map((k) => k.split(":")).filter(([c, t]) => (c === "*" || Number(c) === chainId) && isAddress(t)).map(([, t]) => getAddress(t));
+        const source = policy.budget?.sourceProfile && isAddress(policy.budget.sourceProfile) ? getAddress(policy.budget.sourceProfile) : undefined;
+        chain.tokens = await Promise.all(
+          tokens.map(async (t) => ({
+            token: t,
+            balance: ((await tryRead<bigint>(ctx, chainId, t, ERC20, "balanceOf", [profile])) ?? "unknown").toString(),
+            ...(source && { allowanceFrom: source, allowanceLeft: ((await tryRead<bigint>(ctx, chainId, t, ERC20, "authorizedAmountFor", [profile, source])) ?? "unknown").toString() }),
+          })),
+        );
+      }
+    } catch (e) {
+      chain = { error: e instanceof UpError ? `${e.code}: ${e.message}` : String((e as Error)?.message ?? e) };
+    }
+  }
+  const data = {
+    level: policy.level,
+    levelName: LEVEL_NAMES[policy.level],
+    worstCase: WORST_CASE[policy.level],
+    alone: limits.alone,
+    needsCode: limits.needsCode,
+    today,
+    ...(flags.length && { flags }),
+    ...(converted.length && { converted }),
+    ...(chain && { chain }),
+    note: "These are the skill's own limits. On a host where the agent also has a shell, only the on-chain limits hold: the money in the profile and the permissions of the agent's key.",
+  };
+  const text = [
+    `Autonomy level: ${LEVEL_NAMES[policy.level]}. Worst case: ${WORST_CASE[policy.level]}`,
+    "I do alone:", ...limits.alone.map((l) => `  - ${l}`),
+    "Needs your code:", ...limits.needsCode.map((l) => `  - ${l}`),
+    `Today (${today.day} UTC): ${today.actionsLeft} actions left`,
+    ...flags.map((x) => `Note: ${x}`),
+    ...converted.map((c) => `Converted: ${c}`),
+    ...(chain ? [`On chain: ${toJson(chain, false)}`] : []),
+  ];
+  return { data, text: text.join("\n") };
+}

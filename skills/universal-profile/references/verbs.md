@@ -17,7 +17,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **knowledge**: [`docs`](#docs), [`protocols list`](#protocols-list), [`protocols verify`](#protocols-verify), [`standards list`](#standards-list)
 - **permissions**: [`allowed-calls set`](#allowed-calls-set), [`allowed-calls show`](#allowed-calls-show), [`allowed-keys set`](#allowed-keys-set), [`allowed-keys show`](#allowed-keys-show), [`controller add`](#controller-add), [`controller edit`](#controller-edit), [`controller remove`](#controller-remove), [`ownership accept`](#ownership-accept), [`ownership renounce`](#ownership-renounce), [`ownership transfer`](#ownership-transfer), [`permissions authorize-link`](#permissions-authorize-link), [`permissions check-grant`](#permissions-check-grant), [`permissions decode`](#permissions-decode), [`permissions encode`](#permissions-encode), [`permissions list`](#permissions-list), [`permissions presets`](#permissions-presets), [`permissions recommend`](#permissions-recommend), [`permissions show`](#permissions-show)
 - **relayer**: [`relayer add`](#relayer-add), [`relayer execute`](#relayer-execute), [`relayer list`](#relayer-list), [`relayer quota`](#relayer-quota), [`relayer remove`](#relayer-remove)
-- **setup**: [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
+- **setup**: [`autonomy show`](#autonomy-show), [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy preset`](#policy-preset), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
@@ -1640,6 +1640,17 @@ Changes which relayer carries the profile's relay calls on its chains: re-run wi
 
 ## setup
 
+### autonomy show
+
+What the agent does alone, what needs the human's code, the worst case, today's use, and the agent key's on-chain permissions and balances.
+
+- CLI: `up autonomy show [options]`
+- MCP tool: `up_autonomy_show` · risk: **read**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--offline` | boolean |  | Skip the on-chain part. |
+
 ### config get
 
 Show the local configuration (public data only; credentials such as etherscan-key and IPFS upload keys show as [redacted]).
@@ -1691,22 +1702,49 @@ Examples:
 up onboarding options
 ```
 
+### policy preset
+
+Set the autonomy level (look, social, ask-me, budget, own-account): writes its local limits; needs the human's LEVEL code.
+
+Amounts only for budget and own-account (default 0). Shows the level's worst case. The on-chain side: permissions recommend --level / permissions authorize-link --level.
+
+- CLI: `up policy preset <level> [options]`
+- MCP tool: `up_policy_preset` · risk: **admin**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) | yes | look \| social \| ask-me \| budget \| own-account |
+| `--native-per-day` | string |  | Native value per UTC day per chain (wei or "5 lyx"). |
+| `--native-per-tx` | string |  | Native value per transaction (default: the per-day amount). |
+| `--token` | string[] |  | Token budgets <address>:<perDay>[:<perTx>] in raw units (NFTs: items), or :unlimited. |
+| `--siwe-domain` | string[] |  | Sites the agent may sign in to (EIP-4361) without a code. |
+| `--targets` | string[] |  | budget: contracts the agent may call (default any). |
+| `--source-profile` | string |  | budget: the human's profile its allowances come from. |
+| `--max-tx-per-day` | number |  | Actions per day (default 50). |
+
+Examples:
+
+```
+up policy preset budget --native-per-day 5lyx --source-profile 0x… --dry-run
+up policy preset own-account --native-per-day 1lyx --approval "LEVEL <code from the human>"
+```
+
 ### policy set
 
-Replace the delegated-autonomy policy with a JSON document (human approval required).
+Change the delegated-autonomy limits (JSON; omitted fields keep their value). Loosening needs the human's LIMIT code, tightening an action code.
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.
+Fields: chains, targets, selectors, maxValuePerTx and maxValuePerDay {chainId|"*": wei}, maxTxPerDay, tokenBudgets {"<chainId|*>:<token|*>": {perDay: units|"unlimited", perTx?}}, signing.siweDomains, maxRelayValiditySeconds, allowAdmin, x402MonthlyUSDC, x402MaxPerPaymentUSDC, budget.sourceProfile. A 1.x document (allowTokenMoves, tokenTargets) is converted. Not level (use policy preset). If x402 pay is suspended, saving lifts it (shown as liftsX402Suspension; LIMIT): approve only after the leaked key was replaced.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--policy` | json | yes | Full policy JSON. |
+| `--policy` | json | yes | Policy fields (JSON). |
 
 ### policy show
 
-Show the delegated-autonomy policy (skill-side limits; on-chain limits are the LSP6 permissions).
+Show the effective delegated-autonomy policy (version 2; a 1.x file is shown converted, each conversion named).
 
 - CLI: `up policy show [options]`
 - MCP tool: `up_policy_show` · risk: **local**

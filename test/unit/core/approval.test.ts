@@ -246,8 +246,9 @@ describe("design-review fixes (D8)", () => {
     const { decideFor } = await import("../../support/context.ts");
     const { writeFileSync: w } = await import("node:fs");
     mkdirSync(join(home, "cache"), { recursive: true });
-    w(join(home, "policy.json"), JSON.stringify({ chains: ["*"], targets: ["*"], selectors: ["*"], maxValuePerTx: { "*": "100" }, maxTxPerDay: 5 }));
-    const counter = () => JSON.parse(readFileSync(join(home, "cache", "daily-counter.json"), "utf8")).count;
+    w(join(home, "policy.json"), JSON.stringify({ version: 2, level: "custom", chains: ["*"], targets: ["*"], selectors: ["*"], maxValuePerTx: { "*": "100" }, maxValuePerDay: { "*": "100000" }, maxTxPerDay: 5 }));
+    const spend = () => JSON.parse(readFileSync(join(home, "cache", `spend-${new Date().toISOString().slice(0, 10)}.json`), "utf8"));
+    const counter = () => spend().count;
     const d = await decideFor(home, { yes: true }, send());
     expect(d.via).toBe("policy");
     expect(counter()).toBe(1);
@@ -258,6 +259,8 @@ describe("design-review fixes (D8)", () => {
     expect(viaCode.via).toBe("code");
     expect(typeof viaCode.release).toBe("function");
     expect(counter()).toBe(1);
+    // the approved above-limit amount counts toward the day's native total (Q5: approving never raises a limit)
+    expect(spend().native).toEqual({ "42": "1000" });
     // concurrent decisions lose no count (the counter has its own lock)
     await Promise.all(Array.from({ length: 4 }, () => decideFor(home, { yes: true }, send())));
     expect(counter()).toBe(5);

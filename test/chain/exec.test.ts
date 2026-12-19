@@ -215,7 +215,9 @@ describe("blind-hash and value-moving signature guards", () => {
         expect(e.message).toMatch(/32-byte/);
       }
     }
-    expect((await run(yes, "sign message", { message: "a".repeat(31) })).data.verification.valid).toBe(true);
+    // a message that is not a sign-in (EIP-4361) message needs the human's code (2.0.0, SKILL-11); with it, it signs
+    expect(await run(yes, "sign message", { message: "a".repeat(31) }).catch((x) => x.code)).toBe("CONSENT_REQUIRED");
+    expect((await run(ctx, "sign message", { message: "a".repeat(31) })).data.verification.valid).toBe(true);
   });
 
   it("blind-hash refusal does not depend on knowing where ERC-4337 is enabled (any profile, any chain)", async () => {

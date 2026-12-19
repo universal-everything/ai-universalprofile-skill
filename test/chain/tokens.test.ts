@@ -132,7 +132,7 @@ describe("transfers through the profile", () => {
     await expect(run("token transfer", { asset: lsp7, to: h.accounts[4], amount: "1", via: "km" }, def)).rejects.toMatchObject({ code: "POLICY_DENIED", message: expect.stringMatching(/0x760d9bba/) });
     // allowTokenMoves restricted to another token: the token contract (not the recipient) is checked
     await savePolicy(strictHome, { ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [lsp8] });
-    await expect(run("token transfer", { asset: lsp7, to: h.accounts[4], amount: "1", via: "km" }, testContext(strictHome, controllerSigner(p), { yes: true }))).rejects.toMatchObject({ code: "POLICY_DENIED", message: expect.stringMatching(/tokenTargets/) });
+    await expect(run("token transfer", { asset: lsp7, to: h.accounts[4], amount: "1", via: "km" }, testContext(strictHome, controllerSigner(p), { yes: true }))).rejects.toThrow(/tokenBudgets/);
     // an explicit human approval always works
     const ok = (await run("token transfer", { asset: lsp7, to: h.accounts[4], amount: "1", via: "km" }, testContext(strictHome, controllerSigner(p), { approval: "yes, send 1 TT to account 4" }))).data as any;
     expect(ok.outcome.status).toBe("success");

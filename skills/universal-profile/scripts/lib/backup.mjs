@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 29339dac7415 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s9, $s10, $s11, $s14, $s15, $s16, $s20, $s24, $s25, $s27, $s28, $s29, $s32, $s33, $s34, $s35, $s36 } from "./app.mjs";
+// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s9, $s10, $s11, $s14, $s15, $s16, $s21, $s25, $s26, $s28, $s29, $s30, $s33, $s34, $s35, $s36, $s37 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -45,7 +45,7 @@ function assertNoKeyMaterial(what, value) {
 
 // src/backup/run.ts
 const { safeFileText: safeFileText3 } = $s15;
-const { chooseBackend, internalBackend: internalBackend3 } = $s32;
+const { chooseBackend, internalBackend: internalBackend3 } = $s33;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
@@ -53,18 +53,18 @@ import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-vie
 const { UpError: UpError5 } = $s9;
 const { paths: paths2 } = $s10;
 const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s14;
-const { hasCode } = $s29;
-const { planFactory, verifyManifest: verifyManifest2 } = $s25;
-const { readControllers } = $s28;
-const { internalBackend } = $s32;
-const { chainControllerList, controllerFor } = $s35;
-const { keptKeys } = $s36;
+const { hasCode } = $s30;
+const { planFactory, verifyManifest: verifyManifest2 } = $s26;
+const { readControllers } = $s29;
+const { internalBackend } = $s33;
+const { chainControllerList, controllerFor } = $s36;
+const { keptKeys } = $s37;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
 const { LSP } = $s7;
 const { UpError: UpError3 } = $s9;
-const { PERMISSION_NAMES } = $s24;
+const { PERMISSION_NAMES } = $s25;
 const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s15;
 
 // src/backup/lsp30-crypto.ts
@@ -72,7 +72,7 @@ import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:cryp
 import { getAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s9;
 const { registerSecret } = $s16;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s34;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s35;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -412,10 +412,10 @@ function parseBackup(text) {
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
 const { LSP: LSP2 } = $s7;
-const { LSP23_ABI } = $s20;
-const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s24;
-const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s25;
-const { decodePermissions } = $s27;
+const { LSP23_ABI } = $s21;
+const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s25;
+const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s26;
+const { decodePermissions } = $s28;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -559,7 +559,7 @@ const { UpError: UpError4 } = $s9;
 const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s10;
 const { assertNotKeyMaterialPath } = $s16;
 const { looksLikeKey: looksLikeKey2 } = $s15;
-const { writeNewFileExclusive } = $s36;
+const { writeNewFileExclusive } = $s37;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -869,13 +869,13 @@ const { UpError: UpError6 } = $s9;
 const { updateProfileRecord } = $s14;
 const { containsSecret: containsSecret2 } = $s16;
 const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s15;
-const { verifyManifest: verifyManifest3 } = $s25;
-const { readControllerPermissions } = $s28;
-const { hasCode: hasCode2 } = $s29;
-const { internalBackend: internalBackend2 } = $s32;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s36;
-const { readInventory } = $s33;
-const { chainControllerList: chainControllerList2 } = $s35;
+const { verifyManifest: verifyManifest3 } = $s26;
+const { readControllerPermissions } = $s29;
+const { hasCode: hasCode2 } = $s30;
+const { internalBackend: internalBackend2 } = $s33;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s37;
+const { readInventory } = $s34;
+const { chainControllerList: chainControllerList2 } = $s36;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }

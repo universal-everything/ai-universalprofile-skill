@@ -6,7 +6,7 @@
 // variants, which a selector blocklist cannot see into.
 import { encodeFunctionData, parseAbi, toFunctionSelector, type Address, type Hex } from "viem";
 import type { ConsentRequest, VerbContext } from "./types.ts";
-import type { DelegationPolicy } from "./policy.ts";
+import { budgetFor, type DelegationPolicy } from "./policy.ts";
 import { UpError } from "./errors.ts";
 
 /** Token functions that never move the holder's assets or grant spending rights. */
@@ -104,8 +104,15 @@ export async function isTokenContract(ctx: VerbContext, chainId: number, target:
   return token;
 }
 
-function delegated(policy: DelegationPolicy, target: Address): boolean {
-  return policy.allowTokenMoves && (policy.tokenTargets.includes("*") || policy.tokenTargets.map((t) => t.toLowerCase()).includes(target.toLowerCase()));
+/** True when the contract reports ERC-721 (ERC-165); the ERC-20 and ERC-721 transferFrom/approve share selectors. Throws TokenCheckUnavailable on an RPC failure. */
+export async function isErc721(ctx: VerbContext, chainId: number, target: Address): Promise<boolean> {
+  const r = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "supportsInterface", args: [NFT_IDS[0] as Hex] }));
+  return Boolean(r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n);
+}
+
+/** A token whose budget is "unlimited" (the 1.x allowTokenMoves/tokenTargets): any state-changing call to it passes the guard. */
+export function delegated(policy: DelegationPolicy, chainId: number, target: Address): boolean {
+  return budgetFor(policy, chainId, target)?.perDay === "unlimited";
 }
 
 /** Throws POLICY_DENIED if an autonomous (--yes) write would touch a token outside the delegation. */
@@ -117,7 +124,7 @@ export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy
   for (const c of calls) {
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
-    if (delegated(policy, c.target)) continue;
+    if (delegated(policy, req.chainId, c.target)) continue;
     let token: boolean;
     try {
       token = await isTokenContract(ctx, req.chainId, c.target);
@@ -130,8 +137,8 @@ export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy
       });
     }
     if (token) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
-        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set",
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (no "unlimited" budget for it in policy.tokenBudgets)`, {
+        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set (LIMIT code)",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel },
       });
     }

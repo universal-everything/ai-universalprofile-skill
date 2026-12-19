@@ -251,7 +251,7 @@ describe("SKILL-12: relayers, endpoints, default profile and aliases need the hu
 // Verbs that change nothing outside caches and generated images (readOnlyHint true).
 const READ_ONLY = new Set([
   "abi bundled", "abi decode", "abi decode-error", "abi decode-event", "abi encode", "abi fetch", "abi functions", "abi resolve-proxy", "abi selector",
-  "account 4337 status", "account data get", "account info", "account manifest show", "account precompute", "allowed-calls show", "allowed-keys show",
+  "account 4337 status", "autonomy show", "account data get", "account info", "account manifest show", "account precompute", "allowed-calls show", "allowed-keys show",
   "backup inspect", "backup verify", "chains list", "chains rpc list", "chains rpc verify", "chains verify", "config get", "contract read", "display address", "docs", "doctor",
   "exec call", "exec receipt", "exec simulate", "followers", "funding suggest", "identicon", "is-following", "key address", "key backend", "nonce", "nonce channel",
   "onboarding options", "permissions check-grant", "permissions decode", "permissions encode", "permissions list", "permissions presets", "permissions recommend", "permissions show",
@@ -364,6 +364,7 @@ const EXPECTED_KINDS: Record<string, string> = {
     "ownership accept", "ownership renounce", "ownership transfer", "profile metadata set", "relayer execute", "sign message", "sign typed-data", "token approve", "token transfer",
     "unfollow", "x402 pay"].map((n) => [n, "action"])),
   "policy set": "LIMIT",
+  "policy preset": "LEVEL",
   ...Object.fromEntries(["bundler set", "chains rpc set", "config set", "relayer add", "relayer remove", "profile link", "profile join"].map((n) => [n, "CONFIG"])),
   ...Object.fromEntries(["backup import", "key activate", "key new-candidate", "init", "start"].map((n) => [n, "KEYSTORE"])),
   "backup export": "EXPORT",

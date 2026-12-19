@@ -23,6 +23,7 @@ import { assertSafeOutputPath, ensureDir, paths, readJsonStrict, writeJsonWithBa
 import type { Address, Hex, SignerBackend, UpConfig, VerbContext, VerbResult } from "../core/types.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { readConfigFile } from "../core/context.ts";
+import { writeInitialPolicy } from "../core/policy.ts";
 import { inventoryFile, readInventory, recordKey } from "./inventory.ts";
 import { missingKeyHint } from "./base.ts";
 import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll } from "./index.ts";
@@ -275,6 +276,8 @@ export const initVerb = defineVerb({
       return existingResult(ctx.home, existing, warnings);
     }
 
+    // a brand-new state folder (no controller, no policy.json yet) gets the first policy.json (Own account) once
+    const brandNew = !existsSync(paths.policy(ctx.home));
     const backend = await chooseBackend(requested);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
@@ -308,8 +311,9 @@ export const initVerb = defineVerb({
         });
       }
       ctx.log(`controller key created in ${backend.id}: ${address}`);
+      const policy = brandNew && (await writeInitialPolicy(ctx.home)) ? { written: true, level: "own-account", note: "Own account: on its own profile the agent controls the profile and everything in it; it spends no money until the human names a daily amount (up autonomy show)" } : undefined;
       return {
-        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody },
+        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody, ...(policy && { policy }) },
         text: protectionText(address, backend.id, custody),
         ...(custody.length ? { warnings: custody } : {}),
       };

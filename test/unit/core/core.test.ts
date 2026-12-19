@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgv } from "../../../src/core/args.ts";
 import { defineVerb, coerceArgs, matchVerb, mcpToolName, inputSchema } from "../../../src/core/verbs.ts";
-import { requireConsent, policyAllows, DEFAULT_POLICY, savePolicy } from "../../../src/core/policy.ts";
+import { requireConsent, DEFAULT_POLICY, savePolicy } from "../../../src/core/policy.ts";
+import { policyFromFile } from "../../../src/verbs/autonomy-run.ts";
+import { policyAllows } from "../../../src/core/policy-eval.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { redact, releaseKeys, toJson } from "../../../src/core/json.ts";
 import { writeFileAtomic, paths } from "../../../src/core/home.ts";
@@ -102,7 +104,7 @@ describe("consent policy", () => {
     await expect(rc({ ...base, yes: true }, { verb: "exec (via userop)", risk: "write", kind: "CONFIG", chainId: 42, value: 0n, summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "CONFIG" } } });
   });
   it("policy target/selector/chain filters", () => {
-    const p = { ...DEFAULT_POLICY, chains: [42], targets: ["0xAbC0000000000000000000000000000000000001"], selectors: ["0xa9059cbb"], maxValuePerTx: { "*": "100" }, allowTokenMoves: true, tokenTargets: ["*"] } as any;
+    const p = policyFromFile({ ...DEFAULT_POLICY, chains: [42], targets: ["0xAbC0000000000000000000000000000000000001"], selectors: ["0xa9059cbb"], maxValuePerTx: { "*": "100" }, allowTokenMoves: true, tokenTargets: ["*"] });
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 1, summary: {} }).ok).toBe(false);
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 42, target: "0xabc0000000000000000000000000000000000001", selector: "0xA9059CBB", value: 100n, summary: {} }).ok).toBe(true);
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 42, target: "0xabc0000000000000000000000000000000000002", summary: {} }).ok).toBe(false);

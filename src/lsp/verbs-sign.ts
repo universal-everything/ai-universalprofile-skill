@@ -173,13 +173,15 @@ async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "message
     warnings: warnings.length ? warnings : undefined,
   };
   const verifyingContract = td && (td.domain as any)?.verifyingContract ? getAddress((td.domain as any).verifyingContract) : undefined;
+  // SKILL-11: without a code only a sign-in (EIP-4361) message allowed by policy.signing.siweDomains
+  const notSignIn = kind === "message" ? await (await import("../verbs/autonomy-run.ts")).signMessageRule(ctx.home, message!, chainId) : undefined;
   await ctx.consent({
     verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, profile, signer: signer.address,
     summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address,
     // the digest binds what is signed (its hash) and how, never the free-form preview
     body: { as, scheme: summary.scheme, hash },
     describe: `sign ${kind === "message" ? "a message" : `"${String(td!.primaryType)}" typed data`} (hash ${hash}) as ${as}`,
-    ...(valueMoving ? { needsHuman: `"${String(td!.primaryType)}" typed data (${String((td!.domain as any)?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : {}),
+    ...(valueMoving ? { needsHuman: `"${String(td!.primaryType)}" typed data (${String((td!.domain as any)?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : notSignIn ? { needsHuman: notSignIn } : {}),
   });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message!) : await signer.signTypedData(td!);

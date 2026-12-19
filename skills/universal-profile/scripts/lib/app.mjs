@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 29339dac7415 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -18,140 +18,6 @@ var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, { get: all[name], enumerable: true });
 };
-
-// src/core/json.ts
-var json_exports = {};
-__export(json_exports, {
-  SECRET_CONTAINER: () => SECRET_CONTAINER,
-  redact: () => redact,
-  releaseKeys: () => releaseKeys,
-  replacer: () => replacer,
-  safeUrlText: () => safeUrlText,
-  scrubUrls: () => scrubUrls,
-  toJson: () => toJson
-});
-function replacer(_key, value) {
-  if (typeof value === "bigint") return value.toString();
-  if (value instanceof Uint8Array) return "0x" + Buffer.from(value).toString("hex");
-  return value;
-}
-function toJson(value, pretty = true) {
-  return JSON.stringify(value, replacer, pretty ? 2 : void 0);
-}
-function maskUrl(s) {
-  if (!/^https?:\/\//i.test(s)) return s;
-  try {
-    const u2 = new URL(s);
-    let changed = false;
-    for (const k of [...u2.searchParams.keys()]) {
-      if (/key|token|secret|auth|apikey/i.test(k)) {
-        u2.searchParams.set(k, "[redacted]");
-        changed = true;
-      }
-    }
-    const keyInPathHost = /(alchemy|infura|quiknode|quicknode|ankr|chainstack|blastapi|getblock|drpc|nodereal|pimlico|stackup|biconomy|etherspot|candide|blockpi|tenderly|onfinality|nownodes)/i.test(u2.hostname);
-    const parts = u2.pathname.split("/").map((seg) => {
-      if (keyInPathHost && /^[A-Za-z0-9_-]{24,}$/.test(seg) && !/^0x[0-9a-fA-F]+$/.test(seg)) {
-        changed = true;
-        return "[redacted]";
-      }
-      return seg;
-    });
-    u2.pathname = parts.join("/");
-    if (u2.username || u2.password) {
-      u2.username = "";
-      u2.password = "";
-      changed = true;
-    }
-    return changed ? u2.toString() : s;
-  } catch {
-    return s;
-  }
-}
-function releaseKeys(obj, ...keys) {
-  released.set(obj, /* @__PURE__ */ new Set([...released.get(obj) ?? [], ...keys]));
-  return obj;
-}
-function redact(value, inSecretContainer = false) {
-  if (Array.isArray(value)) return value.map((v) => redact(v, inSecretContainer));
-  if (value && typeof value === "object" && !(value instanceof Uint8Array)) {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (typeof v === "string" && released.get(value)?.has(k)) out[k] = v;
-      else if (typeof v === "string" && (inSecretContainer || SECRET_KEY.test(k))) out[k] = "[redacted]";
-      else out[k] = redact(v, SECRET_CONTAINER.test(k));
-    }
-    return out;
-  }
-  if (typeof value === "string") return maskUrl(value);
-  return value;
-}
-function safeUrlText(raw) {
-  try {
-    const u2 = new URL(raw.trim());
-    return `${u2.protocol}//${u2.host}${u2.pathname}${u2.search || u2.hash ? "?…" : ""}`;
-  } catch {
-    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(raw.trim())?.[1];
-    return scheme ? `${scheme.toLowerCase()}://<invalid URL>` : "<invalid URL>";
-  }
-}
-function scrubUrls(text) {
-  return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi, (m) => safeUrlText(m)).replace(/[^\s/@"'<>]*@/g, "[redacted]@").replace(/[?#][^\s"'<>]*/g, (m) => m === "?…" ? m : "?…");
-}
-var SECRET_KEY, SECRET_CONTAINER, released;
-var init_json = __esm({
-  "src/core/json.ts"() {
-    SECRET_KEY = /(private.?key|secret|mnemonic|passphrase|password|apikey|api.?key|access.?token|auth.?token|bearer)$/i;
-    SECRET_CONTAINER = /^(explorerKeys|ipfsKeys|apiKeys|secrets|credentials)$/i;
-    released = /* @__PURE__ */ new WeakMap();
-  }
-});
-
-// src/core/assets.ts
-var assets_exports = {};
-__export(assets_exports, {
-  assetExists: () => assetExists,
-  assetJson: () => assetJson,
-  assetText: () => assetText,
-  assetsDir: () => assetsDir,
-  skillDir: () => skillDir
-});
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-function assetsDir() {
-  if (cached) return cached;
-  if (process.env.UP_ASSETS_DIR) return cached = resolve(process.env.UP_ASSETS_DIR);
-  const here = dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    join(here, "..", "..", "assets"),
-    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
-    join(here, "..", "..", "skills", "universal-profile", "assets")
-    // src/core -> repo root
-  ];
-  for (const c of candidates) if (existsSync(join(c, "registry"))) return cached = c;
-  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
-}
-function skillDir() {
-  return dirname(assetsDir());
-}
-function assetJson(...rel) {
-  const file2 = join(assetsDir(), ...rel);
-  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync(file2, "utf8")));
-  return jsonCache.get(file2);
-}
-function assetText(...rel) {
-  return readFileSync(join(assetsDir(), ...rel), "utf8");
-}
-function assetExists(...rel) {
-  return existsSync(join(assetsDir(), ...rel));
-}
-var cached, jsonCache;
-var init_assets = __esm({
-  "src/core/assets.ts"() {
-    jsonCache = /* @__PURE__ */ new Map();
-  }
-});
 
 // src/core/errors.ts
 var errors_exports = {};
@@ -383,6 +249,94 @@ var init_verbs = __esm({
   }
 });
 
+// src/core/json.ts
+var json_exports = {};
+__export(json_exports, {
+  SECRET_CONTAINER: () => SECRET_CONTAINER,
+  redact: () => redact,
+  releaseKeys: () => releaseKeys,
+  replacer: () => replacer,
+  safeUrlText: () => safeUrlText,
+  scrubUrls: () => scrubUrls,
+  toJson: () => toJson
+});
+function replacer(_key, value) {
+  if (typeof value === "bigint") return value.toString();
+  if (value instanceof Uint8Array) return "0x" + Buffer.from(value).toString("hex");
+  return value;
+}
+function toJson(value, pretty = true) {
+  return JSON.stringify(value, replacer, pretty ? 2 : void 0);
+}
+function maskUrl(s) {
+  if (!/^https?:\/\//i.test(s)) return s;
+  try {
+    const u2 = new URL(s);
+    let changed = false;
+    for (const k of [...u2.searchParams.keys()]) {
+      if (/key|token|secret|auth|apikey/i.test(k)) {
+        u2.searchParams.set(k, "[redacted]");
+        changed = true;
+      }
+    }
+    const keyInPathHost = /(alchemy|infura|quiknode|quicknode|ankr|chainstack|blastapi|getblock|drpc|nodereal|pimlico|stackup|biconomy|etherspot|candide|blockpi|tenderly|onfinality|nownodes)/i.test(u2.hostname);
+    const parts = u2.pathname.split("/").map((seg) => {
+      if (keyInPathHost && /^[A-Za-z0-9_-]{24,}$/.test(seg) && !/^0x[0-9a-fA-F]+$/.test(seg)) {
+        changed = true;
+        return "[redacted]";
+      }
+      return seg;
+    });
+    u2.pathname = parts.join("/");
+    if (u2.username || u2.password) {
+      u2.username = "";
+      u2.password = "";
+      changed = true;
+    }
+    return changed ? u2.toString() : s;
+  } catch {
+    return s;
+  }
+}
+function releaseKeys(obj, ...keys) {
+  released.set(obj, /* @__PURE__ */ new Set([...released.get(obj) ?? [], ...keys]));
+  return obj;
+}
+function redact(value, inSecretContainer = false) {
+  if (Array.isArray(value)) return value.map((v) => redact(v, inSecretContainer));
+  if (value && typeof value === "object" && !(value instanceof Uint8Array)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (typeof v === "string" && released.get(value)?.has(k)) out[k] = v;
+      else if (typeof v === "string" && (inSecretContainer || SECRET_KEY.test(k))) out[k] = "[redacted]";
+      else out[k] = redact(v, SECRET_CONTAINER.test(k));
+    }
+    return out;
+  }
+  if (typeof value === "string") return maskUrl(value);
+  return value;
+}
+function safeUrlText(raw) {
+  try {
+    const u2 = new URL(raw.trim());
+    return `${u2.protocol}//${u2.host}${u2.pathname}${u2.search || u2.hash ? "?…" : ""}`;
+  } catch {
+    const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(raw.trim())?.[1];
+    return scheme ? `${scheme.toLowerCase()}://<invalid URL>` : "<invalid URL>";
+  }
+}
+function scrubUrls(text) {
+  return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi, (m) => safeUrlText(m)).replace(/[^\s/@"'<>]*@/g, "[redacted]@").replace(/[?#][^\s"'<>]*/g, (m) => m === "?…" ? m : "?…");
+}
+var SECRET_KEY, SECRET_CONTAINER, released;
+var init_json = __esm({
+  "src/core/json.ts"() {
+    SECRET_KEY = /(private.?key|secret|mnemonic|passphrase|password|apikey|api.?key|access.?token|auth.?token|bearer)$/i;
+    SECRET_CONTAINER = /^(explorerKeys|ipfsKeys|apiKeys|secrets|credentials)$/i;
+    released = /* @__PURE__ */ new WeakMap();
+  }
+});
+
 // src/core/secret-guard.ts
 var secret_guard_exports = {};
 __export(secret_guard_exports, {
@@ -397,8 +351,8 @@ __export(secret_guard_exports, {
   registerSecretAfterOutput: () => registerSecretAfterOutput,
   safeWords: () => safeWords
 });
-import { closeSync, fstatSync, openSync, readFileSync as readFileSync2, readSync, realpathSync } from "node:fs";
-import { resolve as resolve2, sep } from "node:path";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { resolve, sep } from "node:path";
 function forms(secret) {
   const s = secret.trim().toLowerCase();
   const plain = s.startsWith("0x") ? s.slice(2) : s;
@@ -442,14 +396,14 @@ function realOf(p) {
 }
 function indexedBackups() {
   try {
-    const text = readFileSync2(resolve2(paths.backups(upHome()), "index.jsonl"), "utf8");
+    const text = readFileSync(resolve(paths.backups(upHome()), "index.jsonl"), "utf8");
     const written = /* @__PURE__ */ new Set();
     const open4 = /* @__PURE__ */ new Map();
     for (const l of text.split("\n")) {
       try {
         const v = JSON.parse(l);
         if (typeof v?.file !== "string") continue;
-        const f = resolve2(v.file);
+        const f = resolve(v.file);
         if (v.event === "reserved") open4.set(f, (open4.get(f) ?? 0) + 1);
         else if (v.event === "cancelled") open4.set(f, Math.max(0, (open4.get(f) ?? 0) - 1));
         else written.add(f);
@@ -476,12 +430,12 @@ function startsLikeBackup(file2) {
   }
 }
 function assertNotKeyMaterialPath(file2, what = "file", opts = {}) {
-  let real = resolve2(file2);
+  let real = resolve(file2);
   try {
     real = realpathSync(real);
   } catch {
   }
-  const keysDir = resolve2(paths.keys(upHome()));
+  const keysDir = resolve(paths.keys(upHome()));
   let keysReal = keysDir;
   try {
     keysReal = realpathSync(keysDir);
@@ -492,7 +446,7 @@ function assertNotKeyMaterialPath(file2, what = "file", opts = {}) {
     throw new UpError("BAD_ARGS", `refusing to read ${what} from the key store or a key file`, { hint: "key files are only ever used inside the skill for signing; pass a different file" });
   }
   if (!opts.allowBackups) {
-    const backupsDir = resolve2(paths.backups(upHome()));
+    const backupsDir = resolve(paths.backups(upHome()));
     let backupsReal = backupsDir;
     try {
       backupsReal = realpathSync(backupsDir);
@@ -537,12 +491,12 @@ __export(home_exports, {
   writeNewFileExclusive: () => writeNewFileExclusive
 });
 import { appendFile, copyFile, link, mkdir, open, readFile, rename, rm, writeFile, chmod, stat, lstat, realpath } from "node:fs/promises";
-import { existsSync as existsSync2 } from "node:fs";
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname as dirname2, isAbsolute, join as join2, resolve as resolve3, sep as sep2 } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve as resolve2, sep as sep2 } from "node:path";
 import { randomBytes } from "node:crypto";
 function upHome() {
-  return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join2(homedir(), ".universal-profile");
+  return process.env.UP_HOME && process.env.UP_HOME.trim() !== "" ? process.env.UP_HOME : join(homedir(), ".universal-profile");
 }
 async function ensureDir(dir, mode = 448) {
   await mkdir(dir, { recursive: true, mode });
@@ -555,14 +509,14 @@ async function ensureDir(dir, mode = 448) {
   }
 }
 async function writeFileAtomic(file2, data, mode = 384) {
-  await ensureDir(dirname2(file2));
+  await ensureDir(dirname(file2));
   const tmp = `${file2}.${randomBytes(6).toString("hex")}.tmp`;
   await writeFile(tmp, data, { mode });
   if (process.platform !== "win32") await chmod(tmp, mode);
   await rename(tmp, file2);
 }
 async function readJson(file2, fallback) {
-  if (!existsSync2(file2)) return fallback;
+  if (!existsSync(file2)) return fallback;
   try {
     return JSON.parse(await readFile(file2, "utf8"));
   } catch {
@@ -592,7 +546,7 @@ async function readJsonStrict(file2, fallback) {
   }
 }
 async function writeJsonWithBackup(file2, value, valid = () => true) {
-  if (existsSync2(file2)) {
+  if (existsSync(file2)) {
     let good = false;
     try {
       good = valid(JSON.parse(await readFile(file2, "utf8")));
@@ -611,7 +565,7 @@ function isJsonObject(v) {
 }
 async function appendLine(file2, line) {
   (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line);
-  await ensureDir(dirname2(file2));
+  await ensureDir(dirname(file2));
   let prefix = "";
   try {
     const fh = await open(file2, "r");
@@ -631,8 +585,8 @@ async function appendLine(file2, line) {
   await appendFile(file2, prefix + (line.endsWith("\n") ? line : line + "\n"), { mode: 384 });
 }
 async function writeNewFileExclusive(file2, content) {
-  const dir = dirname2(file2);
-  const tmp = join2(dir, `.${basename(file2)}.${randomBytes(6).toString("hex")}.tmp`);
+  const dir = dirname(file2);
+  const tmp = join(dir, `.${basename(file2)}.${randomBytes(6).toString("hex")}.tmp`);
   await writeFile(tmp, content, { mode: 384, flag: "wx" });
   try {
     if (process.platform !== "win32") await chmod(tmp, 384);
@@ -665,19 +619,19 @@ async function writeNewFileExclusive(file2, content) {
 async function assertSafeOutputPath(given, opts) {
   const raw = typeof given === "string" ? given.trim() : "";
   if (!raw) throw new UpError("BAD_ARGS", `${opts.what}: give a file path`);
-  const file2 = isAbsolute(raw) ? raw : resolve3(raw);
+  const file2 = isAbsolute(raw) ? raw : resolve2(raw);
   const name = basename(file2);
   if (KEY_SHAPED_NAME.test(name) || !opts.allowKeystoreName && KEYSTORE_NAME.test(name)) {
     throw new UpError("BAD_ARGS", `${opts.what}: refusing to write a file named like key material (${name})`, { hint: "choose a plain file name, e.g. profile-manifest.json" });
   }
-  const parent = await stat(dirname2(file2)).catch(() => null);
-  if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `${opts.what}: the folder ${dirname2(file2)} does not exist`, { hint: "pass a path in an existing folder; no folders are created" });
+  const parent = await stat(dirname(file2)).catch(() => null);
+  if (!parent?.isDirectory()) throw new UpError("BAD_ARGS", `${opts.what}: the folder ${dirname(file2)} does not exist`, { hint: "pass a path in an existing folder; no folders are created" });
   const existing = await lstat(file2).catch(() => null);
   if (existing?.isSymbolicLink()) throw new UpError("BAD_ARGS", `${opts.what}: ${file2} is a symbolic link; refusing to write through it`);
   if (existing) throw new UpError("BAD_ARGS", `${opts.what}: ${file2} already exists; refusing to overwrite it`, { hint: "pass a new file name" });
-  const realParent = await realpath(dirname2(file2)).catch(() => dirname2(file2));
-  const target = join2(realParent, name);
-  const realOrSelf = async (d) => [resolve3(d), await realpath(d).catch(() => resolve3(d))];
+  const realParent = await realpath(dirname(file2)).catch(() => dirname(file2));
+  const target = join(realParent, name);
+  const realOrSelf = async (d) => [resolve2(d), await realpath(d).catch(() => resolve2(d))];
   const within = (dir) => target === dir || target.startsWith(dir.endsWith(sep2) ? dir : dir + sep2) || file2 === dir || file2.startsWith(dir + sep2);
   const homes = await realOrSelf(opts.home);
   if (homes.some(within)) {
@@ -695,16 +649,62 @@ var init_home = __esm({
     KEY_SHAPED_NAME = /(\.(key|cred|dpapi|pem)$)|(^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$)|(^\.env(\..*)?$)|(^(private|secret)[-_.]?key)/i;
     KEYSTORE_NAME = /^(keystore[^\\/]*\.json|UTC--.*)$/i;
     paths = {
-      config: (home) => join2(home, "config.json"),
-      policy: (home) => join2(home, "policy.json"),
-      profiles: (home) => join2(home, "profiles"),
-      profile: (home, address) => join2(home, "profiles", `${address.toLowerCase()}.json`),
-      cache: (home, ...p) => join2(home, "cache", ...p),
-      media: (home) => join2(home, "media"),
-      keys: (home) => join2(home, "keys"),
-      backups: (home) => join2(home, "backups"),
-      audit: (home) => join2(home, "audit.log")
+      config: (home) => join(home, "config.json"),
+      policy: (home) => join(home, "policy.json"),
+      profiles: (home) => join(home, "profiles"),
+      profile: (home, address) => join(home, "profiles", `${address.toLowerCase()}.json`),
+      cache: (home, ...p) => join(home, "cache", ...p),
+      media: (home) => join(home, "media"),
+      keys: (home) => join(home, "keys"),
+      backups: (home) => join(home, "backups"),
+      audit: (home) => join(home, "audit.log")
     };
+  }
+});
+
+// src/core/assets.ts
+var assets_exports = {};
+__export(assets_exports, {
+  assetExists: () => assetExists,
+  assetJson: () => assetJson,
+  assetText: () => assetText,
+  assetsDir: () => assetsDir,
+  skillDir: () => skillDir
+});
+import { existsSync as existsSync2, readFileSync as readFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join3, resolve as resolve3 } from "node:path";
+import { fileURLToPath } from "node:url";
+function assetsDir() {
+  if (cached) return cached;
+  if (process.env.UP_ASSETS_DIR) return cached = resolve3(process.env.UP_ASSETS_DIR);
+  const here = dirname2(fileURLToPath(import.meta.url));
+  const candidates = [
+    join3(here, "..", "..", "assets"),
+    // skills/universal-profile/scripts/lib -> skills/universal-profile/assets
+    join3(here, "..", "..", "skills", "universal-profile", "assets")
+    // src/core -> repo root
+  ];
+  for (const c of candidates) if (existsSync2(join3(c, "registry"))) return cached = c;
+  throw new Error(`assets directory not found (looked in ${candidates.join(", ")}); set UP_ASSETS_DIR`);
+}
+function skillDir() {
+  return dirname2(assetsDir());
+}
+function assetJson(...rel) {
+  const file2 = join3(assetsDir(), ...rel);
+  if (!jsonCache.has(file2)) jsonCache.set(file2, JSON.parse(readFileSync2(file2, "utf8")));
+  return jsonCache.get(file2);
+}
+function assetText(...rel) {
+  return readFileSync2(join3(assetsDir(), ...rel), "utf8");
+}
+function assetExists(...rel) {
+  return existsSync2(join3(assetsDir(), ...rel));
+}
+var cached, jsonCache;
+var init_assets = __esm({
+  "src/core/assets.ts"() {
+    jsonCache = /* @__PURE__ */ new Map();
   }
 });
 
@@ -4954,13 +4954,13 @@ __export(profile_record_exports, {
   updateProfileRecord: () => updateProfileRecord,
   writeProfileRecord: () => writeProfileRecord
 });
-import { readFile as readFile7 } from "node:fs/promises";
+import { readFile as readFile8 } from "node:fs/promises";
 import { getAddress as getAddress9, isAddress as isAddress6 } from "./vendor-viem.mjs";
 async function readProfileRecord(home, profile) {
   const file2 = paths.profile(home, profile);
   let text;
   try {
-    text = await readFile7(file2, "utf8");
+    text = await readFile8(file2, "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return {};
     throw new UpError("INTERNAL", `cannot read the profile record ${file2} (${e.code ?? "error"}); nothing was changed`, { hint: `fix its permissions; ${REPAIR_HINT}` });
@@ -7795,128 +7795,8 @@ var init_media = __esm({
   }
 });
 
-// src/verbs/setup.ts
-init_json();
-init_assets();
+// src/verbs/autonomy.ts
 init_verbs();
-init_errors();
-init_home();
-import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
-import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
-import { createHash } from "node:crypto";
-import { join as join8 } from "node:path";
-
-// src/core/node-floor.ts
-var NODE_FLOOR = [22, 14, 0];
-var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
-function meetsNodeFloor(version = process.versions.node) {
-  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
-  if (!m) return false;
-  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
-  for (let i = 0; i < 3; i++) if (v[i] !== NODE_FLOOR[i]) return v[i] > NODE_FLOOR[i];
-  return true;
-}
-function nodeFloorProblem(version = process.versions.node) {
-  return meetsNodeFloor(version) ? void 0 : `the Universal Profile skill ${NODE_FLOOR_MESSAGE} (this is Node.js ${version}); install a current Node.js LTS`;
-}
-
-// src/core/policy.ts
-var policy_exports = {};
-__export(policy_exports, {
-  ALWAYS_HUMAN_VERBS: () => ALWAYS_HUMAN_VERBS,
-  DEFAULT_POLICY: () => DEFAULT_POLICY,
-  DEFAULT_USEROP_FEE_CEILING: () => DEFAULT_USEROP_FEE_CEILING,
-  VALUE_MOVING_SELECTORS: () => VALUE_MOVING_SELECTORS,
-  VALUE_MOVING_SIGNATURES: () => VALUE_MOVING_SIGNATURES,
-  auditEvent: () => auditEvent,
-  loadPolicy: () => loadPolicy,
-  policyAllows: () => policyAllows,
-  requireConsent: () => requireConsent,
-  savePolicy: () => savePolicy,
-  utcDay: () => today
-});
-init_home();
-init_json();
-import { appendFile as appendFile2 } from "node:fs/promises";
-import { toFunctionSelector } from "./vendor-viem.mjs";
-var VALUE_MOVING_SIGNATURES = [
-  // LSP7 / LSP8
-  "function transfer(address,address,uint256,bool,bytes)",
-  "function transfer(address,address,bytes32,bool,bytes)",
-  "function transferBatch(address[],address[],uint256[],bool[],bytes[])",
-  "function transferBatch(address[],address[],bytes32[],bool[],bytes[])",
-  "function authorizeOperator(address,uint256,bytes)",
-  "function authorizeOperator(address,bytes32,bytes)",
-  "function increaseAllowance(address,uint256,bytes)",
-  // ERC-20 / 721 / 1155 / 2612
-  "function transfer(address,uint256)",
-  "function transferFrom(address,address,uint256)",
-  "function approve(address,uint256)",
-  "function increaseAllowance(address,uint256)",
-  "function safeTransferFrom(address,address,uint256)",
-  "function safeTransferFrom(address,address,uint256,bytes)",
-  "function safeTransferFrom(address,address,uint256,uint256,bytes)",
-  "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)",
-  "function setApprovalForAll(address,bool)",
-  "function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
-  // Permit2, WETH, EntryPoint deposit, Hyperlane, CoW
-  "function approve(address,address,uint160,uint48)",
-  "function transferFrom(address,address,uint160,address)",
-  "function withdraw(uint256)",
-  "function withdrawTo(address,uint256)",
-  "function transferRemote(uint32,bytes32,uint256)",
-  "function setPreSignature(bytes,bool)"
-];
-var VALUE_MOVING_SELECTORS = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector(s).toLowerCase()));
-var ALWAYS_HUMAN_VERBS = /* @__PURE__ */ new Set(["policy set", "profile link"]);
-var DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
-var DEFAULT_POLICY = {
-  version: 1,
-  chains: ["*"],
-  targets: ["*"],
-  selectors: ["*"],
-  maxValuePerTx: { "*": "0" },
-  // no native value moves without explicit policy or approval
-  maxTxPerDay: 50,
-  allowAdmin: false,
-  allowTokenMoves: false,
-  // token transfers/approvals/permits need a human approval unless the human enables this
-  tokenTargets: ["*"]
-};
-async function loadPolicy(home) {
-  return { ...DEFAULT_POLICY, ...await readJson(paths.policy(home), {}) };
-}
-async function savePolicy(home, p) {
-  await writeJson(paths.policy(home), p);
-}
-function today() {
-  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-}
-function policyAllows(p, req) {
-  if (req.outside) return { ok: false, reason: req.outside };
-  if (req.chainId !== void 0 && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
-  if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
-  if (req.selector !== void 0 && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
-  if (req.selector && VALUE_MOVING_SELECTORS.has(req.selector.toLowerCase())) {
-    if (!p.allowTokenMoves) return { ok: false, reason: `function ${req.selector} moves assets or grants spending rights; policy.allowTokenMoves is false` };
-    if (req.target && !p.tokenTargets.includes("*") && !p.tokenTargets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `token ${req.target} is not in policy.tokenTargets` };
-  }
-  if (req.value !== void 0 && req.value > 0n) {
-    const cap = BigInt(p.maxValuePerTx[String(req.chainId)] ?? p.maxValuePerTx["*"] ?? "0");
-    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
-  }
-  return { ok: true };
-}
-async function requireConsent(ctx, approvalInput, req) {
-  if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
-  return (await import("./approval.mjs")).decide(ctx, approvalInput, req);
-}
-async function auditEvent(home, event) {
-  await ensureDir(home);
-  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...event }, false) + "\n";
-  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
-  await appendFile2(paths.audit(home), line, { mode: 384 });
-}
 
 // src/x402/suspension.ts
 var suspension_exports = {};
@@ -7928,8 +7808,8 @@ __export(suspension_exports, {
 });
 init_home();
 import { readFile as readFile2, rm as rm2 } from "node:fs/promises";
-import { join as join3 } from "node:path";
-var suspensionFile = (home) => join3(home, "x402", "suspended.json");
+import { join as join2 } from "node:path";
+var suspensionFile = (home) => join2(home, "x402", "suspended.json");
 async function x402Suspension(home) {
   let text;
   try {
@@ -7974,9 +7854,80 @@ async function liftX402Suspension(home) {
   await rm2(suspensionFile(home), { force: true });
 }
 
+// src/verbs/autonomy.ts
+var run = () => import("./autonomy.mjs");
+defineVerb({
+  name: "policy show",
+  group: "setup",
+  summary: "Show the effective delegated-autonomy policy (version 2; a 1.x file is shown converted, each conversion named).",
+  risk: "local",
+  params: [],
+  run: (ctx) => run().then((m) => m.runPolicyShow(ctx))
+});
+defineVerb({
+  name: "policy set",
+  group: "setup",
+  summary: "Change the delegated-autonomy limits (JSON; omitted fields keep their value). Loosening needs the human's LIMIT code, tightening an action code.",
+  description: 'Fields: chains, targets, selectors, maxValuePerTx and maxValuePerDay {chainId|"*": wei}, maxTxPerDay, tokenBudgets {"<chainId|*>:<token|*>": {perDay: units|"unlimited", perTx?}}, signing.siweDomains, maxRelayValiditySeconds, allowAdmin, x402MonthlyUSDC, x402MaxPerPaymentUSDC, budget.sourceProfile. A 1.x document (allowTokenMoves, tokenTargets) is converted. Not level (use policy preset). If x402 pay is suspended, saving lifts it (shown as liftsX402Suspension; LIMIT): approve only after the leaked key was replaced.',
+  risk: "admin",
+  params: [{ name: "policy", type: "json", description: "Policy fields (JSON).", positional: 0, required: true }],
+  run: (ctx, a) => run().then((m) => m.runPolicySet(ctx, a))
+});
+defineVerb({
+  name: "policy preset",
+  group: "setup",
+  summary: "Set the autonomy level (look, social, ask-me, budget, own-account): writes its local limits; needs the human's LEVEL code.",
+  description: "Amounts only for budget and own-account (default 0). Shows the level's worst case. The on-chain side: permissions recommend --level / permissions authorize-link --level.",
+  risk: "admin",
+  params: [
+    { name: "level", type: "string", description: "look | social | ask-me | budget | own-account", positional: 0, required: true, enum: ["look", "social", "ask-me", "budget", "own-account"] },
+    { name: "native-per-day", type: "string", description: 'Native value per UTC day per chain (wei or "5 lyx").' },
+    { name: "native-per-tx", type: "string", description: "Native value per transaction (default: the per-day amount)." },
+    { name: "token", type: "string[]", description: "Token budgets <address>:<perDay>[:<perTx>] in raw units (NFTs: items), or :unlimited." },
+    { name: "siwe-domain", type: "string[]", description: "Sites the agent may sign in to (EIP-4361) without a code." },
+    { name: "targets", type: "string[]", description: "budget: contracts the agent may call (default any)." },
+    { name: "source-profile", type: "string", description: "budget: the human's profile its allowances come from." },
+    { name: "max-tx-per-day", type: "number", description: "Actions per day (default 50)." }
+  ],
+  examples: ["up policy preset budget --native-per-day 5lyx --source-profile 0x… --dry-run", 'up policy preset own-account --native-per-day 1lyx --approval "LEVEL <code from the human>"'],
+  run: (ctx, a) => run().then((m) => m.runPolicyPreset(ctx, a))
+});
+defineVerb({
+  name: "autonomy show",
+  group: "setup",
+  summary: "What the agent does alone, what needs the human's code, the worst case, today's use, and the agent key's on-chain permissions and balances.",
+  risk: "read",
+  params: [{ name: "offline", type: "boolean", description: "Skip the on-chain part." }],
+  run: (ctx, a) => run().then((m) => m.runAutonomyShow(ctx, a))
+});
+
+// src/verbs/setup.ts
+init_assets();
+init_verbs();
+init_errors();
+init_home();
+import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
+import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
+import { createHash } from "node:crypto";
+import { join as join8 } from "node:path";
+
+// src/core/node-floor.ts
+var NODE_FLOOR = [22, 14, 0];
+var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
+function meetsNodeFloor(version = process.versions.node) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+  if (!m) return false;
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i++) if (v[i] !== NODE_FLOOR[i]) return v[i] > NODE_FLOOR[i];
+  return true;
+}
+function nodeFloorProblem(version = process.versions.node) {
+  return meetsNodeFloor(version) ? void 0 : `the Universal Profile skill ${NODE_FLOOR_MESSAGE} (this is Node.js ${version}); install a current Node.js LTS`;
+}
+
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "29339dac7415" : "source";
+var SOURCE = true ? "38406afb4a58" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8372,55 +8323,6 @@ defineVerb({
   }
 });
 defineVerb({
-  name: "policy show",
-  group: "setup",
-  summary: "Show the delegated-autonomy policy (skill-side limits; on-chain limits are the LSP6 permissions).",
-  risk: "local",
-  params: [],
-  async run(ctx) {
-    return { data: await loadPolicy(ctx.home) };
-  }
-});
-defineVerb({
-  name: "policy set",
-  group: "setup",
-  summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: `Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.`,
-  risk: "admin",
-  params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
-  async run(ctx, a) {
-    if (a.policy && typeof a.policy === "object" && "level" in a.policy) {
-      throw new UpError("BAD_ARGS", "policy set does not change the autonomy level", { hint: "use: up policy preset <level> (it needs the human's LEVEL code)" });
-    }
-    const p = { ...DEFAULT_POLICY, ...typeof a.policy === "object" ? a.policy : {} };
-    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]) {
-      const v = p[field];
-      if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
-    }
-    const suspended = await x402Suspension(ctx.home);
-    const lifts = suspended && {
-      since: suspended.at ?? "unknown",
-      ...suspended.chainId && { chainId: suspended.chainId },
-      ...suspended.controller && { leakedController: suspended.controller },
-      note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile."
-    };
-    const resulting = toJson(p) + "\n";
-    await ctx.consent({
-      verb: "policy set",
-      risk: "admin",
-      kind: "LIMIT",
-      summary: { newPolicy: p, ...lifts && { liftsX402Suspension: lifts } },
-      body: { resultingPolicySha256: createHash("sha256").update(resulting).digest("hex"), liftsX402Suspension: !!suspended },
-      describe: `replace my limits (policy.json) with the policy shown${lifts ? ", and lift the x402 suspension" : ""}`
-    });
-    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...lifts && { liftsX402Suspension: lifts } } };
-    await savePolicy(ctx.home, p);
-    if (!suspended) return { data: p, text: "policy saved" };
-    await liftX402Suspension(ctx.home);
-    return { data: { ...p, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
-  }
-});
-defineVerb({
   name: "chains list",
   group: "chains",
   summary: "List the registry networks (LSP status, explorers, RPC counts): recommended ones first (LUKSO, then the top mainnets), mainnets only unless --testnets or --all.",
@@ -8606,6 +8508,111 @@ init_lock();
 init_errors();
 import { getAddress as getAddress10, isAddress as isAddress7 } from "./vendor-viem.mjs";
 import { readFileSync as readFileSync9, existsSync as existsSync13 } from "node:fs";
+
+// src/core/policy.ts
+var policy_exports = {};
+__export(policy_exports, {
+  ALWAYS_HUMAN_VERBS: () => ALWAYS_HUMAN_VERBS,
+  DEFAULT_POLICY: () => DEFAULT_POLICY,
+  DEFAULT_USEROP_FEE_CEILING: () => DEFAULT_USEROP_FEE_CEILING,
+  INITIAL_POLICY: () => INITIAL_POLICY,
+  LEVELS: () => LEVELS,
+  auditEvent: () => auditEvent,
+  budgetFor: () => budgetFor,
+  loadPolicy: () => loadPolicy,
+  perChain: () => perChain,
+  readPolicyFile: () => readPolicyFile,
+  requireConsent: () => requireConsent,
+  savePolicy: () => savePolicy,
+  spendFile: () => spendFile,
+  utcDay: () => utcDay,
+  writeInitialPolicy: () => writeInitialPolicy
+});
+init_home();
+init_json();
+import { appendFile as appendFile2, readFile as readFile7, writeFile as writeFile4 } from "node:fs/promises";
+var LEVELS = ["look", "social", "ask-me", "budget", "own-account"];
+var ALWAYS_HUMAN_VERBS = /* @__PURE__ */ new Set(["policy set", "profile link"]);
+var DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+var DEFAULT_POLICY = {
+  version: 1,
+  chains: ["*"],
+  targets: ["*"],
+  selectors: ["*"],
+  maxValuePerTx: { "*": "0" },
+  maxTxPerDay: 50,
+  allowAdmin: false,
+  allowTokenMoves: false,
+  tokenTargets: ["*"]
+};
+var INITIAL_POLICY = {
+  version: 2,
+  level: "own-account",
+  chains: ["*"],
+  targets: ["*"],
+  selectors: ["*"],
+  maxValuePerTx: { "*": "0" },
+  maxValuePerDay: { "*": "0" },
+  maxTxPerDay: 50,
+  tokenBudgets: {},
+  signing: { siweDomains: [] },
+  maxRelayValiditySeconds: 3600,
+  allowAdmin: false
+};
+async function readPolicyFile(home) {
+  let text;
+  try {
+    text = await readFile7(paths.policy(home), "utf8");
+  } catch (e) {
+    return e.code === "ENOENT" ? { state: "none" } : { state: "damaged" };
+  }
+  try {
+    return { text, raw: JSON.parse(text), state: "file" };
+  } catch {
+    return { text, state: "damaged" };
+  }
+}
+async function loadPolicy(home) {
+  const f = await readPolicyFile(home);
+  const m = await import("./autonomy.mjs");
+  return f.state === "damaged" ? m.LOOK_CEILINGS : m.policyFromFile(f.raw);
+}
+async function savePolicy(home, p) {
+  await writeJson(paths.policy(home), p);
+}
+async function writeInitialPolicy(home) {
+  await ensureDir(home);
+  try {
+    await writeFile4(paths.policy(home), toJson(INITIAL_POLICY) + "\n", { flag: "wx", mode: 384 });
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  }
+}
+function utcDay() {
+  return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+}
+var spendFile = (home, day) => paths.cache(home, `spend-${day}.json`);
+var perChain = (m, chainId) => BigInt(m[String(chainId)] ?? m["*"] ?? "0");
+function budgetFor(p, chainId, token) {
+  const t = token.toLowerCase();
+  const b = p.tokenBudgets;
+  const get = (k) => Object.entries(b).find(([key]) => key.toLowerCase() === k)?.[1];
+  return get(`${chainId}:${t}`) ?? get(`*:${t}`) ?? get(`${chainId}:*`) ?? get("*:*");
+}
+async function requireConsent(ctx, approvalInput, req) {
+  if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
+  return (await import("./approval.mjs")).decide(ctx, approvalInput, req);
+}
+async function auditEvent(home, event) {
+  await ensureDir(home);
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...event }, false) + "\n";
+  (await Promise.resolve().then(() => (init_secret_guard(), secret_guard_exports))).assertNothingSecretToWrite(line, "the audit log");
+  await appendFile2(paths.audit(home), line, { mode: 384 });
+}
+
+// src/core/context.ts
 init_registry();
 init_rpc();
 var DEFAULT_CONFIG = { version: 1 };
@@ -8796,7 +8803,7 @@ __export(inventory_exports, {
   recordKey: () => recordKey
 });
 init_home();
-import { readFile as readFile8 } from "node:fs/promises";
+import { readFile as readFile9 } from "node:fs/promises";
 import { join as join10 } from "node:path";
 import { getAddress as getAddress11, isAddress as isAddress8 } from "./vendor-viem.mjs";
 function inventoryFile(home) {
@@ -8823,7 +8830,7 @@ function recordsIn(line) {
 async function readInventory(home) {
   let text = "";
   try {
-    text = await readFile8(inventoryFile(home), "utf8");
+    text = await readFile9(inventoryFile(home), "utf8");
   } catch (e) {
     if (e.code === "ENOENT") return [];
     throw e;
@@ -9115,6 +9122,7 @@ var initVerb = defineVerb({
       }
       return existingResult(ctx.home, existing, warnings);
     }
+    const brandNew = !existsSync14(paths.policy(ctx.home));
     const backend = await chooseBackend(requested);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
@@ -9143,8 +9151,9 @@ var initVerb = defineVerb({
         });
       }
       ctx.log(`controller key created in ${backend.id}: ${address}`);
+      const policy = brandNew && await writeInitialPolicy(ctx.home) ? { written: true, level: "own-account", note: "Own account: on its own profile the agent controls the profile and everything in it; it spends no money until the human names a daily amount (up autonomy show)" } : void 0;
       return {
-        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody },
+        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody, ...policy && { policy } },
         text: protectionText(address, backend.id, custody),
         ...custody.length ? { warnings: custody } : {}
       };
@@ -9203,8 +9212,8 @@ var keyBackendVerb = defineVerb({
     const activeId = cfg.controller?.backend;
     const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
     const active = activeId ? { address: cfg.controller.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), custodyWarnings: custody } : null;
-    const perChain = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
-    const chainCustody = perChain.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
+    const perChain2 = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
+    const chainCustody = perChain2.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
     const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
     const lines = [];
     lines.push(active ? `Active: ${active.backend} — ${plainProtection(active.protection)}` : "Active: none (run: up init)");
@@ -9213,7 +9222,7 @@ var keyBackendVerb = defineVerb({
     const warnings = [];
     const ap = activeId ? probes.find((p) => p.id === activeId) : void 0;
     if (ap && !ap.available) warnings.push(`the active key store ${ap.id} is not available right now: ${ap.reason}`);
-    for (const k of perChain) {
+    for (const k of perChain2) {
       const p = probes.find((x) => x.id === k.backend);
       if (k.backend !== activeId && p && !p.available) warnings.push(`the key store ${p.id} of the key for ${chainText(ctx, k.chainId)} is not available right now: ${p.reason}`);
     }
@@ -9222,7 +9231,7 @@ var keyBackendVerb = defineVerb({
     return {
       data: {
         active,
-        chainControllers: perChain,
+        chainControllers: perChain2,
         backends: probes,
         environment: { platform: env.platform, wsl: env.wsl, container: env.container, vm: env.vm, agentHost: env.agentHost, headless: env.headless, ssh: env.ssh, systemdVersion: env.systemdVersion, declaredAgentVm: env.isolated, unattendedHost: env.unattendedHost, hints: env.hints }
       },
@@ -10598,6 +10607,18 @@ init_select();
 init_auto();
 
 // src/exec/inputs.ts
+var inputs_exports = {};
+__export(inputs_exports, {
+  bareValueWarning: () => bareValueWarning,
+  buildCall: () => buildCall,
+  buildCalls: () => buildCalls,
+  coerceArg: () => coerceArg,
+  encodeCall: () => encodeCall2,
+  loadAbi: () => loadAbi,
+  parseOperation: () => parseOperation,
+  parseValue: () => parseValue,
+  resolveFunction: () => resolveFunction2
+});
 init_errors();
 init_assets();
 init_transport();
@@ -11148,7 +11169,7 @@ init_multichain();
 init_errors();
 init_json();
 init_safe_fetch();
-import { readFile as readFile9, stat as stat5 } from "node:fs/promises";
+import { readFile as readFile10, stat as stat5 } from "node:fs/promises";
 import { basename as basename2, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
 import { getAddress as getAddress26 } from "./vendor-viem.mjs";
 
@@ -11678,7 +11699,7 @@ async function readSource(input, what, opts) {
   assertNotKeyMaterialPath(file2, "a picture");
   if (st.size > MAX_FILE_BYTES) throw tooBig(st.size);
   if (st.size === 0) throw new UpError("BAD_ARGS", `${s} is empty`);
-  return { bytes: new Uint8Array(await readFile9(file2)), source: "file", display: basename2(file2) };
+  return { bytes: new Uint8Array(await readFile10(file2)), source: "file", display: basename2(file2) };
 }
 async function loadFile(input, field, opts) {
   const r = await readSource(input, FIELD_LABEL[field], opts);
@@ -13502,6 +13523,7 @@ async function signFlow(ctx, a, kind) {
     warnings: warnings.length ? warnings : void 0
   };
   const verifyingContract = td && td.domain?.verifyingContract ? getAddress31(td.domain.verifyingContract) : void 0;
+  const notSignIn = kind === "message" ? await (await import("./autonomy.mjs")).signMessageRule(ctx.home, message, chainId) : void 0;
   await ctx.consent({
     verb: `sign ${kind}`,
     risk: blind || valueMoving ? "admin" : "write",
@@ -13514,7 +13536,7 @@ async function signFlow(ctx, a, kind) {
     // the digest binds what is signed (its hash) and how, never the free-form preview
     body: { as, scheme: summary.scheme, hash },
     describe: `sign ${kind === "message" ? "a message" : `"${String(td.primaryType)}" typed data`} (hash ${hash}) as ${as}`,
-    ...valueMoving ? { needsHuman: `"${String(td.primaryType)}" typed data (${String(td.domain?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : {}
+    ...valueMoving ? { needsHuman: `"${String(td.primaryType)}" typed data (${String(td.domain?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : notSignIn ? { needsHuman: notSignIn } : {}
   });
   if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
   const signature = kind === "message" ? await signer.signMessage(message) : await signer.signTypedData(td);
@@ -15019,7 +15041,7 @@ async function enable4337(ctx, signer, o) {
   const decision = await ctx.consent(top);
   const dry = ctx.flags.dryRun;
   const sctx = withinApproved(ctx, decision, top);
-  const run = async (i, f) => {
+  const run2 = async (i, f) => {
     try {
       const r = await f();
       steps[i] = { ...steps[i], status: dry || r?.status === "dry-run" ? "dry-run" : "done", detail: r };
@@ -15031,17 +15053,17 @@ async function enable4337(ctx, signer, o) {
       throw e;
     }
   };
-  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(sctx, signer, chainId));
-  if (steps[1].status === "todo") await run(1, () => deployExtension(sctx, signer, chainId, entryPoint));
+  if (steps[0].status === "todo") await run2(0, () => deployEntryPoint(sctx, signer, chainId));
+  if (steps[1].status === "todo") await run2(1, () => deployExtension(sctx, signer, chainId, entryPoint));
   if (steps[2].status === "todo") {
-    await run(2, async () => {
+    await run2(2, async () => {
       const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
       return { ...planView(plan), outcome: execView(out), status: out.status };
     });
   }
   if (steps[3].status === "todo") {
     if (dry && !s.entryPoint.deployed) steps[3] = { ...steps[3], status: "dry-run", detail: { note: "not simulated: the EntryPoint is deployed by an earlier step" } };
-    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: depositFrom, via: o.via }));
+    else await run2(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit, from: depositFrom, via: o.via }));
   }
   let verification;
   let after;
@@ -18736,13 +18758,13 @@ function listWords3(items) {
   return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }
 function controllerText(cfg) {
-  let perChain = [];
+  let perChain2 = [];
   try {
-    perChain = chainControllerList(cfg).map((c) => ({ chainId: c.chainId, address: c.address, backend: c.backend }));
+    perChain2 = chainControllerList(cfg).map((c) => ({ chainId: c.chainId, address: c.address, backend: c.backend }));
   } catch {
   }
   const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress46(cfg.controller.address), backend: cfg.controller.backend } : null;
-  return { default: def, perChain };
+  return { default: def, perChain: perChain2 };
 }
 defineVerb({
   name: "profile identity",
@@ -19042,9 +19064,9 @@ init_secret_guard();
 var PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 var writeQueue = Promise.resolve();
 function serialised(fn) {
-  const run = writeQueue.then(fn, fn);
-  writeQueue = run.catch(() => void 0);
-  return run;
+  const run2 = writeQueue.then(fn, fn);
+  writeQueue = run2.catch(() => void 0);
+  return run2;
 }
 var cancelled = /* @__PURE__ */ new Set();
 var inFlight = 0;
@@ -19235,29 +19257,30 @@ export {
   media_exports as $s18,
   qr_exports as $s19,
   http_exports as $s2,
-  abis_exports as $s20,
-  allowed_exports as $s21,
-  authorize_site_exports as $s22,
-  authorize_store_exports as $s23,
-  constants_exports as $s24,
-  lsp23_exports as $s25,
-  multichain_exports as $s26,
-  permissions_exports as $s27,
-  profile_exports as $s28,
-  read_exports2 as $s29,
+  inputs_exports as $s20,
+  abis_exports as $s21,
+  allowed_exports as $s22,
+  authorize_site_exports as $s23,
+  authorize_store_exports as $s24,
+  constants_exports as $s25,
+  lsp23_exports as $s26,
+  multichain_exports as $s27,
+  permissions_exports as $s28,
+  profile_exports as $s29,
   proxy_exports as $s3,
-  schemas_exports as $s30,
-  verbs_sign_exports as $s31,
-  signer_exports as $s32,
-  inventory_exports as $s33,
-  local_signer_exports as $s34,
-  select_exports as $s35,
-  verbs_exports2 as $s36,
-  lsp26_exports as $s37,
-  assets_exports2 as $s38,
-  safe_fetch_exports as $s39,
+  read_exports2 as $s30,
+  schemas_exports as $s31,
+  verbs_sign_exports as $s32,
+  signer_exports as $s33,
+  inventory_exports as $s34,
+  local_signer_exports as $s35,
+  select_exports as $s36,
+  verbs_exports2 as $s37,
+  lsp26_exports as $s38,
+  assets_exports2 as $s39,
   read_exports as $s4,
-  suspension_exports as $s40,
+  safe_fetch_exports as $s40,
+  suspension_exports as $s41,
   signature_exports as $s5,
   password_exports as $s6,
   registry_exports as $s7,
