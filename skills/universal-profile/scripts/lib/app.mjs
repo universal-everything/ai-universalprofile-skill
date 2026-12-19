@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fd855fc852f9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 29339dac7415 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7976,7 +7976,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "fd855fc852f9" : "source";
+var SOURCE = true ? "29339dac7415" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -15500,7 +15500,7 @@ var userOpTransport = {
     if (prep.requiredPrefund > feeCeiling) {
       const suggested = suggestCeiling(prep.requiredPrefund);
       throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
-        hint: suggested > DEFAULT_USEROP_FEE_CEILING ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"` : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling; no code needed)`,
+        hint: suggested > DEFAULT_USEROP_FEE_CEILING ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"` : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling)`,
         details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() }
       });
     }

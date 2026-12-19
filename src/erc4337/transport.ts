@@ -189,7 +189,7 @@ export const userOpTransport: ExecTransport = {
       throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
         hint: suggested > DEFAULT_USEROP_FEE_CEILING
           ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"`
-          : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling; no code needed)`,
+          : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling)`,
         details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() },
       });
     }

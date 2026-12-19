@@ -476,7 +476,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     const d = low.details as any;
     expect(BigInt(d.suggestedMaxPrefund)).toBeGreaterThanOrEqual(BigInt(d.requiredPrefund));
     // the hint says when a higher ceiling needs the human's code
-    expect(low.hint).toMatch(BigInt(d.suggestedMaxPrefund) > 10n ** 16n ? /needs the human's approval code/ : /no code needed/);
+    expect(low.hint).toMatch(BigInt(d.suggestedMaxPrefund) > 10n ** 16n ? /needs the human's approval code/ : /inside the default ceiling\)$/);
     expect(spy.signatures).toBe(0);
     // the suggested ceiling: the preview's code passes the real call with the same flag (gas may move in between)
     const { offer, result } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": d.suggestedMaxPrefund });
