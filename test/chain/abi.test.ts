@@ -124,12 +124,13 @@ describe("contract call through the profile (km transport stub)", () => {
   it("guessed ABI: refused without a human approval; dry-run shows what would be needed", async () => {
     const weird = "0x5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e" as Address;
     await h.request("hardhat_setCode", [weird, "0x60806040528063a9059cbb146100255700"]);
-    await expect(run("contract call", { address: weird, fn: "transfer", args: [h.accounts[2], "1"], via: "km", profile: p.up, offline: true })).rejects.toMatchObject({ code: "ABI_UNTRUSTED" });
+    await expect(run("contract call", { address: weird, fn: "transfer", args: [h.accounts[2], "1"], via: "km", profile: p.up, offline: true })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
     const dry = testContext(ctx.home, controllerSigner(p), { dryRun: true });
     const r = (await run("contract call", { address: weird, fn: "transfer", args: [h.accounts[2], "1"], via: "km", profile: p.up, offline: true }, dry)) as any;
     expect(r.data.outcome.status).toBe("dry-run");
     expect(r.data.approvalRequired).toBe(true);
-    expect(r.warnings.join(" ")).toMatch(/needs --approval/);
+    expect(r.warnings.join(" ")).toMatch(/needs the human's code/);
+    expect(r.data.approval).toBeUndefined(); // attached by the CLI/MCP output layer, not the verb
   });
 
   it("bundled --abi matched on-chain (ERC-165 + selector in bytecode): mint on a profile-owned LSP7 needs the human (not --yes), then passes", async () => {
@@ -147,7 +148,7 @@ describe("contract call through the profile (km transport stub)", () => {
     // an inline (unverifiable) ABI for a value-moving function still needs a human approval
     await expect(
       run("contract call", { address: owned, fn: "burn", args: [p.up, "1", "0x"], abi: ["function burn(address from, uint256 amount, bytes data)"], via: "km", profile: p.up, offline: true }),
-    ).rejects.toMatchObject({ code: "ABI_UNTRUSTED" });
+    ).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
   });
 
   it("refuses to 'send' a view function and non-payable value", async () => {

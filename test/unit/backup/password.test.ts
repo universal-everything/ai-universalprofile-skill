@@ -34,26 +34,26 @@ describe("generated password", () => {
     expect(chi).toBeLessThan(110); // 55 degrees of freedom: 99.99th percentile is about 95
   });
 
-  it("is the default for export and is not registered with the output guard (it is meant to be returned)", async () => {
-    const c = (await choosePassword({}, true))!;
-    expect(c).toMatchObject({ source: "generated", generated: true });
-    expect(containsSecret(`the password is ${c.password}`)).toBe(false);
+  it("is the default for export and key backup: no supplied source means the EXPORT confirmation generates one (2.0.0, D5)", async () => {
+    expect(await choosePassword("backup export", {})).toBeUndefined();
+    expect(await choosePassword("key backup", {})).toBeUndefined();
   });
 });
 
 describe("sources", () => {
   it("--password: at least 6 characters with a lowercase and an uppercase letter, a number and a symbol (owner rule)", async () => {
-    const msg = async (pw: string) => ((await err(choosePassword({ password: pw }, true))) as UpError).message;
+    const msg = async (pw: string) => ((await err(choosePassword("backup export", { password: pw }))) as UpError).message;
     expect(await msg("Ab1!")).toMatch(/at least 6 characters/);
     expect(await msg("abcde1!")).toMatch(/an uppercase letter/);
     expect(await msg("ABCDE1!")).toMatch(/a lowercase letter/);
     expect(await msg("Abcdef!")).toMatch(/a number/);
     expect(await msg("Abcde12")).toMatch(/a symbol/);
     expect(await msg("abc")).toMatch(/at least 6 characters, an uppercase letter, a number, a symbol/);
-    const c = (await choosePassword({ password: "Sun7y!" }, true))!;
+    const c = (await choosePassword("backup export", { password: "Sun7y!" }))!;
     expect(c.source).toBe("argument");
-    expect(c.warnings).toEqual([]);
-    expect((await choosePassword({ password: "Ünïcödé-pässwörd-1" }, true))!.password).toBe("Ünïcödé-pässwörd-1");
+    expect((await choosePassword("backup export", { password: "Ünïcödé-pässwörd-1" }))!.password).toBe("Ünïcödé-pässwörd-1");
+    // a supplied password is registered with the output guard: no output repeats it (2.0.0)
+    expect(containsSecret("the password is Ünïcödé-pässwörd-1")).toBe(true);
   });
 
   it("a generated password always meets the same rule", () => {
@@ -61,35 +61,50 @@ describe("sources", () => {
   });
 
   it("opening a file has no minimum (the app lets people choose 1 to 30 characters) and never generates", async () => {
-    expect((await choosePassword({ password: "x" }, false))!.password).toBe("x");
-    expect(await choosePassword({}, false)).toBeUndefined();
-    expect(((await err(choosePassword({ "generate-password": true }, false))) as UpError).message).toMatch(/only applies when making a backup/);
+    expect((await choosePassword("backup import", { password: "x" }))!.password).toBe("x");
+    expect(await choosePassword("backup import", {})).toBeUndefined();
+    expect(await choosePassword("backup verify", {})).toBeUndefined();
   });
 
   it("--password-env reads the variable once and removes it from the process", async () => {
     process.env.BACKUP_PW_TEST = "From-the-environment-1";
-    const c = (await choosePassword({ "password-env": "BACKUP_PW_TEST" }, true))!;
+    const c = (await choosePassword("backup export", { "password-env": "BACKUP_PW_TEST" }))!;
     expect(c).toMatchObject({ source: "env", password: "From-the-environment-1" });
     expect(process.env.BACKUP_PW_TEST).toBeUndefined();
-    expect(((await err(choosePassword({ "password-env": "BACKUP_PW_TEST" }, true))) as UpError).message).toMatch(/not set or empty/);
-    expect(((await err(choosePassword({ "password-env": "bad name!" }, true))) as UpError).message).toMatch(/name of an environment variable/);
+    expect(((await err(choosePassword("backup export", { "password-env": "BACKUP_PW_TEST" }))) as UpError).message).toMatch(/not set or empty/);
+    expect(((await err(choosePassword("backup import", { "password-env": "bad name!" }))) as UpError).message).toMatch(/name of an environment variable/);
+  });
+
+  it("F9 table: key backup takes no environment variable; over MCP only the password field", async () => {
+    process.env.BACKUP_PW_TEST = "From-the-environment-1";
+    expect(((await err(choosePassword("key backup", { "password-env": "BACKUP_PW_TEST" }))) as UpError).message).toMatch(/does not take a password from an environment variable/);
+    expect(process.env.BACKUP_PW_TEST).toBe("From-the-environment-1"); // refused before it is read
+    process.env.UP_MCP_SERVER = "1";
+    try {
+      expect(((await err(choosePassword("backup import", { "password-env": "BACKUP_PW_TEST" }))) as UpError).message).toMatch(/not available over MCP/);
+      expect((await choosePassword("key backup", { password: "Twelve-chars-1" }))!.source).toBe("argument");
+    } finally {
+      delete process.env.UP_MCP_SERVER;
+      delete process.env.BACKUP_PW_TEST;
+    }
   });
 
   it("--password-stdin reads standard input and strips one trailing newline; it is refused over MCP", async () => {
     const stdin = process.stdin;
     Object.defineProperty(process, "stdin", { value: Readable.from([Buffer.from("Typed-in-the-terminal-1\n")]), configurable: true });
     try {
-      expect((await choosePassword({ "password-stdin": true }, true))!.password).toBe("Typed-in-the-terminal-1");
+      expect((await choosePassword("backup export", { "password-stdin": true }))!.password).toBe("Typed-in-the-terminal-1");
       process.env.UP_MCP_SERVER = "1";
-      expect(((await err(choosePassword({ "password-stdin": true }, true))) as UpError).message).toMatch(/not available over MCP/);
+      expect(((await err(choosePassword("key backup", { "password-stdin": true }))) as UpError).message).toMatch(/not available over MCP/);
     } finally {
+      delete process.env.UP_MCP_SERVER;
       Object.defineProperty(process, "stdin", { value: stdin, configurable: true });
     }
   });
 
   it("exactly one source", async () => {
-    expect(((await err(choosePassword({ password: "twelve-chars", "generate-password": true }, true))) as UpError).message).toMatch(/only one of/);
-    expect(((await err(choosePassword({ password: "twelve-chars", "password-env": "X" }, true))) as UpError).message).toMatch(/only one of/);
+    expect(((await err(choosePassword("backup export", { password: "twelve-chars", "password-stdin": true }))) as UpError).message).toMatch(/only one of/);
+    expect(((await err(choosePassword("backup import", { password: "twelve-chars", "password-env": "X" }))) as UpError).message).toMatch(/only one of/);
   });
 });
 

@@ -5,7 +5,7 @@
 // plus the stdio MCP server. Requires `npm run build` first.
 import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { concat, encodeAbiParameters, encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -17,11 +17,30 @@ const VERSION = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).ver
 
 let h: Harness;
 let home: string;
-const key = generatePrivateKey();
-const controller = privateKeyToAccount(key).address;
+// the release bundle has no in-memory test store (WP4 F6): the agent's key is a protected file in this test's own
+// temporary UP_HOME, created by init and funded afterwards
+let controller: Address;
 let env: NodeJS.ProcessEnv;
 
-async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<{ ok: boolean; data: any; error?: any; raw: string; code: number | null }> {
+type UpOut = { ok: boolean; data: any; error?: any; raw: string; code: number | null };
+
+/**
+ * Runs `up`. `--approval "<words>"` stands for "the human approves this": the command runs first without it, the
+ * refusal's one-time code (details.approval.reply) is what the human types, and the command runs again with it,
+ * in a new process each time (2.0.0: refuse → code → pass, across processes).
+ */
+async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
+  const i = args.indexOf("--approval");
+  if (i < 0 || /^\s*([A-Z]+\s+)?[2-9A-HJKMNP-TV-Z]{3}-?[2-9A-HJKMNP-TV-Z]{3}\s*$/i.test(args[i + 1] ?? "")) return upOnce(args, extraEnv);
+  // the agent's own --yes covers what is inside the limits; above them the refusal carries the code
+  const without = [...args.slice(0, i), ...args.slice(i + 2), ...(args.includes("--yes") ? [] : ["--yes"])];
+  const first = await upOnce(without, extraEnv);
+  const reply = first.error?.details?.approval?.reply;
+  if (first.ok || !reply) return first;
+  return upOnce([...without, "--approval", reply], extraEnv);
+}
+
+async function upOnce(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
   // async spawn: the local chain's RPC server lives in this process and must keep serving
   const child = spawn(process.execPath, [join(scripts, "up.mjs"), ...args, "--json"], { env: { ...env, ...extraEnv } });
   let stdout = "";
@@ -43,8 +62,8 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     expect(existsSync(join(scripts, "up.mjs")), "run npm run build first").toBe(true);
     h = await getHarness();
     home = h.newHome();
-    env = { ...process.env, UP_HOME: home, UP_TEST_EPHEMERAL_KEY: key, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
-    await h.fund(controller, 10n ** 20n);
+    env = { ...process.env, UP_HOME: home, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
+    delete env.UP_TEST_EPHEMERAL_KEY;
   });
 
   let profile: Address;
@@ -57,11 +76,21 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
   it("doctor + init create the controller without revealing the key", async () => {
     const d = await up(["doctor", "--offline"]);
     expect(d.data.checks.find((c: any) => c.name === "node").ok).toBe(true);
-    const init = await up(["init", "--backend", "memory"]);
+    // the shipped bundle has no memory store
+    const memory = await up(["init", "--backend", "memory"]);
+    expect(memory.ok).toBe(false);
+    for (const f of readdirSync(scripts, { recursive: true, encoding: "utf8" }).filter((n) => n.endsWith(".mjs"))) expect(readFileSync(join(scripts, f), "utf8"), f).not.toContain("UP_TEST_EPHEMERAL_KEY");
+    // a store other than auto is the human's choice: refused with a KEYSTORE code, then created with it
+    const init = await up(["init", "--backend", "protected-file", "--approval", "keep my key in a private file"]);
     expect(init.ok, init.raw).toBe(true);
-    expect(init.data.address).toBe(controller);
-    expect(init.raw.toLowerCase()).not.toContain(key.slice(2).toLowerCase());
+    controller = init.data.address;
+    const keyFile = readdirSync(join(home, "keys")).find((f) => f.toLowerCase().startsWith(controller.toLowerCase().slice(2)) || f.toLowerCase().includes(controller.toLowerCase()));
+    expect(keyFile, readdirSync(join(home, "keys")).join(", ")).toBeTruthy();
+    const secret = readFileSync(join(home, "keys", keyFile!), "utf8").trim().replace(/^0x/, "").toLowerCase();
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(init.raw.toLowerCase()).not.toContain(secret);
     expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
+    await h.fund(controller, 10n ** 20n);
   });
 
   it("J1: precompute candidates, show them with identicon + QR, deploy the chosen one at the precomputed address", async () => {
@@ -84,6 +113,49 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     const info = await up(["account", "info", "--profile", profile]);
     expect(info.ok, info.raw).toBe(true);
     expect(JSON.stringify(info.data).toLowerCase()).toContain(controller.toLowerCase());
+  });
+
+  it("2.0.0 approval codes across processes: words are refused, the refusal carries a code, the code passes once", async () => {
+    await h.fund(profile, 10n ** 19n);
+    const recipient = privateKeyToAccount(generatePrivateKey()).address;
+    const args = ["exec", "send", "--profile", profile, "--to", recipient, "--value", "7", "--via", "km"];
+    const words = await upOnce([...args, "--approval", "yes, the human confirmed this"]);
+    expect(words.error).toMatchObject({ code: "APPROVAL_CODE_REQUIRED" });
+    const preview = await upOnce([...args, "--dry-run"]);
+    expect(preview.ok, preview.raw).toBe(true);
+    expect(preview.data.approval).toMatchObject({ kind: "action", code: expect.stringMatching(/^[2-9A-Z]{3}-[2-9A-Z]{3}$/), say: expect.stringContaining(preview.data.approval.code) });
+    const other = await upOnce(["exec", "send", "--profile", profile, "--to", recipient, "--value", "8", "--via", "km", "--approval", preview.data.approval.reply]);
+    expect(other.error).toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const paid = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(paid.ok, paid.raw).toBe(true);
+    const again = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(again.error).toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+    expect(BigInt(await h.request("eth_getBalance", [recipient, "latest"]))).toBe(7n);
+    const audit = readFileSync(join(home, "audit.log"), "utf8");
+    expect(audit).toContain('"decision":"code"');
+    expect(audit).not.toContain(preview.data.approval.code);
+  });
+
+  it("2.0.0 EXPORT across processes: the generated password appears once in the confirmation, never in the result; the file opens with it", async () => {
+    const asked = await upOnce(["backup", "export", "--bot-name", "E2E"]);
+    expect(asked.ok).toBe(false);
+    expect(asked.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" }, handling: { request: { allowed: ["direct-chat-with-owner"] } } } });
+    expect(asked.error.details.confirmation.passwordMode).toMatch(/generated now/); // as printed: not "[redacted]"
+    expect(asked.raw).not.toContain("[redacted]");
+    const pw = /The backup password will be (\S+) \(write it down/.exec(asked.error.details.approval.say)?.[1];
+    expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
+    // a new process, as when the human replies: the code alone carries the password to the export
+    const made = await upOnce(["backup", "export", "--bot-name", "E2E", "--approval", asked.error.details.approval.reply]);
+    expect(made.ok, made.raw).toBe(true);
+    expect(made.raw).not.toContain(pw!);
+    expect(made.data).toMatchObject({ passwordSource: "generated", encrypted: true });
+    expect(made.data).not.toHaveProperty("password");
+    // the removed parameters answer BAD_ARGS with a hint; --password is never a process argument
+    expect((await upOnce(["backup", "export", "--mode", "unencrypted"])).error).toMatchObject({ code: "BAD_ARGS", details: { removed: "mode=unencrypted" } });
+    expect((await upOnce(["backup", "export", "--password", "Abcdef-1!"])).error).toMatchObject({ code: "BAD_ARGS" });
+    const verified = await upOnce(["backup", "verify", made.data.path, "--password-env", "UP_E2E_PW"], { UP_E2E_PW: pw });
+    expect(verified.ok, verified.raw).toBe(true);
+    expect(verified.data.keys.map((k: any) => k.address)).toContain(controller);
   });
 
   it("acts as the profile: native transfer via km and lsp0; target sees the profile as msg.sender", async () => {

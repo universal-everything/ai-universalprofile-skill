@@ -31,6 +31,7 @@ import { canonicalSignature, humanSignature, isReadOnly, selectorOf, selectorOfS
 import { detectStandards } from "./detect.ts";
 import { lsp17Extensions, resolveProxy, WELL_KNOWN_EXTENSION_SELECTORS } from "./proxy.ts";
 import { ethCall, getCode } from "./read.ts";
+import { humanRequired } from "../core/context.ts";
 import { enforceTrustPolicy, EXEC_PARAMS, parseNativeValue, resolveCall, runAsProfile } from "./contract.ts";
 import { getProtocol, listIndexers, listProtocols, protocolsMeta, verifyProtocol } from "./protocols.ts";
 
@@ -543,8 +544,8 @@ defineVerb({
       symbol = ctx.registry.chain(chainId).nativeSymbol;
     } catch {}
     const description = `${target}.${call.encoded.description}${value > 0n ? ` with ${value} wei (${symbol})` : ""} [ABI ${call.trust} via ${call.source}${policy.requiresApproval ? "; human approval required" : ""}]`;
-    const outcome = await runAsProfile(ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call.encoded.data }], description }, a);
-    const warnings = [...call.warnings, ...(outcome.warnings ?? []), ...(policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs --approval: ${policy.reason}`] : [])];
+    const outcome = await runAsProfile(policy.requiresApproval ? humanRequired(ctx, `ABI not trusted for this call: ${policy.reason}`) : ctx, { chainId, profile, calls: [{ operation: 0, to: target, value, data: call.encoded.data }], description }, a);
+    const warnings = [...call.warnings, ...(outcome.warnings ?? []), ...(policy.requiresApproval && ctx.flags.dryRun ? [`a real run needs the human's code: ${policy.reason}`] : [])];
     return {
       data: {
         chainId,

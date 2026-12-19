@@ -3,10 +3,10 @@
 // Never store key material here except through a signer backend that encrypts
 // it or the owner-approved protected-file backend.
 import { appendFile, copyFile, link, mkdir, open, readFile, rename, rm, writeFile, chmod, stat, lstat, realpath } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { UpError } from "./errors.ts";
 
 export function upHome(): string {
@@ -209,3 +209,37 @@ export const paths = {
   backups: (home: string) => join(home, "backups"),
   audit: (home: string) => join(home, "audit.log"),
 };
+
+/**
+ * WP4 F7: a short hash of the real path of a state folder (never the path itself). A folder that does not exist yet
+ * (or no longer does) is hashed through the real path of its deepest existing parent, so `./x`, `x/` and a symlinked
+ * parent hash alike; realpath.native also settles letter case on macOS and Windows.
+ */
+export function homeBinding(home: string): string {
+  let dir = resolve(home);
+  let tail = "";
+  let real = dir;
+  for (;;) {
+    try {
+      real = join(realpathSync.native(dir), tail);
+      break;
+    } catch {}
+    const up = dirname(dir);
+    if (up === dir) break;
+    tail = join(basename(dir), tail);
+    dir = up;
+  }
+  return createHash("sha256").update(`up-home\0${real}`).digest("hex").slice(0, 16);
+}
+
+/** The binding a 2.0 key carries next to (never inside) its payload: keychain comment, keyring attribute, DPAPI entropy. */
+export function bindingTag(home: string): string {
+  return `up-home:${homeBinding(home)}`;
+}
+
+/** A key bound to another state folder is never used from this one (F7). */
+export function boundElsewhere(id: string, home: string): UpError {
+  return new UpError("KEY_BOUND_ELSEWHERE", `the key ${id} is bound to another state folder, not to ${home}; it is not used from here`, {
+    hint: "use the folder it was made in (UP_HOME); if this folder is its new home, the human approves: up key rebind (KEYSTORE code)",
+  });
+}

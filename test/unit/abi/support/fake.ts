@@ -125,7 +125,7 @@ export function fakeCtx(rpc: RpcManager, cfg: Partial<UpConfig> = {}, home = tmp
     signer: async () => {
       throw new Error("no signer in unit tests");
     },
-    consent: async () => {},
+    consent: async () => ({ via: "policy" as const, kind: "action" as const, digest: "" }),
     // same contract as src/core/context.ts: explicit arg → registry; else default; else BAD_ARGS
     chainId: (arg) => {
       if (arg !== undefined && arg !== "") return registry.chain(arg).chainId;

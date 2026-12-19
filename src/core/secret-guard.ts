@@ -26,6 +26,31 @@ export function registerSecret(secret: string | undefined | null): void {
   for (const f of forms(secret)) if (!secrets.includes(f)) secrets.push(f);
 }
 
+const afterOutput: string[] = [];
+
+/**
+ * A secret that one response must carry (the confirmation-generated backup password in `approval.say`) and no
+ * later output may: registered with the guard only after that response is written (flushAfterOutput).
+ */
+export function registerSecretAfterOutput(secret: string): void {
+  afterOutput.push(secret);
+}
+
+/**
+ * Called by the CLI and the MCP server right after a response is written: registers the waiting secrets that
+ * response carried (all of them when `written` is not given).
+ */
+export function flushAfterOutput(written?: string): void {
+  const text = written?.toLowerCase();
+  for (let i = afterOutput.length - 1; i >= 0; i--) {
+    const s = afterOutput[i];
+    if (text === undefined || text.includes(s.toLowerCase()) || text.includes(JSON.stringify(s).slice(1, -1).toLowerCase())) {
+      afterOutput.splice(i, 1);
+      registerSecret(s);
+    }
+  }
+}
+
 /** True when `text` contains a registered secret (case-insensitive). */
 export function containsSecret(text: string): boolean {
   if (!secrets.length || !text) return false;

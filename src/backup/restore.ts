@@ -48,7 +48,7 @@ export async function openBackup(text: string, password: string | undefined): Pr
   let seedPhraseEntries = 0;
   let decryption: OpenedBackup["decryption"];
   if (s.kind === "encrypted") {
-    if (!password) throw new UpError("BAD_ARGS", "this backup is password protected: its password is needed", { hint: "ask the human for the password and pass it with --password (or --password-env / --password-stdin)", details: { passwordHint: s.hint ?? null } });
+    if (!password) throw new UpError("BAD_ARGS", "this backup is password protected: its password is needed", { hint: "ask the human for the file's password in your direct chat; pass it with --password-stdin or --password-env (CLI) or password (MCP)", details: { passwordHint: s.hint ?? null } });
     const opened = await decryptSecrets(s.data, password, s.iterations);
     keys = opened.keys;
     seedPhraseEntries = opened.seedPhraseEntries;

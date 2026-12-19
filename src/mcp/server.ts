@@ -13,7 +13,9 @@ import { asUpError, UpError } from "../core/errors.ts";
 import { redact, replacer } from "../core/json.ts";
 import { skillDir } from "../core/assets.ts";
 import { VERSION } from "../version.ts";
-import { WITHHELD_MESSAGE, containsSecret } from "../core/secret-guard.ts";
+import { WITHHELD_MESSAGE, containsSecret, flushAfterOutput } from "../core/secret-guard.ts";
+import { nodeFloorProblem } from "../core/node-floor.ts";
+import { withIssuedApprovals } from "../core/output.ts";
 import { safeEcho } from "../core/safe-text.ts";
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -28,12 +30,22 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
 }
 /** Request ids cancelled by the client (notifications/cancelled) before their tool started. */
 const cancelled = new Set<string | number>();
+/** Messages being handled whose response is not written yet (a failed call flushes all pending passwords only when it is the only one). */
+let inFlight = 0;
 
 function send(msg: unknown) {
   const line = JSON.stringify(msg, replacer);
   // Never send key material to the client (the AI provider): replace the whole result.
   const id = (msg as { id?: unknown })?.id;
-  process.stdout.write((containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line) + "\n");
+  const out = containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line;
+  process.stdout.write(out + "\n");
+  // a confirmation-generated password went out in this one response (approval.say): no later output may carry it.
+  // Only the passwords this line carried are registered now; a concurrent response's own stays pending until it is written.
+  flushAfterOutput(out);
+  // a failed call: a password its code generated but this response did not carry is registered now, so no later
+  // response of this long-running server can carry it; not while another call's response (its own password) is pending
+  const m = msg as { error?: unknown; result?: { isError?: unknown } };
+  if ((m?.error || m?.result?.isError === true) && inFlight <= 1) flushAfterOutput();
 }
 
 function referenceFiles(): { uri: string; name: string; path: string }[] {
@@ -60,6 +72,8 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
   try {
     switch (method) {
       case "initialize": {
+        const floor = nodeFloorProblem();
+        if (floor) return fail(-32603, floor);
         const requested = params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
         return ok({
@@ -91,16 +105,20 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
         const v = verbFromToolName(params?.name);
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
         try {
+          // free text never approves anything (2.0.0): refused before the arguments are read or the tool runs, on every tool
+          if (params?.arguments?.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
-            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, approval: args.approval, chain: args.chain, profile: args.profile } });
+            // the approval value is handed unread to the decision (src/core/approval.ts)
+            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
             await preloadConfig(ctx);
-            return v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
+            const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
               // re-read the config inside the lock: another command may have switched keys meanwhile
               await ctx.refreshConfig?.();
               return v.run(ctx, args);
-            });
+            }));
+            return withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
           };
           const r = v.risk === "local" || v.risk === "read" ? await execute() : await serialised(execute);
           const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });
@@ -131,6 +149,10 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
 }
 
 export async function runMcpServer(): Promise<void> {
+  // The host box (WP3) is the human's switch in the host's own MCP server configuration, read once here at start:
+  // no verb, config.json key or tool argument can turn it on. Kind action only; session D adds the provider.
+  const approval = await import("../core/approval.ts");
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true);
   process.env.UP_MCP_SERVER = "1"; // standard input carries the protocol: verbs must not read it (backup --password-stdin)
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set<Promise<void>>();
@@ -147,8 +169,13 @@ export async function runMcpServer(): Promise<void> {
     const p = (async () => {
       const batch = Array.isArray(msg) ? msg : [msg];
       for (const m of batch) {
-        const res = await handleMcpMessage(m);
-        if (res) send(res);
+        inFlight++;
+        try {
+          const res = await handleMcpMessage(m);
+          if (res) send(res);
+        } finally {
+          inFlight--;
+        }
       }
     })();
     pending.add(p);

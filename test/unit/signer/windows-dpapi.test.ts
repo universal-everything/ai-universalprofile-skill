@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { recoverMessageAddress } from "viem";
 import { PS_CANARY, PS_PROTECT, PS_UNPROTECT, WindowsDpapiBackend, parsePsOutput, powershellArgs, wslAutomountRoot } from "../../../src/signer/windows-dpapi.ts";
 import { catchErr, enoent, env, errorText, fakeRun, out, tempHome } from "./helpers.ts";
+import { bindingTag } from "../../../src/core/home.ts";
+import { keyBinding, rebindKey } from "../../../src/signer/binding-run.ts";
 
-/** Fake powershell.exe: "DPAPI" = base64("DP:" + plaintext). */
+/** Fake powershell.exe: line 1 of stdin is the entropy; "DPAPI" = base64("DP:" + entropy + "|" + plaintext), and
+ * unprotect needs the same entropy (as DPAPI does). */
 function fakePs(opts: { fail?: string; noise?: boolean } = {}) {
   return fakeRun((_cmd, args, input) => {
     expect(args.slice(0, 4)).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
@@ -12,11 +16,12 @@ function fakePs(opts: { fail?: string; noise?: boolean } = {}) {
     const script = args[4];
     if (opts.fail) return { code: 3, stderr: opts.fail };
     const prefix = opts.noise ? "﻿#< CLIXML\r\n" : "";
-    if (script === PS_PROTECT) return { stdout: out(`${prefix}UPOK:${Buffer.from("DP:" + input.trim()).toString("base64")}\r\n`) };
+    const [entropy, data] = [input.slice(0, input.indexOf("\n")).trim(), input.slice(input.indexOf("\n") + 1).trim()];
+    if (script === PS_PROTECT) return { stdout: out(`${prefix}UPOK:${Buffer.from(`DP:${entropy}|${data}`).toString("base64")}\r\n`) };
     if (script === PS_UNPROTECT) {
-      const plain = Buffer.from(input.trim(), "base64").toString("utf8");
-      if (!plain.startsWith("DP:")) return { code: 3, stderr: "UPERR:System.Security.Cryptography.CryptographicException:80090005" };
-      return { stdout: out(`${prefix}UPOK:${plain.slice(3)}\r\n`) };
+      const plain = Buffer.from(data, "base64").toString("utf8");
+      if (!plain.startsWith(`DP:${entropy}|`)) return { code: 3, stderr: "UPERR:System.Security.Cryptography.CryptographicException:80090005" };
+      return { stdout: out(`${prefix}UPOK:${plain.slice(4 + entropy.length)}\r\n`) };
     }
     if (script === PS_CANARY) return { stdout: out(`UPOK:${input.trim()}`) };
     return { code: 1, stderr: "unexpected script" };
@@ -51,14 +56,15 @@ for (const mode of ["windows", "wsl"] as const) {
   describe(`${mode === "windows" ? "windows-dpapi" : "wsl-dpapi"} (mocked powershell)`, () => {
     const platform = mode === "windows" ? "win32" : "linux";
     const make = (run: ReturnType<typeof fakeRun>, exists: (p: string) => boolean = () => true, wslConf: string | null = null) =>
-      new WindowsDpapiBackend(mode, { run, platform, env: async () => env({ wsl: mode === "wsl" }), exists, dir: () => join(home.dir, "keys"), readFile: () => wslConf });
+      new WindowsDpapiBackend(mode, { run, platform, env: async () => env({ wsl: mode === "wsl" }), exists, dir: () => join(home.dir, "keys"), readFile: () => wslConf, home: () => home.dir });
 
     it("protects via stdin (never argv/script), stores the blob, unprotects and signs", async () => {
       const run = fakePs({ noise: true });
       const b = make(run);
       const address = await b.create();
       const protect = run.calls.find((c) => c.args[4] === PS_PROTECT)!;
-      const key = protect.input;
+      const key = protect.input.split("\n")[1];
+      expect(protect.input.split("\n")[0]).toBe(bindingTag(home.dir)); // the entropy (F7), never the key, comes first
       expect(key).toMatch(/^0x[0-9a-f]{64}$/);
       for (const c of run.calls) expect(c.args.join(" ")).not.toContain(key.slice(2));
       const signer = await b.load(address);
@@ -67,6 +73,52 @@ for (const mode of ["windows", "wsl"] as const) {
       expect(await b.has(address)).toBe(true);
       await b.remove(address);
       expect(await b.has(address)).toBe(false);
+    });
+
+    it("F7: the blob is protected with this folder's entropy; a copy in another UP_HOME is refused without decrypting; key rebind moves it", async () => {
+      const { mkdtempSync, mkdirSync, copyFileSync, readFileSync, readdirSync, writeFileSync } = await import("node:fs");
+      const { tmpdir } = await import("node:os");
+      const run = fakePs();
+      const a = make(run);
+      const address = await a.create();
+      const id = address.toLowerCase();
+      const file = join(home.dir, "keys", `${id}.dpapi`);
+      expect(readFileSync(file, "utf8").split("\n")[0]).toBe(bindingTag(home.dir));
+      expect(await keyBinding(a, id)).toBe("bound");
+      const other = mkdtempSync(join(tmpdir(), "up-f7-dpapi-"));
+      mkdirSync(join(other, "keys"));
+      copyFileSync(file, join(other, "keys", `${id}.dpapi`));
+      const b = new WindowsDpapiBackend(mode, { run, platform, env: async () => env({ wsl: mode === "wsl" }), exists: () => true, dir: () => join(other, "keys"), readFile: () => null, home: () => other });
+      const before = run.calls.length;
+      expect((await catchErr(b.load(address))).code).toBe("KEY_BOUND_ELSEWHERE");
+      expect(run.calls.length).toBe(before); // refused from the file's first line, nothing decrypted
+      expect(await keyBinding(b, id)).toBe("elsewhere");
+      // editing the first line does not help: DPAPI needs the entropy the blob was made with
+      const [, blob] = readFileSync(join(other, "keys", `${id}.dpapi`), "utf8").trim().split("\n");
+      writeFileSync(join(other, "keys", `${id}.dpapi`), `${bindingTag(other)}\n${blob}\n`);
+      expect((await catchErr(b.load(address))).code).toBe("SIGNER_LOCKED");
+      writeFileSync(join(other, "keys", `${id}.dpapi`), `${blob}\n`);
+      expect((await catchErr(b.load(address))).code).toBe("SIGNER_LOCKED");
+      copyFileSync(file, join(other, "keys", `${id}.dpapi`));
+      const key = await a.exportPrivateKey(address);
+      expect(await rebindKey(b, id)).toEqual({ from: "elsewhere" });
+      expect(await b.exportPrivateKey(address)).toBe(key);
+      expect(readdirSync(join(other, "keys")).some((f) => f.endsWith(".bak"))).toBe(true);
+    });
+
+    it("F7: a 1.x blob (one line, no entropy) still loads, unbound, until key rebind binds it", async () => {
+      const { mkdirSync, writeFileSync, readFileSync } = await import("node:fs");
+      const { addressOf } = await import("../../../src/signer/local-signer.ts");
+      const key = `0x${"11".repeat(32)}`;
+      const id = addressOf(key as any).toLowerCase();
+      mkdirSync(join(home.dir, "keys"), { recursive: true });
+      writeFileSync(join(home.dir, "keys", `${id}.dpapi`), `${Buffer.from(`DP:|${key}`).toString("base64")}\n`);
+      const b = make(fakePs());
+      expect(await keyBinding(b, id)).toBe("unbound");
+      expect(await b.exportPrivateKey(id as any)).toBe(key);
+      expect(await rebindKey(b, id)).toEqual({ from: "unbound" });
+      expect(readFileSync(join(home.dir, "keys", `${id}.dpapi`), "utf8").split("\n")[0]).toBe(bindingTag(home.dir));
+      expect(await b.exportPrivateKey(id as any)).toBe(key);
     });
 
     it("uses an absolute Windows PowerShell path, never $PATH", async () => {
@@ -80,6 +132,8 @@ for (const mode of ["windows", "wsl"] as const) {
         expect(none.powershellPath()).toBe(null);
         expect((await none.probe()).available).toBe(false);
         expect((await catchErr(none.create())).code).toBe("SIGNER_BACKEND_UNAVAILABLE");
+        // the helper is checked before any folder is made
+        expect(existsSync(join(home.dir, "keys"))).toBe(false);
       }
     });
 

@@ -18,6 +18,7 @@ import { decodeDeployment, hasDefinedPermission, permissionMismatch } from "../.
 import { parseBackup } from "../../../src/backup/lsp30-format.ts";
 import { analyseAccounts, openBackup, writeProfileRecords } from "../../../src/backup/restore.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { renderResult } from "../../../src/core/output.ts";
@@ -28,7 +29,7 @@ import { coerceArgs, getVerb } from "../../../src/core/verbs.ts";
 import { DATA_KEYS } from "../../../src/lsp/constants.ts";
 import { getBackend, setBackendsForTests } from "../../../src/signer/index.ts";
 import { resetMemoryBackend } from "../../../src/signer/memory.ts";
-import { editedDeployment, fakeManifest, seedHome } from "../../support/backup-fixtures.ts";
+import { editedDeployment, fakeManifest, seedHome, legacyPlainExport } from "../../support/backup-fixtures.ts";
 
 const A0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as Hex; // public Anvil keys
 const A1 = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as Hex;
@@ -43,10 +44,13 @@ let ma: ReturnType<typeof fakeManifest>;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string; dryRun?: boolean } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const fail = async (p: Promise<unknown>) => ((await p.then(() => undefined, (e) => e)) as UpError);
 const leaks = (v: unknown): boolean => {
@@ -109,19 +113,37 @@ describe("decodedPermissions property names (finding 1)", () => {
     expect(leaks(i)).toBe(false);
     expect(leaks(renderResult("backup inspect", i, true))).toBe(false);
     expect(i.data.issues.some((x: any) => x.code === "decoded-permissions" && /4 unrecognised permission names \(not shown\)/.test(x.message))).toBe(true);
-    const v = await run("backup verify", { path: file, password: r.data.password });
+    const v = await run("backup verify", { path: file, password: r.password });
     expect(leaks(v)).toBe(false);
     clearSecretsForTests();
     const h = fresh();
-    const imp = await run("backup import", { path: file, password: r.data.password, offline: true, "all-keys": true }, OFFLINE, h);
+    const imp = await run("backup import", { path: file, password: r.password, offline: true, "all-keys": true }, OFFLINE, h);
     expect(imp.data.restored).toBe(true);
     expect(leaks(imp)).toBe(false);
     expect(leaks(renderResult("backup import", imp, true))).toBe(false);
     scanHome(h);
   });
 
+  it("D8 HIGH-1 guard: a KEYSTORE code for one backup file never imports a changed file at the same path", async () => {
+    const { previewThenApprove } = await import("../../support/context.ts");
+    const r = await run("backup export", {}, { approval: APPROVAL });
+    const original = readFileSync(r.data.path, "utf8");
+    const file = writeTemp("swap.json", JSON.parse(original));
+    const password = r.password;
+    clearSecretsForTests();
+    const h = fresh();
+    // the same keys and profiles, other bytes (another SHA-256): the code previewed for the first file does not pass
+    const swapped = previewThenApprove(h, undefined, "backup import", { path: file, password, offline: true, "all-keys": true }, {}, { between: () => writeFileSync(file, JSON.stringify(JSON.parse(original), undefined, 4)) });
+    await expect(swapped).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    // unchanged, the preview's code restores it
+    clearSecretsForTests();
+    const ok = await previewThenApprove(fresh(), undefined, "backup import", { path: file, password, offline: true, "all-keys": true });
+    expect(ok.offer.kind).toBe("KEYSTORE");
+    expect((ok.result.data as any).restored).toBe(true);
+  });
+
   it("a plain-text file: the keys are loaded, and still no name reaches any output", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const file = writeTemp("crafted-plain.json", crafted(JSON.parse(readFileSync(r.data.path, "utf8"))));
     clearSecretsForTests();
     const i = await run("backup inspect", { path: file });
@@ -155,7 +177,7 @@ describe("a deployment needs a DEFINED permission bit to prove anything (finding
 describe("a profile record is checked as a whole before it is stored (finding 2)", () => {
   /** The analysis of the unencrypted file's profile; opening the file registers both keys. */
   async function analysisOfPlainFile() {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const opened = await openBackup(readFileSync(r.data.path, "utf8"), undefined);
     const x = analyseAccounts(opened, new Set())[0];
     return { x, manifest: x.items[0].manifest! };
@@ -173,7 +195,7 @@ describe("a profile record is checked as a whole before it is stored (finding 2)
       else if (field === "dataValues") bad.plan.dataValues = [...bad.plan.dataValues, `0x${key}`];
       else if (field === "salt") bad.salt = `0x${key}`;
       else bad.label = `my ${key}`;
-      const ctx = createContext({ home: h, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
+      const ctx = createTestContext({ home: h, flags: { json: true, dryRun: false, yes: false, approval: undefined } });
       const e = await fail(writeProfileRecords(ctx, [{ analysis: x, manifest: bad }], info));
       if (field === "deployCalldata") {
         // calldata that was extended no longer re-derives the profile: such a manifest is never stored at all
@@ -189,7 +211,7 @@ describe("a profile record is checked as a whole before it is stored (finding 2)
   }
 
   it("the same through the verb: a file whose LSP3 data value holds a loaded key is rejected before anything is restored", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const f = JSON.parse(readFileSync(r.data.path, "utf8"));
     const e = editedDeployment(ma, (k, v) => [[...k, DATA_KEYS.LSP3Profile as Hex], [...v, `0x${A0.slice(2)}` as Hex]]);
     f.LSP23CrossChainDeployment[0].deploymentCalldata = e.calldata;
@@ -286,7 +308,7 @@ describe("the freshness fingerprint covers networks and controllers (finding 9)"
   it("a retained network or controller changes the fingerprint and an older backup stops being current", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
     expect((await run("backup list")).data.current).toBe(true);
-    const before = fingerprints(await collectState(createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } })));
+    const before = fingerprints(await collectState(createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } })));
 
     // a network kept from an import
     await updateProfileRecord(home, ma.profile, () => ({ imported: { chains: [{ chainId: 8453, provenance: "imported, unverified", controllers: [] }] } }));
@@ -296,7 +318,7 @@ describe("the freshness fingerprint covers networks and controllers (finding 9)"
 
     // a controller kept for a network
     await updateProfileRecord(home, ma.profile, () => ({ imported: { chains: [{ chainId: 42, provenance: "imported, unverified", controllers: [addr(A1)] }] } }));
-    const state = await collectState(createContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } }));
+    const state = await collectState(createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: undefined } }));
     const fp = fingerprints(state);
     expect(fp.full).not.toBe(before.full);
     expect(fp.profiles).not.toBe(before.profiles);

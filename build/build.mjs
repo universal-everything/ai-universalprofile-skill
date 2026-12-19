@@ -143,9 +143,14 @@ const LAZY = [
   { entry: "src/lsp/authorize-run.ts", file: "authorize.mjs", what: "authorization-link verbs" },
   { entry: "src/tokens/run.ts", file: "tokens.mjs", what: "token transfer planning and holdings discovery" },
   { entry: "src/x402/run.ts", file: "x402.mjs", what: "x402 payments" },
+  { entry: "src/core/approval.ts", file: "approval.mjs", what: "approval codes" },
+  { entry: "src/verbs/autonomy-run.ts", file: "autonomy.mjs", what: "policy v2, autonomy levels and presets" },
+  { entry: "src/lsp/sign-run.ts", file: "sign.mjs", what: "message and typed-data signing" },
 ];
 const srcDir = join(root, "src") + sep;
-const defines = { __UP_VERSION__: JSON.stringify(pkg.version), __UP_SOURCE__: JSON.stringify(STAMP) };
+// __UP_TEST_KEYS__ false: the shipped bundles have no in-memory test key store and never read UP_TEST_EPHEMERAL_KEY
+// (src/signer/test-keys.ts; checked after the build, step 3)
+const defines = { __UP_VERSION__: JSON.stringify(pkg.version), __UP_SOURCE__: JSON.stringify(STAMP), __UP_TEST_KEYS__: "false" };
 const relOf = (path) => relative(root, path).split(sep).join("/");
 const srcInputs = (r) => Object.keys(r.metafile.inputs).map((k) => k.split("\\").join("/")).filter((f) => f.startsWith("src/"));
 const lazyByPath = new Map(LAZY.map((c) => [join(root, ...c.entry.split("/")), c]));
@@ -251,6 +256,11 @@ for (const f of walk(outDir)) {
   manifest[relPath] = { bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex") };
   if (buf.length > LIMIT) {
     console.error(`✗ ${relPath} is ${buf.length} bytes (> 1 MiB limit)`);
+    failed = true;
+  }
+  // release bundles carry no test key store (WP4 F6): neither the variable nor the memory backend
+  if (/UP_TEST_EPHEMERAL_KEY|class MemoryBackend/.test(buf.toString("utf8"))) {
+    console.error(`✗ ${relPath} contains the test key store (UP_TEST_EPHEMERAL_KEY / MemoryBackend); see src/signer/test-keys.ts`);
     failed = true;
   }
 }

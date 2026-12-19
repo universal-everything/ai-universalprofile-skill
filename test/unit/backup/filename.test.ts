@@ -9,6 +9,7 @@ import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { agentLabel, defaultBackupPath, sanitizeAgentLabel } from "../../../src/backup/store.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { clearSecretsForTests, assertNotKeyMaterialPath } from "../../../src/core/secret-guard.ts";
@@ -25,10 +26,13 @@ let home: string;
 
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const files = () => readdirSync(paths.backups(home)).filter((f) => f.endsWith(".json"));
 
@@ -72,7 +76,7 @@ describe("backup default file name: the generating agent's own display name", ()
   it("the same agent twice on one day gets -2, never an overwrite; every mode is prefixed", async () => {
     const first = await run("backup export", { "bot-name": "Alice" }, { approval: APPROVAL });
     const second = await run("backup export", { "bot-name": "Alice" }, { approval: APPROVAL });
-    const plain = await run("backup export", { "bot-name": "Alice", mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const plain = await run("backup export", { "bot-name": "Alice", password: "Second-file-1!" }, { approval: APPROVAL });
     const pub = await run("backup export", { "bot-name": "Alice", mode: "public" });
     expect([first, second, plain, pub].map((r) => basename(r.data.path))).toEqual([
       `Alice - universal-profiles-backup-${DAY}.json`,

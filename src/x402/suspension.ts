@@ -1,6 +1,6 @@
 // The local x402 suspension: once paid content showed the agent's own key or passphrase (AGENT_SECRET_IN_PAID_CONTENT),
 // the key is likely leaked, so x402 pay stops spending on this machine, on every chain and also with the human's
-// approval of a single payment. Only an approved `policy set` (always the human's words) lifts it, after the human has
+// approval of a single payment. Only an approved `policy set` (always the human's LIMIT code) lifts it, after the human has
 // replaced the key. The marker holds when, which chain, the seller's origin, the controller address and the nonce:
 // never a body, a URL path or query, or a secret. Its existence alone suspends (fail closed: unreadable still counts).
 import { readFile, rm } from "node:fs/promises";

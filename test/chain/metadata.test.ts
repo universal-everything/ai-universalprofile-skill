@@ -148,6 +148,21 @@ describe("profile metadata set", () => {
     expect(r.text).toMatch(/DRY RUN — nothing uploaded, signed or sent/);
     expect(ipfs.uploads).toHaveLength(0);
     expect(await h.request("eth_getTransactionCount", [signer.address, "latest"])).toBe(nonce);
+    // D8 HIGH-4: outside the limits, the preview itself issues the code (the consent comes before the dry-run return)
+    const { existsSync: ex, readFileSync: rd, writeFileSync: wr, rmSync } = await import("node:fs");
+    const { join: j } = await import("node:path");
+    const pf = j(home, "policy.json");
+    const before = ex(pf) ? rd(pf, "utf8") : undefined;
+    wr(pf, JSON.stringify({ chains: [] }));
+    try {
+      const pctx = testContext(home, signer, { dryRun: true, yes: false });
+      await run(pctx, "profile metadata set", inputs());
+      const offer = pctx.issuedApprovals!()[0];
+      expect(offer?.kind).toBe("action");
+    } finally {
+      if (before === undefined) rmSync(pf);
+      else wr(pf, before);
+    }
     expect(await lsp3Raw()).toBe("0x");
   });
 
@@ -488,6 +503,19 @@ describe("relay path (gasless for the agent)", () => {
       expect(BigInt(await h.request("eth_getBalance", [agent.address, "latest"]))).toBe(0n);
       expect(auditCount(actx.home)).toBe(1);
       expect(relayer.requests.some((x) => x.path === "POST /api/execute")).toBe(true);
+      // D8 HIGH-4: outside the limits, preview → code → real relayed write with --validity 1200: the code binds and
+      // names the window (1260 s: 1200 s ahead, 60 s back), and covers the relayed write, not a different window
+      const { writeFileSync: wr, rmSync } = await import("node:fs");
+      const { join: j } = await import("node:path");
+      wr(j(actx.home, "policy.json"), JSON.stringify({ chains: [] }));
+      try {
+        const { previewThenApprove } = await import("../support/context.ts");
+        const { offer, result } = await previewThenApprove(actx.home, agent, "profile metadata set", { profile: m.profile, name: "Relayed 2", validity: 1200 });
+        expect(offer.say).toContain("relay window 1260 s");
+        expect(result.data).toMatchObject({ path: "relay", status: "success" });
+      } finally {
+        rmSync(j(actx.home, "policy.json"));
+      }
     } finally {
       await relayer.close();
     }

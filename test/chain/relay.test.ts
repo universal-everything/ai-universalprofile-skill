@@ -55,12 +55,17 @@ describe("J2: join an existing profile", () => {
     expect(r.data.chains[0].otherControllers.map((c: any) => c.address)).toContain(human.address);
     expect(r.text).toMatch(/NOT AUTHORISED/);
     expect(r.text).toContain(agent.address);
-    expect(r.data.recommendation.preset).toBe("agent-operator");
+    // NEW-1: the default recommendation for a human's profile is the Ask me level (only what is ticked; no token-wide CALL)
+    expect(r.data.recommendation.preset).toBe("level ask-me");
+    expect(r.data.recommendation.allowedCalls.entries.every((c: any) => c.address.toLowerCase() === recA.toLowerCase())).toBe(true);
+    expect(r.data.recommendation.permissions.names).not.toContain("SIGN");
     expect((await actx.config()).defaultProfile).toBe(profile);
   });
 
   it("the human grants the recommended set (controller add from the human's side); join now reports AUTHORISED", async () => {
-    const rec = (await run(actx, "permissions recommend", { "allow-targets": [{ address: recA }] })).data;
+    // agent-operator stays available by name (with its worst case); this suite needs its SIGN and SETDATA
+    const rec = (await run(actx, "permissions recommend", { preset: "agent-operator", "allow-targets": [{ address: recA }] })).data;
+    expect(rec.notes.join(" ")).toMatch(/can move every token and NFT/);
     const g = await run(hctx, "controller add", { profile, address: agent.address, bits: rec.permissions.hex, "allowed-calls": rec.allowedCalls.entries });
     expect(g.data.verified.ok).toBe(true);
     const r = await run(actx, "profile join", { address: profile, alias: "boss" });
@@ -99,6 +104,31 @@ describe("relayer verbs and the relay path", () => {
     const req = relayer.requests.filter((x) => x.path === "POST /api/execute").at(-1)!;
     expect(req.body.chainId).toBe(h.chainId);
     expect(req.body.transaction.abi.slice(0, 10)).toBe("0x44c028fe");
+  });
+
+  it("2.0.0: the code a relay --dry-run preview issues passes the real relay call (validity bound as a duration), once", async () => {
+    const before = await bal(recA);
+    const preview = testContext(actx.home, agent, { dryRun: true, yes: false });
+    const dry = await run(preview, "exec relay", { to: recA, value: "777", data: "0x01020304" });
+    expect(dry.data.status).toBe("dry-run");
+    const offer = preview.issuedApprovals!()[0];
+    expect(offer).toMatchObject({ kind: "action" });
+    // a longer validity window is another action
+    await expect(run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304", validity: 3000 })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const r = await run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304" });
+    expect(r.data.status).toBe("success");
+    expect(await bal(recA)).toBe(before + 777n);
+    await expect(run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304" })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+  });
+
+  it("2.0.0 (WP2): a relay window above maxRelayValiditySeconds, unlimited, or starting in the future needs the human's code", async () => {
+    const yes = testContext(actx.home, agent, { yes: true });
+    const now = Math.floor(Date.now() / 1000);
+    for (const args of [{ validity: 7200 }, { validity: 0 }, { "valid-from": now + 365 * 86400, "valid-until": now + 365 * 86400 + 600 }]) {
+      const e = await run(yes, "exec relay", { to: recA, data: "0x01020304", ...args }).catch((x) => x);
+      expect(e.code, JSON.stringify(args)).toMatch(/POLICY_DENIED|CONSENT_REQUIRED/);
+      expect(e.details.approval.say, JSON.stringify(args)).toBeDefined();
+    }
   });
 
   it("exec send --via auto chooses relay (relayer covers the chain, quota > 0)", async () => {

@@ -1,3 +1,4 @@
+import { decideFor } from "../../support/context.ts";
 // One profile, many chains — config and context: which key signs on which chain, and which
 // address the profile has on which chain. Old configs (no chainControllers, no links) must
 // behave exactly as before.
@@ -8,6 +9,7 @@ import { join } from "node:path";
 import { getAddress } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { createContext } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { chainAddressesOf, profileAddressOn, readProfileRecord, updateProfileRecord, writeProfileRecord } from "../../../src/core/profile-record.ts";
 import { withLock } from "../../../src/core/lock.ts";
 import { ALWAYS_HUMAN_VERBS, DEFAULT_POLICY, requireConsent, savePolicy } from "../../../src/core/policy.ts";
@@ -90,11 +92,11 @@ describe("signer selection by chain (memory backend, real context)", () => {
 
   it("ctx.signer(): explicit chain, else the verb's chain (--chain / default chain), else the default key", async () => {
     const home = homeWith({ controller: { address: kD, backend: "memory", createdAt: "x" }, chainControllers: { "8453": { address: kC, backend: "memory", createdAt: "y" } }, defaultChain: 42 });
-    const ctx = createContext({ home, flags: { json: true, dryRun: false, yes: false } });
+    const ctx = createTestContext({ home, flags: { json: true, dryRun: false, yes: false } });
     expect((await ctx.signer(8453)).address).toBe(kC);
     expect((await ctx.signer(42)).address).toBe(kD);
     expect((await ctx.signer()).address).toBe(kD); // default chain 42 has no own key
-    const onBase = createContext({ home, flags: { json: true, dryRun: false, yes: false, chain: "base" } });
+    const onBase = createTestContext({ home, flags: { json: true, dryRun: false, yes: false, chain: "base" } });
     expect((await onBase.signer()).address).toBe(kC);
     expect(await controllerAddress(onBase)).toBe(kC);
     expect(await controllerAddress(onBase, 42)).toBe(kD);
@@ -119,7 +121,7 @@ describe("the profile's address per chain", () => {
   it("ctx.profile maps the identity per chain; identity() and resolveAddress() never do", async () => {
     const home = homeWith({ defaultProfile: ID, defaultChain: 42, aliases: { me: ID, friend: OTHER } });
     await writeProfileRecord(home, ID, { chainAddresses: { "8453": ON_BASE } });
-    const ctx = createContext({ home, flags: { json: true, dryRun: false, yes: false } });
+    const ctx = createTestContext({ home, flags: { json: true, dryRun: false, yes: false } });
     expect(await ctx.profile(undefined, 8453)).toBe(ON_BASE);
     expect(await ctx.profile(undefined, 42)).toBe(ID);
     expect(await ctx.profile()).toBe(ID); // the verb's chain is the default chain 42
@@ -130,17 +132,17 @@ describe("the profile's address per chain", () => {
     expect(await ctx.resolveAddress("me")).toBe(ID); // counterparties are never mapped
     expect(await ctx.resolveAddress("friend")).toBe(OTHER);
     await expect(ctx.resolveAddress("nobody")).rejects.toMatchObject({ code: "BAD_ARGS" });
-    const onBase = createContext({ home, flags: { json: true, dryRun: false, yes: false, chain: "base" } });
+    const onBase = createTestContext({ home, flags: { json: true, dryRun: false, yes: false, chain: "base" } });
     expect(await onBase.profile()).toBe(ON_BASE);
     expect(await onBase.profile(undefined, 42)).toBe(ID);
   });
 
   it("without links or a chain everything resolves exactly as before", async () => {
     const home = homeWith({ defaultProfile: ID });
-    const ctx = createContext({ home, flags: { json: true, dryRun: false, yes: false } });
+    const ctx = createTestContext({ home, flags: { json: true, dryRun: false, yes: false } });
     expect(await ctx.profile()).toBe(ID);
     expect(await ctx.profile(undefined, 8453)).toBe(ID);
-    const none = createContext({ home: homeWith({}), flags: { json: true, dryRun: false, yes: false } });
+    const none = createTestContext({ home: homeWith({}), flags: { json: true, dryRun: false, yes: false } });
     await expect(none.profile()).rejects.toMatchObject({ code: "BAD_ARGS", hint: "pass --profile <address> or set one: up config set default-profile <address>" });
   });
 });
@@ -204,9 +206,9 @@ describe("profile link always needs the human's own words", () => {
     const home = mkdtempSync(join(tmpdir(), "up-mc-"));
     await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true });
     const req = { verb: "profile link", risk: "admin" as const, chainId: 8453, summary: {} };
-    await expect(requireConsent(home, { json: true, dryRun: false, yes: true }, req)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-    await expect(requireConsent(home, { json: true, dryRun: false, yes: true }, { ...req, verb: "controller add" })).resolves.toBeUndefined(); // other admin verbs follow the policy
-    await expect(requireConsent(home, { json: true, dryRun: false, yes: false, approval: "yes, link it" }, req)).resolves.toBeUndefined();
+    await expect(decideFor(home, { json: true, dryRun: false, yes: true }, req)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    await expect(decideFor(home, { json: true, dryRun: false, yes: true }, { ...req, verb: "controller add" })).resolves.toMatchObject({ via: "policy" }); // other admin verbs follow the policy
+    await expect(decideFor(home, { json: true, dryRun: false, yes: false, approval: "yes, link it" }, req)).resolves.toMatchObject({ via: "code", kind: "CONFIG" });
     expect(ALWAYS_HUMAN_VERBS.has("profile link")).toBe(true);
   });
 });

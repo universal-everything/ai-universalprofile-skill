@@ -69,7 +69,7 @@ export function onboardingPaths(ctx: VerbContext, website: string | undefined = 
       subtitle: `One subscription gives gas on several networks: ${listWords(networks.map((n) => n.name))}. My account is ready on all of them right away. The relayer only pays the gas; it never controls your profile. This opens a separate website with its own terms.`,
       gas: "the Universal Relayer pays the gas (subscription)",
       journey: "J2-relayer",
-      next: ["up permissions recommend", "up display address <controller>", "up profile join <profileAddress> --approval \"<the human's words that gave you this profile>\""],
+      next: ["up permissions recommend", "up display address <controller>", "up profile join <profileAddress> --approval \"CONFIG <code from their reply>\""],
       networks,
       ...(website ? { url: website } : { todo: "The Universal Relayer website link is not published yet; say it is coming soon and offer the other options." }),
     },
@@ -83,7 +83,7 @@ export function onboardingPaths(ctx: VerbContext, website: string | undefined = 
       next: [
         "up permissions authorize-link --for <what the human wants you to do> [--profile <profileAddress>]",
         "up permissions check-grant --profile <profileAddress>",
-        "up profile join <profileAddress> --approval \"<the human's words that gave you this profile>\"",
+        "up profile join <profileAddress> --approval \"CONFIG <code from their reply>\"",
         "up permissions recommend --chain <id>",
       ],
     },

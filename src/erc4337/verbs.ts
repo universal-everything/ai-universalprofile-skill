@@ -202,7 +202,7 @@ defineVerb({
     const f = await nickFactoryStatus(ctx, chainId);
     if (!f.matches) throw nickFactoryGap(chainId, f);
     const signer = await ctx.signer(chainId);
-    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, target: f.address, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
+    await ctx.consent({ verb: "account 4337 deploy-entrypoint", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: st.address.toLowerCase() }, summary: { deploy: "EntryPoint v0.6", address: st.address, factory: f.address, salt: "0x00…00", gasPayer: `controller EOA ${signer.address}` } });
     const r = await deployEntryPoint(ctx, signer, chainId);
     return { data: json(r), text: r.status === "dry-run" ? `dry-run: EntryPoint v0.6 would be deployed at ${r.address}` : `EntryPoint v0.6 deployed at ${r.address} (tx ${r.txHash})` };
   },
@@ -225,7 +225,7 @@ defineVerb({
     if (!existing || existing === "0x") {
       const f = await nickFactoryStatus(ctx, chainId);
       if (!f.matches) throw nickFactoryGap(chainId, f);
-      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, target: f.address, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
+      await ctx.consent({ verb: "account 4337 deploy-extension", risk: "admin", chainId, signer: signer.address, target: f.address, body: { address: expected.toLowerCase() }, summary: { deploy: "Extension4337", entryPoint: ENTRYPOINT_V06, address: expected, gasPayer: `controller EOA ${signer.address}` } });
     }
     const r = await deployExtension(ctx, signer, chainId, ENTRYPOINT_V06);
     return { data: json(r), warnings, text: r.status === "already-deployed" ? `Extension4337 already deployed at ${r.address}` : r.status === "dry-run" ? `dry-run: Extension4337 would be deployed at ${r.address}` : `Extension4337 deployed at ${r.address} (tx ${r.txHash})` };
@@ -252,7 +252,7 @@ defineVerb({
     { name: "deposit-from", type: "string", enum: ["profile", "controller"], default: "profile", description: "Deposit source: the profile balance (UP.execute → depositTo) or the controller EOA." },
     VIA,
   ],
-  examples: ["up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval \"<human words>\""],
+  examples: ["up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval \"<the code from their reply>\""],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
     const signer = await ctx.signer(chainId);
@@ -377,6 +377,7 @@ defineVerb({
     { name: "pre-verification-gas", type: "string", description: "Override preVerificationGas." },
     { name: "max-fee-per-gas", type: "string", description: "Override maxFeePerGas (wei or with unit)." },
     { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." },
+    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Above the default it needs the human's approval code, which binds it." },
   ],
   examples: ["up exec userop --chain 4201 --to 0x… --value '0.01 ether'", "up exec userop --chain 4201 --calls '[{\"to\":\"0x…\",\"value\":\"1000\"},{\"to\":\"0x…\",\"data\":\"0x…\"}]'"],
   async run(ctx, a) {
@@ -388,6 +389,7 @@ defineVerb({
         bundlerUrl: a.bundler === undefined ? undefined : String(a.bundler).toLowerCase() === "none" ? null : a.bundler,
         selfBundle: a["self-bundle"],
         paymasterAndData: a["paymaster-and-data"] ? hexArg(a["paymaster-and-data"], "--paymaster-and-data") : undefined,
+        maxPrefund: a["max-prefund"] === undefined ? undefined : parseAmount(a["max-prefund"], "--max-prefund"),
         gas: {
           callGasLimit: optBig(a["call-gas-limit"], "--call-gas-limit"),
           verificationGasLimit: optBig(a["verification-gas-limit"], "--verification-gas-limit"),
@@ -416,7 +418,7 @@ defineVerb({
   summary: 'Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).',
   description:
     "The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). " +
-    "A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
+    "A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval \"<the code from their reply>\" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.",
   risk: "config",
   params: [
     { name: "chain", type: "string", required: true, positional: 0, description: "Chain id or name." },

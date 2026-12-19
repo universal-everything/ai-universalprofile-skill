@@ -149,12 +149,13 @@ describe("confirmation block and consent integration", () => {
     const block = { actor: UP };
     await expect(consentForRequest(testContext(h, signer, { yes: false }), req, block)).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
     await expect(consentForRequest(testContext(h, signer, { yes: true }), req, block)).rejects.toMatchObject({ code: "POLICY_DENIED" });
-    await expect(consentForRequest(testContext(h, signer, { yes: true, approval: "send 1 LYX to 0x1111" }), req, block)).resolves.toBeUndefined();
+    await expect(consentForRequest(testContext(h, signer, { yes: true, approval: "send 1 LYX to 0x1111" }), req, block)).resolves.toMatchObject({ via: "code" });
     const admin = { chainId: 42, profile: UP, payload: encodeFunctionData({ abi: UP_ABI, functionName: "setData", args: [permissionsKey(T1), "0x01"] }) };
     const err = await consentForRequest(testContext(h, signer, { yes: true }), admin, block).catch((e) => e);
     expect(err.code).toBe("CONSENT_REQUIRED");
-    expect(err.message).toMatch(/human approval/);
-    await expect(consentForRequest(testContext(h, signer, { dryRun: true, yes: false }), admin, block)).resolves.toBeUndefined();
+    expect(err.message).toMatch(/human's approval/);
+    expect(err.details.approval).toMatchObject({ kind: "action" });
+    await expect(consentForRequest(testContext(h, signer, { dryRun: true, yes: false }), admin, block)).resolves.toMatchObject({ via: "preview", approval: { kind: "action" } });
   });
   it("multi-target batches are checked against the policy per call", async () => {
     const h = home();
@@ -162,8 +163,11 @@ describe("confirmation block and consent integration", () => {
     const batch = { chainId: 42, profile: UP, calls: [{ operation: 0 as const, to: T1, value: 0n, data: "0x" as Hex }, { operation: 0 as const, to: T2, value: 0n, data: "0x" as Hex }] };
     const err = await consentForRequest(testContext(h, signer, { yes: true }), batch, {}).catch((e) => e);
     expect(err.code).toBe("POLICY_DENIED");
-    expect(err.message).toMatch(/batch call/);
-    await expect(consentForRequest(testContext(h, signer, { yes: true }), { ...batch, calls: [batch.calls[0], batch.calls[0]] }, {})).resolves.toBeUndefined();
+    expect(err.message).toMatch(new RegExp(`call to ${T2}`));
+    // a code issued for another batch never covers this one
+    const other = await consentForRequest(testContext(h, signer, { yes: true }), { ...batch, calls: [batch.calls[1]] }, {}).catch((e) => e);
+    await expect(consentForRequest(testContext(h, signer, { yes: true, approval: other.details.approval.reply }), batch, {})).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await expect(consentForRequest(testContext(h, signer, { yes: true }), { ...batch, calls: [batch.calls[0], batch.calls[0]] }, {})).resolves.toMatchObject({ via: "policy" });
   });
 });
 

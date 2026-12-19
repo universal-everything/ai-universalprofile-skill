@@ -79,15 +79,8 @@ describe("resolveCall + trust policy", () => {
     const call = await resolveCall(ctx, 42, UNKNOWN, { fn: "transfer", args: [A, "1"], offline: true });
     expect(call.trust).toBe("guessed");
     expect(call.warnings.join(" ")).toMatch(/GUESSED/);
-    let err: any;
-    try {
-      enforceTrustPolicy(ctx, call, 0n, { to: UNKNOWN, data: call.encoded.data });
-    } catch (e) {
-      err = e;
-    }
-    expect(err?.code).toBe("ABI_UNTRUSTED");
-    expect(err.details.confirmation).toMatchObject({ target: UNKNOWN, calldata: call.encoded.data, trust: "guessed", signature: "transfer(address,uint256)" });
-    expect(enforceTrustPolicy(withFlags(ctx, { approval: "yes, send it" }), call, 0n, { to: UNKNOWN, data: call.encoded.data })).toMatchObject({ requiresApproval: true });
+    // 2.0.0: no throw here; contract call runs the action under humanRequired(reason), so only the human's code passes it
+    expect(enforceTrustPolicy(ctx, call, 0n, { to: UNKNOWN, data: call.encoded.data })).toMatchObject({ requiresApproval: true, reason: expect.stringMatching(/selector database guess/) });
     expect(enforceTrustPolicy(withFlags(ctx, { dryRun: true }), call, 0n, { to: UNKNOWN, data: call.encoded.data })).toMatchObject({ requiresApproval: true });
   });
 
@@ -110,7 +103,7 @@ describe("resolveCall + trust policy", () => {
     const c3 = await resolveCall(ctx3, 42, UNKNOWN, { fn: "approve", args: [A, "5"], abi: "ERC20", offline: true });
     expect(c3.trust).toBe("user");
     expect(c3.warnings.join(" ")).toMatch(/no standard interface was detected/);
-    expect(() => enforceTrustPolicy(ctx3, c3, 0n, { to: UNKNOWN, data: c3.encoded.data })).toThrow(/human approval required: value-moving call \(approve\(\)/);
+    expect(enforceTrustPolicy(ctx3, c3, 0n, { to: UNKNOWN, data: c3.encoded.data })).toMatchObject({ requiresApproval: true, reason: expect.stringMatching(/value-moving call \(approve\(\)/) });
   });
 
   it("inline ABIs and bare signatures stay 'user': harmless calls pass with a warning, value-moving ones need approval", async () => {
@@ -118,11 +111,11 @@ describe("resolveCall + trust policy", () => {
     const inline = await resolveCall(ctx, 42, UNKNOWN, { fn: "transfer", args: [A, "5"], abi: ["function transfer(address to, uint256 amount)"], offline: true });
     expect(inline.trust).toBe("user");
     expect(inline.warnings.join(" ")).toMatch(/not verified against the contract/);
-    expect(() => enforceTrustPolicy(ctx, inline, 0n, { to: UNKNOWN, data: inline.encoded.data })).toThrow(/human approval required/);
+    expect(enforceTrustPolicy(ctx, inline, 0n, { to: UNKNOWN, data: inline.encoded.data })).toMatchObject({ requiresApproval: true });
     const harmless = await resolveCall(ctx, 42, UNKNOWN, { fn: "poke(uint256)", args: [1], offline: true });
     expect(harmless.trust).toBe("user");
     expect(enforceTrustPolicy(ctx, harmless, 0n, { to: UNKNOWN, data: harmless.encoded.data })).toEqual({ requiresApproval: false });
-    expect(() => enforceTrustPolicy(ctx, harmless, 1n, { to: UNKNOWN, data: harmless.encoded.data })).toThrow(/value-moving/);
+    expect(enforceTrustPolicy(ctx, harmless, 1n, { to: UNKNOWN, data: harmless.encoded.data })).toMatchObject({ requiresApproval: true, reason: expect.stringMatching(/value-moving/) });
   });
 
   it("explains when a function cannot be resolved", async () => {

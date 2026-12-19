@@ -14,20 +14,21 @@
 // protection descriptions). The private key never leaves the backend except
 // in-process for signing and for the passphrase-encrypted keystore backup.
 import { open, rm, stat, writeFile } from "node:fs/promises";
-import { registerSecret } from "../core/secret-guard.ts";
 import { join } from "node:path";
 import { getAddress, isAddress } from "viem";
 import { UpError } from "../core/errors.ts";
 import { existsSync } from "node:fs";
 import { assertSafeOutputPath, ensureDir, paths, readJsonStrict, writeJsonWithBackup } from "../core/home.ts";
 import type { Address, Hex, SignerBackend, UpConfig, VerbContext, VerbResult } from "../core/types.ts";
-import { defineVerb } from "../core/verbs.ts";
+import { defineVerb, REMOVED_PARAMS } from "../core/verbs.ts";
+import { PASSWORD_PARAMS } from "../backup/password.ts";
 import { readConfigFile } from "../core/context.ts";
+import { writeInitialPolicy } from "../core/policy.ts";
 import { inventoryFile, readInventory, recordKey } from "./inventory.ts";
 import { missingKeyHint } from "./base.ts";
-import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll } from "./index.ts";
+import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection } from "./index.ts";
 import { chainControllerList, controllerFor } from "./select.ts";
-import { decryptKeystoreV3, encryptKeystoreV3, STANDARD_SCRYPT } from "./keystore-v3.ts";
+import type { AgentHost } from "./env.ts";
 
 // ---------------------------------------------------------------------------
 // Additional keys not in use yet — public data only, <UP_HOME>/keys/candidates.json
@@ -193,7 +194,7 @@ function explicitChain(args: Record<string, any>): boolean {
 }
 
 /** "Base (8453)" when the registry knows the chain, else "chain 8453". */
-function chainText(ctx: VerbContext, chainId: number): string {
+export function chainText(ctx: VerbContext, chainId: number): string {
   try {
     return `${ctx.registry.chain(chainId).name} (${chainId})`;
   } catch {
@@ -201,7 +202,7 @@ function chainText(ctx: VerbContext, chainId: number): string {
   }
 }
 
-function perChainLines(ctx: VerbContext, cfg: UpConfig): string[] {
+export function perChainLines(ctx: VerbContext, cfg: UpConfig): string[] {
   const own = chainControllerList(cfg);
   return own.length ? [`Own key per chain (used there instead of the default): ${own.map((c) => `${chainText(ctx, c.chainId)} → ${c.address} (${c.backend})`).join("; ")}`] : [];
 }
@@ -257,9 +258,9 @@ export const initVerb = defineVerb({
     "if it is missing from its store, init says so and points to its backup.",
   risk: "secret",
   params: [
-    { name: "backend", type: "string", description: "Key store to use; 'auto' picks the strongest unattended store for this machine.", default: "auto", enum: BACKEND_CHOICES },
+    { name: "backend", type: "string", description: "Key store to use; 'auto' picks the strongest unattended store for this machine. Any other store needs the human's KEYSTORE code.", default: "auto", enum: BACKEND_CHOICES },
   ],
-  examples: ["up init", "up init --backend protected-file"],
+  examples: ["up init", "up init --backend protected-file --approval \"KEYSTORE <code from their reply>\""],
   async run(ctx: VerbContext, args: Record<string, any>): Promise<VerbResult> {
     const requested = String(args.backend ?? "auto");
     const existing = (await freshConfig(ctx)).controller;
@@ -275,9 +276,23 @@ export const initVerb = defineVerb({
       return existingResult(ctx.home, existing, warnings);
     }
 
-    const backend = await chooseBackend(requested);
+    // a brand-new state folder (no controller, no policy.json yet) gets the first policy.json (Own account) once
+    const brandNew = !existsSync(paths.policy(ctx.home));
+    // `auto` is free (first key, no friction); a store the agent picks, or a VM host it declares itself (start
+    // --host, not the host's own UP_AGENT_HOST), is the human's choice: KEYSTORE code (2.0.0, WP4 F5 / SKILL-15).
+    // The declared host counts for this call only (an environment override, never process.env).
+    const host = ["dots", "muse", "vm"].includes(args.declaredHost) ? (args.declaredHost as AgentHost) : undefined;
+    const backend = await chooseBackend(requested, host ? { ...(await environment()), agentHost: host, isolated: true } : undefined);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
+    if (requested !== "auto" || host) {
+      await ctx.consent({
+        verb: "init",
+        risk: "secret",
+        body: { backend: backend.id, ...(host ? { host } : {}) },
+        summary: { effect: `create the agent's key in the ${backend.id} key store`, keyStore: backend.id, protection: plainProtection(protection), ...(host ? { host: `declared by the agent: ${host}` } : {}), ...(custody.length ? { warnings: custody } : {}) },
+      });
+    }
     if (ctx.flags.dryRun) {
       return {
         data: { dryRun: true, backend: backend.id, protection, custodyWarnings: custody },
@@ -308,8 +323,9 @@ export const initVerb = defineVerb({
         });
       }
       ctx.log(`controller key created in ${backend.id}: ${address}`);
+      const policy = brandNew && (await writeInitialPolicy(ctx.home)) ? { written: true, level: "own-account", note: "Own account: on its own profile the agent controls the profile and everything in it; it spends no money until the human names a daily amount (up autonomy show)" } : undefined;
       return {
-        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody },
+        data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody, ...(policy && { policy }) },
         text: protectionText(address, backend.id, custody),
         ...(custody.length ? { warnings: custody } : {}),
       };
@@ -369,117 +385,40 @@ export const keyBackendVerb = defineVerb({
   summary: "Check every key store on this machine and show which one protects the controller key.",
   risk: "local",
   params: [],
-  async run(ctx) {
-    const cfg = await ctx.config();
-    const [probes, env] = await Promise.all([probeAll(), environment()]);
-    const activeId = cfg.controller?.backend;
-    const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
-    const active = activeId ? { address: cfg.controller!.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), custodyWarnings: custody } : null;
-    const perChain = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
-    const chainCustody = perChain.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
-    const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
-    const lines: string[] = [];
-    lines.push(active ? `Active: ${active.backend} — ${plainProtection(active.protection)}` : "Active: none (run: up init)");
-    lines.push(...perChainLines(ctx, cfg));
-    for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
-    const warnings: string[] = [];
-    const ap = activeId ? probes.find((p) => p.id === activeId) : undefined;
-    if (ap && !ap.available) warnings.push(`the active key store ${ap.id} is not available right now: ${ap.reason}`);
-    for (const k of perChain) {
-      const p = probes.find((x) => x.id === k.backend);
-      if (k.backend !== activeId && p && !p.available) warnings.push(`the key store ${p.id} of the key for ${chainText(ctx, k.chainId)} is not available right now: ${p.reason}`);
-    }
-    warnings.push(...custody, ...chainCustody);
-    for (const w of warnings) lines.push(`Warning: ${w}`);
-    return {
-      data: {
-        active,
-        chainControllers: perChain,
-        backends: probes,
-        environment: { platform: env.platform, wsl: env.wsl, container: env.container, vm: env.vm, agentHost: env.agentHost, headless: env.headless, ssh: env.ssh, systemdVersion: env.systemdVersion, declaredAgentVm: env.isolated, unattendedHost: env.unattendedHost, hints: env.hints },
-      },
-      text: lines.join("\n"),
-      ...(warnings.length ? { warnings } : {}),
-    };
-  },
+  // runs from the backup chunk (app.mjs is near its 1 MiB limit), like key backup and key rebind
+  run: (ctx) => import("../backup/run.ts").then((m) => m.runKeyBackend(ctx)),
 });
 
 // ---------------------------------------------------------------------------
 // key backup (encrypted keystore v3 only)
 // ---------------------------------------------------------------------------
 
-export const MIN_PASSPHRASE_LENGTH = 12;
-const PASSPHRASE_HINT =
-  "a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval \"<your words>\"; unset UP_BACKUP_PASSPHRASE";
-
 // writeNewFileExclusive lives in core/home.ts (shared with manifest export); re-exported here for its callers
 import { writeNewFileExclusive } from "../core/home.ts";
 export { writeNewFileExclusive };
 
+// removed in 2.0.0 (WP4 F3): the human's EXPORT code replaces the consent flag, and no passphrase comes from the environment
+REMOVED_PARAMS["key backup"] = {
+  "explicit-consent": "the human's EXPORT code replaces it: run without it; the refusal shows them the code and a generated password",
+  "password-env": "key backup reads no password from the environment: omit it (generated, shown in the EXPORT confirmation) or use --password-stdin (CLI) / password (MCP)",
+};
+
 export const keyBackupVerb = defineVerb({
   name: "key backup",
   group: "key",
-  summary: "Write a passphrase-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain) — human-run only.",
+  summary: "Write a password-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain). Needs the human's EXPORT code.",
   description:
-    "Only encrypted backups exist; the raw key is never exported. Requires --encrypted, --explicit-consent, a human approval, " +
-    `and a passphrase (>= ${MIN_PASSPHRASE_LENGTH} characters) in the UP_BACKUP_PASSPHRASE environment variable, set by the human in their own terminal ` +
-    "(never passed as an argument, never typed into chat). The preferred recovery path is a second (human) controller on the profile, not a key export.",
+    "Only encrypted backups exist; the raw key is never shown. Needs the human's EXPORT code, only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), " +
+    "or is the human's own (12+ characters: --password-stdin on the CLI, password over MCP); never from an environment variable, never in the result. Follow `data.handling`. Prefer a second (human) controller on the profile for recovery.",
   risk: "secret",
   params: [
-    { name: "path", type: "string", description: "Where to write the keystore JSON (must not exist; parent directory must exist).", required: true, positional: 0 },
-    { name: "encrypted", type: "boolean", description: "Required: confirms an encrypted keystore v3 backup.", default: false },
-    { name: "explicit-consent", type: "boolean", description: "Required: the human explicitly wants a copy of the key to exist outside the key store.", default: false },
+    { name: "path", type: "string", description: "Where to write the keystore JSON (must not exist; parent directory must exist). Recorded in the backups index.", required: true, positional: 0 },
+    { name: "encrypted", type: "boolean", description: "Always on (accepted for 1.x commands).", default: true },
+    PASSWORD_PARAMS[0],
+    PASSWORD_PARAMS[2],
   ],
-  async run(ctx, args) {
-    if (args.encrypted !== true) throw new UpError("BAD_ARGS", "only encrypted backups are supported (--encrypted); the raw key is never exported");
-    if (args["explicit-consent"] !== true) throw new UpError("BAD_ARGS", "a key backup needs --explicit-consent from the human", { hint: PASSPHRASE_HINT });
-    // the default key, or with --chain the key the agent uses on that chain
-    const cfgNow = await ctx.config();
-    const c = explicitChain(args) ? (controllerFor(cfgNow, ctx.chainId(args.chain)) ?? requireController(cfgNow)) : requireController(cfgNow);
-    const raw = typeof args.path === "string" ? args.path.trim() : "";
-    if (!raw) throw new UpError("BAD_ARGS", "--path is required");
-    // never over an existing file or a link, never into the state folder (except backups/), never a key-like name
-    const file = await assertSafeOutputPath(raw, { home: ctx.home, what: "key backup", allowInside: [paths.backups(ctx.home)], allowKeystoreName: true });
-
-    const passphrase = process.env.UP_BACKUP_PASSPHRASE;
-    registerSecret(passphrase);
-    if (!passphrase) throw new UpError("BAD_ARGS", "no backup passphrase: UP_BACKUP_PASSPHRASE is not set", { hint: PASSPHRASE_HINT });
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH) throw new UpError("BAD_ARGS", `the backup passphrase must have at least ${MIN_PASSPHRASE_LENGTH} characters`, { hint: PASSPHRASE_HINT });
-
-    const backend = internalBackend(c.backend);
-    if (!backend.exportPrivateKey) throw new UpError("NOT_SUPPORTED", `the ${c.backend} backend cannot produce a backup`);
-    const kdf = { name: "scrypt", ...STANDARD_SCRYPT };
-
-    await ctx.consent({
-      verb: "key backup",
-      risk: "secret",
-      summary: {
-        effect: "write an encrypted copy of the controller key to a file",
-        controller: c.address,
-        backend: c.backend,
-        path: file,
-        format: `Ethereum keystore v3 (scrypt n=${kdf.n} r=${kdf.r} p=${kdf.p}, aes-128-ctr)`,
-        note: "anyone with this file AND the passphrase controls the key; prefer a second human controller for recovery",
-      },
-    });
-    if (ctx.flags.dryRun) {
-      return { data: { dryRun: true, path: file, address: c.address, format: "keystore-v3", kdf }, text: `Dry run: an encrypted keystore for ${c.address} would be written to ${file}.` };
-    }
-
-    delete process.env.UP_BACKUP_PASSPHRASE; // never inherited by anything spawned later
-    const key = await backend.exportPrivateKey(c.address);
-    const ks = await encryptKeystoreV3(key, passphrase);
-    // Prove the backup restores before writing it.
-    const check = await decryptKeystoreV3(ks, passphrase);
-    if (check !== key) throw new UpError("INTERNAL", "backup verification failed; nothing was written");
-    const written = await writeNewFileExclusive(file, JSON.stringify(ks, null, 2) + "\n");
-    ctx.log(`encrypted key backup written: ${file}`);
-    return {
-      data: { path: file, address: c.address, format: "keystore-v3", kdf, verified: true },
-      text: `Encrypted backup of ${c.address} written to ${file} (Ethereum keystore v3). Keep the passphrase somewhere else — the file alone cannot be opened, the file plus passphrase controls the key.`,
-      ...(written.warning ? { warnings: [written.warning] } : {}),
-    };
-  },
+  examples: ["up key backup ~/agent-key.json --approval \"EXPORT <code from their reply>\""],
+  run: (ctx, args) => import("../backup/run.ts").then((m) => m.runKeyBackup(ctx, args)),
 });
 
 // ---------------------------------------------------------------------------
@@ -501,6 +440,8 @@ export const keyNewCandidateVerb = defineVerb({
     await ctx.consent({
       verb: "key new-candidate",
       risk: "secret",
+      signer: c.address,
+      body: { backend: c.backend },
       summary: {
         effect: "create an additional controller key (not used until activated)",
         activeController: c.address,
@@ -569,6 +510,7 @@ export const keyActivateVerb = defineVerb({
     await ctx.consent({
       verb: "key activate",
       risk: "secret",
+      body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId },
       summary: {
         effect: "switch the agent's active (default) controller key",
         from: current?.address ?? null,
@@ -644,6 +586,7 @@ async function activateForChain(ctx: VerbContext, args: Record<string, any>, add
     verb: "key activate",
     risk: "secret",
     chainId,
+    body: { from: current?.address?.toLowerCase() ?? null, to: address.toLowerCase(), backend: backendId, toDefault },
     summary: {
       effect: toDefault ? `use the default key again on ${where}` : `use ${address} as the agent's key on ${where} only`,
       chain: where,
@@ -693,4 +636,24 @@ async function activateForChain(ctx: VerbContext, args: Record<string, any>, add
   };
 }
 
-export const keyVerbs = [initVerb, keyAddressVerb, keyBackendVerb, keyBackupVerb, keyNewCandidateVerb, keyActivateVerb];
+// ---------------------------------------------------------------------------
+// key rebind (2.0.0, WP4 F7): move a key's binding to this state folder
+// ---------------------------------------------------------------------------
+
+export const keyRebindVerb = defineVerb({
+  name: "key rebind",
+  group: "key",
+  summary: "Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.",
+  description:
+    "Keys made by 2.0 in the macOS keychain, systemd-creds, the desktop keyring or Windows DPAPI are bound to the real path of their folder, next to the key (never inside it); keys made by 1.x are not bound until rebound; plain key files cannot be: whoever can copy the file has the key. " +
+    "The key is unchanged. A key rebound in systemd-creds or DPAPI no longer loads in 1.1.x. For the desktop keyring, pass --from <the old folder> when the key is bound to another one.",
+  risk: "secret",
+  params: [
+    { name: "address", type: "string", positional: 0, description: "The key (default: the agent's default key)." },
+    { name: "from", type: "string", description: "The state folder the key was bound to, if the system cannot tell." },
+  ],
+  examples: ["up key rebind --approval \"KEYSTORE <code from their reply>\""],
+  run: (ctx, args) => import("../backup/run.ts").then((m) => m.runKeyRebind(ctx, args)),
+});
+
+export const keyVerbs = [initVerb, keyAddressVerb, keyBackendVerb, keyBackupVerb, keyNewCandidateVerb, keyActivateVerb, keyRebindVerb];

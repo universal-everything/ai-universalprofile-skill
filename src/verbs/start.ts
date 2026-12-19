@@ -10,6 +10,7 @@ import { UpError } from "../core/errors.ts";
 import type { VerbContext } from "../core/types.ts";
 import { onboardingPaths } from "../knowledge/onboarding.ts";
 import { RECOMMENDED_CHAINS } from "../chain/recommended.ts";
+import { plainProtection } from "../signer/index.ts";
 
 const HOSTS = ["dots", "muse", "vm"] as const;
 
@@ -47,10 +48,10 @@ export function welcomeMessage(ctx: VerbContext): string {
 defineVerb({
   name: "start",
   group: "setup",
-  summary: "First thing to run: checks this machine, creates the agent's own signing key if needed (local, no approval), and returns `say`, a plain-language message for the human, plus the agent's next steps.",
+  summary: "First thing to run: checks this machine, creates the agent's own signing key if needed (local; no approval for the automatic key store), and returns `say`, a plain-language message for the human, plus the agent's next steps.",
   description:
     "Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. " +
-    "Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. " +
+    "Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there (free when the host's configuration sets UP_AGENT_HOST; otherwise, and for any --backend but auto, a new key needs the human's KEYSTORE code). " +
     "Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.",
   risk: "local",
   changesState: true, // creates the agent's key and config on first run
@@ -60,7 +61,11 @@ defineVerb({
   ],
   examples: ["up start", "up start --host dots"],
   async run(ctx, a) {
-    if (a.host) process.env.UP_AGENT_HOST = String(a.host);
+    // a VM host the human declared in the host's configuration (UP_AGENT_HOST) is free; one the agent declares here
+    // picks the key store, so it needs the human's KEYSTORE code when a new key is made (init). It is passed to init
+    // for this call only: never written to process.env (a long-running MCP process would keep it for later calls)
+    const own = process.env.UP_AGENT_HOST?.trim().toLowerCase();
+    const declaredHost = a.host && (own === "cloud" || own === "cloud-vm" ? "vm" : own) !== String(a.host) ? String(a.host) : undefined;
 
     // 1) Environment, quietly. Only blocking problems reach the human, in plain words.
     const doctor: any = await getVerb("doctor")!.run(ctx, { offline: true });
@@ -102,16 +107,16 @@ defineVerb({
     // 2) The agent's own key: created once, locally. No approval needed; nothing is spent.
     let key: any;
     try {
-      key = await getVerb("init")!.run(ctx, { backend: a.backend ?? "auto" });
+      key = await getVerb("init")!.run(ctx, { backend: a.backend ?? "auto", ...(declaredHost ? { declaredHost } : {}) });
     } catch (e) {
       if (e instanceof UpError && e.code === "SIGNER_BACKEND_UNAVAILABLE") {
         return {
           data: {
             stage: "key-store",
             ready: false,
-            say: "To act on my own I need a signing key on this computer. The usual protected key store isn't available here. Is it okay if I keep my key in a private, protected file on this computer instead? Only public addresses are ever shown.",
+            say: "To act on my own I need a signing key on this computer. The usual protected key store isn't available here. Is it okay if I keep my key in a private, protected file on this computer instead? Only public addresses are ever shown. If yes, I'll show you a short code to confirm it.",
             next: [
-              "If the human agrees: run `up init --backend protected-file` (or `--backend vm-protected-file` inside a cloud agent VM), then `up start` again.",
+              "If the human agrees: run `up start --backend protected-file` (inside a cloud agent VM: `up start --host vm`). It answers with a KEYSTORE code: show details.approval.say verbatim and re-run with --approval \"<the code from their reply>\".",
               "If they decline: explain that setup cannot continue on this machine and stop.",
             ],
             reason: e.message,
@@ -148,7 +153,8 @@ defineVerb({
         ready: true,
         keyCreated: !!keyData.created,
         controller: keyData.address,
-        say: welcomeMessage(ctx),
+        // the first message after a new key names its store in its honest sentence (WP4 F5, F12)
+        say: keyData.created && key.data.protection ? `${welcomeMessage(ctx)}\n\nAbout my key: ${plainProtection(key.data.protection)}` : welcomeMessage(ctx),
         next: [
           "Before offering a new profile, make sure `up profile identity` found nothing saved (run it first in every chat): if it lists a profile, use that one and never create another.",
           "Show `say` and wait for the human's choice. Ask one question at a time; never mention commands, scripts, files or key stores.",

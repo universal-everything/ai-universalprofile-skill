@@ -7,6 +7,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import "../../../src/verbs/index.ts";
 import { configKeys, createContext, preserveKeyInventory, upgradeConfig } from "../../../src/core/context.ts";
+import { createTestContext } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import type { VerbContext } from "../../../src/core/types.ts";
 import { allVerbs, coerceArgs, getVerb, mcpToolName } from "../../../src/core/verbs.ts";
@@ -53,10 +54,15 @@ describe("no key rotation or key deletion in the verb registry", () => {
     walk(src);
     const offenders = files.filter((f) => /\.remove\(/.test(readFileSync(f, "utf8")));
     expect(offenders).toEqual([]);
-    // deleteSecret() is called in exactly one place: the backend's own remove() (kept for tests only)
+    // deleteSecret() is called in exactly two places: the backend's own remove() (kept for tests only), and the
+    // desktop keyring's key rebind (WP4 F7), which drops the other folder's item only while this folder's item holds
+    // the same key (so the key itself is never deleted)
     const calls = files.flatMap((f) => (readFileSync(f, "utf8").match(/[\w.]*deleteSecret\(/g) ?? []).filter((m) => m !== "deleteSecret(").map((m) => `${f}: ${m}`));
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]).toMatch(/signer[\\/]base\.ts: this\.deleteSecret\($/);
+    expect(calls[1]).toMatch(/signer[\\/]linux-secret-service\.ts: this\.deleteSecret\($/);
+    const keyring = readFileSync(join(src, "signer", "linux-secret-service.ts"), "utf8");
+    expect(keyring).toMatch(/async clearBinding\(id: string, hash: string\)[^]*?const here = await this\.lookupRaw\(id, this\.here\(\)\);\s*if \(!here \|\| here !== \(await this\.lookupRaw\(id, old\)\)[^]*?throw[^]*?await this\.deleteSecret\(id, old\);/);
     const base = readFileSync(join(src, "signer", "base.ts"), "utf8");
     expect(base).toMatch(/async remove\(address: Address\): Promise<void> \{\s*await this\.deleteSecret\(storageId\(address\)\);\s*\}/);
   });
@@ -102,7 +108,7 @@ describe("older configs with the legacy list of earlier keys", () => {
       JSON.stringify({ version: 1, controller: { address: current, backend: "memory", createdAt: "x" }, retiredControllers: [{ address: earlier, backend: "memory", retiredAt: "2026-01-01T00:00:00.000Z" }] }),
       { mode: 0o600 },
     );
-    const ctx = createContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, approval: "use the earlier key again" } });
+    const ctx = createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, approval: "use the earlier key again" } });
     expect((await ctx.config()).previousControllers).toEqual([{ address: earlier, backend: "memory", switchedAt: "2026-01-01T00:00:00.000Z" }]);
 
     const keys: any = await getVerb("key address")!.run(ctx, coerceArgs(getVerb("key address")!, {}));
@@ -136,14 +142,14 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     await home.cleanup();
   });
 
-  const mk = (approval?: string) => createContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, ...(approval ? { approval } : {}) } });
+  const mk = (approval?: string) => createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, ...(approval ? { approval } : {}) } });
   const run = async (ctx: VerbContext, name: string, raw: Record<string, unknown> = {}): Promise<any> => getVerb(name)!.run(ctx, coerceArgs(getVerb(name)!, raw));
   const disk = () => JSON.parse(readFileSync(paths.config(home.dir), "utf8"));
   const listed = (cfg: any) => configKeys(cfg).map((k) => k.address);
 
   async function setupKeys(n: number) {
     const c = mk("human: yes");
-    const a = (await run(c, "init", { backend: "memory" })).data.address as string;
+    const a = (await run(c, "init", {})).data.address as string;
     const extra: string[] = [];
     for (let i = 0; i < n; i++) extra.push((await run(c, "key new-candidate")).data.address);
     return [a, ...extra];
@@ -194,7 +200,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
 
   it("a damaged config.json is never overwritten and no key is created", async () => {
     await writeFile(paths.config(home.dir), "{broken", { mode: 0o600 });
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e).toBeInstanceOf(UpError);
     expect(e.message).toMatch(/not valid JSON; nothing was changed/);
     expect(readFileSync(paths.config(home.dir), "utf8")).toBe("{broken");
@@ -219,7 +225,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     c.updateConfig = async () => {
       throw new Error("disk full");
     };
-    const e = await run(c, "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(c, "init", {}).catch((x) => x);
     const address = /new key (0x[0-9a-fA-F]{40})/.exec(e.message)![1];
     expect(await internalBackend("memory").has(address as any)).toBe(true);
     const listedErr = await run(mk(), "key address").catch((x) => x);
@@ -238,7 +244,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
       }
     }
     setBackendsForTests([new FlakyMemory()]);
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e.details).toMatchObject({ kept: true, problem: "read-back-failed" });
     setBackendsForTests();
     expect(await internalBackend("memory").has(e.details.address)).toBe(true);
@@ -269,7 +275,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     expect(JSON.parse(goodBak).controller.address).toBe(A);
     for (const damaged of ["null", "[]", "7", '"x"']) {
       await writeFile(paths.config(home.dir), damaged, { mode: 0o600 });
-      const e1 = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+      const e1 = await run(mk(), "init", {}).catch((x) => x);
       expect(e1.message).toMatch(/is damaged .*nothing was changed and it will not be overwritten/);
       const e2 = await run(mk(), "config set", { key: "default-chain", value: "1" }).catch((x) => x);
       expect(e2).toBeInstanceOf(UpError);
@@ -304,7 +310,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
 
   it("the inventory record is written before the key is stored: if it fails, no key is stored", async () => {
     await mkdir(inventoryFile(home.dir), { recursive: true }); // appending to a directory fails
-    const e = await run(mk(), "init", { backend: "protected-file" }).catch((x) => x);
+    const e = await run(mk("keep my key in a private file"), "init", { backend: "protected-file" }).catch((x) => x);
     expect(e.message).toMatch(/could not record the new key .*no key was created/);
     expect(readdirSync(join(home.dir, "keys")).filter((f) => f.endsWith(".key"))).toEqual([]);
     expect(existsSync(paths.config(home.dir))).toBe(false);
@@ -317,7 +323,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
       }
     }
     setBackendsForTests([new FailingStore()]);
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e.message).toMatch(/store refused/);
     const inv = await readInventory(home.dir);
     expect(inv).toHaveLength(1);

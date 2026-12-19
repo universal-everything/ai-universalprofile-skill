@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { RunFn, RunOptions, RunResult } from "../../../src/signer/proc.ts";
 import type { SignerEnvironment } from "../../../src/signer/env.ts";
 import { UpError } from "../../../src/core/errors.ts";
-import type { ConsentRequest, Flags, UpConfig, VerbContext } from "../../../src/core/types.ts";
+import type { ConsentRequest, Flags, UpConfig, VerbContext, Decision } from "../../../src/core/types.ts";
 
 export interface Call {
   cmd: string;
@@ -41,12 +41,16 @@ export async function tempHome(): Promise<{ dir: string; cleanup: () => Promise<
   return { dir, cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
 
-/** Minimal VerbContext: in-memory config; consent passes only with flags.approval (mirrors policy for secret verbs). */
-export function fakeContext(home: string, flags: Partial<Flags> = {}, initial: UpConfig = { version: 1 }) {
+/**
+ * Minimal VerbContext: in-memory config; consent passes only when `approval` is given (a stand-in for the human's
+ * code: the decision itself is tested in test/unit/core/approval.test.ts and core.test.ts).
+ */
+export function fakeContext(home: string, flags: Partial<Flags> & { approval?: string } = {}, initial: UpConfig = { version: 1 }) {
   let cfg: UpConfig = structuredClone(initial);
   const consents: ConsentRequest[] = [];
   const logs: string[] = [];
-  const f: Flags = { json: true, dryRun: false, yes: false, ...flags };
+  const { approval, ...rest } = flags;
+  const f: Flags = { json: true, dryRun: false, yes: false, ...rest };
   const ctx = {
     home,
     flags: f,
@@ -64,10 +68,11 @@ export function fakeContext(home: string, flags: Partial<Flags> = {}, initial: U
     signer: async () => {
       throw new Error("not used");
     },
-    consent: async (req: ConsentRequest) => {
+    consent: async (req: ConsentRequest): Promise<Decision> => {
       consents.push(req);
-      if (f.dryRun) return;
-      if (!f.approval) throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs a human approval`, { details: { confirmation: req.summary } });
+      if (f.dryRun) return { via: "preview", kind: "KEYSTORE", digest: "" };
+      if (!approval) throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs a human approval`, { details: { confirmation: req.summary } });
+      return { via: "code", kind: "KEYSTORE", digest: "test" };
     },
     chainId: () => 42,
     profile: async () => {

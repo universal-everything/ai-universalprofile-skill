@@ -5,10 +5,10 @@
 //    permissions, signer bit 23, deposit;
 //  - enable/disable as one setDataBatch on the profile (routed through
 //    executeAsProfile, default via the Key Manager), with idempotent steps.
+import { plannedRelayWindow, withinApproved } from "../core/context.ts";
 import { encodeFunctionData, getAddress, keccak256, size, type Address, type Hex } from "viem";
-import type { Signer, VerbContext } from "../core/types.ts";
+import type { ConsentCall, ConsentRequest, Signer, VerbContext } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
-import { loadPolicy, policyAllows } from "../core/policy.ts";
 import { executeAsProfile, OPERATION, type ExecOutcome, type ExecPath, type ExecRequest } from "../exec/transport.ts";
 import { sendTx, type TxOutcome } from "../chain/tx.ts";
 import {
@@ -486,12 +486,21 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
     allowedDataKeys: safe(() => decodeCompactBytesArray(scope.allowedDataKeys), []),
   };
 
-  await ctx.consent({
+  // the deposit is part of the one confirmed plan: its call is checked with the plan (policy, per call) and bound in
+  // the digest; from the profile it is a profile call, from the controller a plain transaction of the agent's key
+  const depositFrom = o.depositFrom ?? "profile";
+  const depositCall: ConsentCall | undefined = steps[3].status === "todo" ? { to: entryPoint, value: o.deposit!, data: depositToCalldata(s.profile), ...(depositFrom === "profile" ? { operation: OPERATION.CALL } : {}) } : undefined;
+  const top: ConsentRequest = {
     verb: o.verb ?? "account 4337 enable",
     risk: "admin",
     chainId,
+    profile: s.profile,
+    signer: signer.address,
     target: s.profile,
     value: o.deposit,
+    ...(depositCall ? { calls: [depositCall] } : {}),
+    ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
+    body: { payload: plan.payload?.toLowerCase() ?? null, entryPoint, extension, deposit: depositCall ? { amount: o.deposit!, from: depositFrom } : null },
     summary: {
       profile: s.profile,
       trustModel: TRUST_MODEL,
@@ -502,16 +511,16 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
       signer4337: signer.address,
       dataChanges: plan.changes.map((c) => ({ label: c.label, key: c.key, to: c.to, requires: c.requires })),
       gasPayer: `controller EOA ${signer.address} (deployments) / ${o.via ?? "km"} path (profile changes)`,
+      ...(depositCall ? { deposit: { amount: o.deposit!.toString(), from: depositFrom === "controller" ? `controller EOA ${signer.address} (its own funds)` : "the profile's balance" } } : {}),
     },
-  });
+  };
+  const decision = await ctx.consent(top);
 
   const dry = ctx.flags.dryRun;
-  // A profile-funded deposit is a separate "write" action of the transport; when acting under the delegated
-  // policy (no human approval text) check it now, so the flow cannot stop half-way on POLICY_DENIED.
-  if (steps[3].status === "todo" && (o.depositFrom ?? "profile") === "profile" && ctx.flags.yes && !ctx.flags.approval && !dry) {
-    const verdict = policyAllows(await loadPolicy(ctx.home), { verb: "account 4337 deposit", risk: "write", chainId, summary: {}, target: entryPoint, selector: depositToCalldata(s.profile).slice(0, 10) as Hex, value: o.deposit });
-    if (!verdict.ok) throw new UpError("POLICY_DENIED", `the requested deposit is outside the delegated policy: ${verdict.reason}`, { hint: "pass the human's approval with --approval, or enable without --deposit and deposit separately" });
-  }
+  // Under the delegated policy the deposit call was checked with the plan above (no half-way stop) and each step
+  // still asks on its own. With the human's code (or host box) exactly the steps of this confirmed plan (its
+  // setDataBatch, its deposit, its relay window) are covered by that one decision; anything else asks again.
+  const sctx = withinApproved(ctx, decision, top);
   const run = async (i: number, f: () => Promise<any>) => {
     try {
       const r = await f();
@@ -524,17 +533,17 @@ export async function enable4337(ctx: VerbContext, signer: Signer, o: EnableOpti
       throw e;
     }
   };
-  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(ctx, signer, chainId));
-  if (steps[1].status === "todo") await run(1, () => deployExtension(ctx, signer, chainId, entryPoint));
+  if (steps[0].status === "todo") await run(0, () => deployEntryPoint(sctx, signer, chainId));
+  if (steps[1].status === "todo") await run(1, () => deployExtension(sctx, signer, chainId, entryPoint));
   if (steps[2].status === "todo") {
     await run(2, async () => {
-      const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
+      const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "enable ERC-4337: link Extension4337, add EntryPoint controller, grant bit 23" }, o.verb ?? "account 4337 enable", "admin"), { via: o.via ?? "km" });
       return { ...planView(plan), outcome: execView(out), status: out.status };
     });
   }
   if (steps[3].status === "todo") {
     if (dry && !s.entryPoint.deployed) steps[3] = { ...steps[3], status: "dry-run", detail: { note: "not simulated: the EntryPoint is deployed by an earlier step" } };
-    else await run(3, () => deposit4337(ctx, signer, { chainId, profile: s.profile, amount: o.deposit!, from: o.depositFrom ?? "profile", via: o.via, skipConsent: true }));
+    else await run(3, () => deposit4337(sctx, signer, { chainId, profile: s.profile, amount: o.deposit!, from: depositFrom, via: o.via }));
   }
 
   let verification: EnableResult["verification"];
@@ -609,10 +618,16 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     { step: "set-data (unlink extension, remove EntryPoint controller, remove signer bit 23)", status: plan.payload ? "todo" : "skipped", detail: planView(plan) },
   ];
   if (steps.every((x) => x.status === "skipped")) return { chainId, profile: s.profile, steps, plan, warnings: [...plan.warnings, "ERC-4337 is not enabled on this profile; nothing to do"] };
-  await ctx.consent({
+  const withdrawTo = o.withdrawTo ?? s.profile;
+  const top: ConsentRequest = {
     verb: o.verb ?? "account 4337 disable",
     risk: "admin",
     chainId,
+    profile: s.profile,
+    signer: signer.address,
+    ...(withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {}),
+    ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
+    body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,
     value: o.withdrawTo && withdrawAmount > 0n && o.withdrawTo.toLowerCase() !== s.profile.toLowerCase() ? withdrawAmount : undefined,
     summary: {
@@ -621,13 +636,15 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
       dataChanges: plan.changes.map((c) => ({ label: c.label, key: c.key, to: c.to, requires: c.requires })),
       withdraw: withdrawAmount > 0n ? { amount: withdrawAmount.toString(), to: o.withdrawTo ?? s.profile } : undefined,
     },
-  });
+  };
+  const decision = await ctx.consent(top);
+  const sctx = withinApproved(ctx, decision, top);
   if (steps[0].status === "todo") {
-    const r = await withdraw4337(ctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
+    const r = await withdraw4337(sctx, signer, { chainId, profile: s.profile, amount: withdrawAmount, to: o.withdrawTo, via: o.via });
     steps[0] = { ...steps[0], status: ctx.flags.dryRun ? "dry-run" : "done", detail: r };
   }
   if (steps[1].status === "todo") {
-    const out = await executeAsProfile(ctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
+    const out = await executeAsProfile(sctx, profileReq({ chainId, profile: s.profile, payload: plan.payload, description: "disable ERC-4337: unlink Extension4337, remove EntryPoint controller, remove bit 23" }, o.verb ?? "account 4337 disable", "admin"), { via: o.via ?? "km" });
     steps[1] = { ...steps[1], status: out.status === "dry-run" ? "dry-run" : "done", detail: { ...planView(plan), outcome: execView(out) } };
   }
   const after = ctx.flags.dryRun ? undefined : await status4337(ctx, chainId, s.profile, signer.address, entryPoint);
@@ -641,7 +658,6 @@ export interface DepositOptions {
   /** profile: UP.execute(CALL, EntryPoint, amount, depositTo(UP)) from the profile balance; controller: plain tx from the controller EOA */
   from: "profile" | "controller";
   via?: ExecPath;
-  skipConsent?: boolean;
 }
 
 export async function deposit4337(ctx: VerbContext, signer: Signer, o: DepositOptions): Promise<{ from: string; amount: bigint; entryPoint: Address; outcome: unknown; depositAfter?: bigint }> {
@@ -650,9 +666,8 @@ export async function deposit4337(ctx: VerbContext, signer: Signer, o: DepositOp
   const data = depositToCalldata(o.profile);
   let outcome: unknown;
   if (o.from === "controller") {
-    if (!o.skipConsent) {
-      await ctx.consent({ verb: "account 4337 deposit", risk: "write", chainId: o.chainId, target: entryPoint, selector: data.slice(0, 10) as Hex, value: o.amount, summary: { from: `controller EOA ${signer.address} (its own funds, credited to the profile's EntryPoint deposit)`, profile: o.profile, amount: o.amount.toString() } });
-    }
+    // a plain transaction of the agent's key (a call without an operation): profile, signer and the call are bound
+    await ctx.consent({ verb: "account 4337 deposit", risk: "write", chainId: o.chainId, profile: o.profile, signer: signer.address, target: entryPoint, selector: data.slice(0, 10) as Hex, value: o.amount, calls: [{ to: entryPoint, value: o.amount, data }], summary: { from: `controller EOA ${signer.address} (its own funds, credited to the profile's EntryPoint deposit)`, profile: o.profile, amount: o.amount.toString() } });
     const tx: TxOutcome = await sendTx(ctx, signer, { chainId: o.chainId, to: entryPoint, data, value: o.amount });
     outcome = { ...tx, receipt: undefined };
   } else {
@@ -672,7 +687,7 @@ export interface WithdrawOptions {
   via?: ExecPath;
 }
 
-export async function withdraw4337(ctx: VerbContext, _signer: Signer, o: WithdrawOptions) {
+export async function withdraw4337(ctx: VerbContext, signer: Signer, o: WithdrawOptions) {
   const entryPoint = ENTRYPOINT_V06;
   const current = await depositOf(ctx, o.chainId, o.profile, entryPoint);
   const amount = o.amount ?? current;
@@ -681,18 +696,26 @@ export async function withdraw4337(ctx: VerbContext, _signer: Signer, o: Withdra
   const to = o.to ?? o.profile;
   // Withdrawing to anyone but the profile moves the profile's money out: value-moving to the recipient, so the
   // delegated policy's native-value cap applies (default cap 0 ⇒ a human approval is needed).
+  let wctx = ctx;
   if (to.toLowerCase() !== o.profile.toLowerCase()) {
-    await ctx.consent({
+    // the withdrawal's own transaction is the step of this one confirmed action (one code): its call, the profile,
+    // the signer and the relay window are bound; only that call is covered
+    const top: ConsentRequest = {
       verb: "account 4337 withdraw",
       risk: "write",
       chainId: o.chainId,
+      profile: o.profile,
+      signer: signer.address,
       target: to,
       value: amount,
       selector: withdrawToCalldata(to, amount).slice(0, 10) as Hex,
-      summary: { action: "withdraw the profile's EntryPoint deposit to another address", profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
-    });
+      calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount), operation: OPERATION.CALL }],
+      ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
+      summary: { description: `withdraw the profile's EntryPoint deposit to another address (${amount} wei to ${to})`, profile: o.profile, recipient: to, amount: amount.toString(), entryPoint },
+    };
+    wctx = withinApproved(ctx, await ctx.consent(top), top);
   }
-  const out = await executeAsProfile(ctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
+  const out = await executeAsProfile(wctx, profileReq({ chainId: o.chainId, profile: o.profile, calls: [{ operation: OPERATION.CALL, to: entryPoint, value: 0n, data: withdrawToCalldata(to, amount) }], description: `EntryPoint.withdrawTo(${to}, ${amount})` }, "account 4337 withdraw", "write"), { via: o.via ?? "km" });
   const depositAfter = ctx.flags.dryRun ? undefined : await depositOf(ctx, o.chainId, o.profile, entryPoint);
   return { amount, to, entryPoint, outcome: execView(out), depositAfter };
 }

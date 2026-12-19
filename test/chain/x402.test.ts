@@ -195,7 +195,7 @@ it("pays alone inside the human-set limits and needs the human above them, witho
   const result = await pay(f.ctx({ ...approved, yes: true }), { ...input, quote: (over.data as { quote: string }).quote }, get);
   expect(result.data).toMatchObject({ settled: true, delivery: "delivered" });
   const approvedLine = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1);
-  expect(approvedLine).toMatchObject({ action: "x402 pay", decision: "approval" });
+  expect(approvedLine).toMatchObject({ action: "x402 pay", decision: "code", kind: "action" });
   expect(approvedLine.approval).toBeUndefined();
   expect(readFileSync(paths.policy(f.home), "utf8")).toBe(policyBefore);
   // the approved payment counted (0.05 + 0.06 > 0.10): the next autonomous one is outside the monthly budget
@@ -364,7 +364,7 @@ it("refuses to sign when the UTC month changes between the budget check and the 
     vi.setSystemTime(new Date("2031-01-31T23:59:59.500Z"));
     const c = f.ctx({ yes: true });
     const consent = c.consent.bind(c);
-    c.consent = async (req) => { await consent(req); vi.setSystemTime(new Date("2031-02-01T00:00:00.100Z")); };
+    c.consent = async (req) => { const d = await consent(req); vi.setSystemTime(new Date("2031-02-01T00:00:00.100Z")); return d; };
     await expect(pay(c, f.input, f.probe)).rejects.toMatchObject({ code: "CONSENT_REQUIRED", message: /month changed/ });
     expect(f.sign).not.toHaveBeenCalled();
     expect(existsSync(join(f.home, "x402"))).toBe(false);
@@ -620,7 +620,7 @@ it("suspends x402 pay after AGENT_SECRET_IN_PAID_CONTENT until the human approve
   const spent = readFileSync(ledger, "utf8");
   const get = vi.fn(sellerOf(f, "ok"));
   const suspended = { code: "POLICY_DENIED", message: /^x402 payments are suspended: .*from https:\/\/api\.example\.org \(chain 8453\).*likely leaked/,
-    hint: /Tell the human now.*up key new-candidate.*up controller remove 0x.*approving up policy set.*--approval on x402 pay do not lift it/,
+    hint: /Tell the human now.*up key new-candidate.*up controller remove 0x.*LIMIT code for up policy set.*--approval on x402 pay do not lift it/,
     details: { reason: "X402_SUSPENDED", suspended: { code: "AGENT_SECRET_IN_PAID_CONTENT", chainId: 8453, origin: "https://api.example.org", controller: agent.address } } };
   // inside the limits, another resource, with the human's approval and quote, a preview, another chain: all refused, no request
   for (const [flags, input] of [
@@ -649,7 +649,7 @@ it("suspends x402 pay after AGENT_SECRET_IN_PAID_CONTENT until the human approve
   expect(existsSync(suspensionFile(f.home))).toBe(false);
   // the audit line of the approval shows what was lifted, without the seller's origin or the nonce
   const line = readFileSync(paths.audit(f.home), "utf8").trim().split("\n").at(-1)!;
-  expect(JSON.parse(line)).toMatchObject({ decision: "approval", action: "policy set", liftsX402Suspension: { chainId: 8453 } });
+  expect(JSON.parse(line)).toMatchObject({ decision: "code", kind: "LIMIT", action: "policy set", liftsX402Suspension: { chainId: 8453 } });
   expect(line).not.toContain("example.org");
   expect(line).not.toContain(nonce);
   // resumed: the earlier failed delivery still needs the human, as before the suspension

@@ -8,9 +8,9 @@ import { controllerFor, localControllers } from "../signer/select.ts";
 import { qrMatrix, qrPng } from "../display/qr.ts";
 import { writeMedia } from "../display/media.ts";
 import { blockiePng } from "../display/blockies.ts";
-import { describeAllowedCall, type AllowedCall } from "./allowed.ts";
-import { decodePermissions, explainPermissions } from "./permissions.ts";
-import { ADMIN_PERMISSIONS } from "./constants.ts";
+import { describeAllowedCall, isWildcardAddress, normaliseAllowedCall, type AllowedCall } from "./allowed.ts";
+import { decodePermissions, explainPermissions, TOKEN_INTERFACE_IDS } from "./permissions.ts";
+import { ADMIN_PERMISSIONS, CALLTYPE } from "./constants.ts";
 import { readControllerPermissions, resolveKeyManager } from "./profile.ts";
 import { hasCode } from "./read.ts";
 import { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } from "./authorize-store.ts";
@@ -53,6 +53,49 @@ function humanAsks(req: AuthorizeRequest): string[] {
 const NOT_GRANTED = [...LINK_REFUSED_PERMISSIONS];
 
 /** permissions authorize-link */
+/**
+ * --level (plan WP2 "Levels", NEW-1): the on-chain preset of an autonomy level for the human's own profile. Look asks
+ * for STATICCALL on token contracts only (no SIGN); Social for the follower registry and the profile picture data key;
+ * Ask me only for what is ticked (--allow-targets, --allowed-keys, --for without tokens/nfts: no token-wide CALL).
+ * Budget and Own account ask for nothing on the human's profile.
+ */
+/** The worst case of the levels that ask for something on the human's profile (plan WP2 "Levels"). */
+const LEVEL_WORST_CASE: Record<string, string> = {
+  look: "Nothing can be moved or signed.",
+  social: "Unwanted follows or a changed profile picture.",
+  "ask-me": "Whatever the ticked contracts allow, if the agent goes around the skill.",
+};
+
+export function levelLink(a: Record<string, any>): { capabilities?: string[]; allowTargets?: any[] } {
+  const level = a.level as string | undefined;
+  if (level === undefined) return { capabilities: a.for, allowTargets: a["allow-targets"] };
+  const extra = (a.for?.length ?? 0) + (a["pay-to"]?.length ?? 0) + (a["allow-targets"]?.length ?? 0) + (a["allowed-keys"]?.length ?? 0) + (a.elevated?.length ?? 0);
+  if (level === "budget" || level === "own-account") {
+    throw new UpError("BAD_ARGS", `level ${level} needs no permission on the human's profile`, {
+      hint: level === "budget" ? "Budget: the agent acts from its own profile; the human funds it, or gives it an LSP7 allowance from their wallet (authorizeOperator). Then: up policy preset budget" : "Own account: the agent's own profile (up profile create); nothing is asked on the human's profile",
+    });
+  }
+  if ((level === "look" || level === "social") && extra) throw new UpError("BAD_ARGS", `level ${level} is a fixed preset: leave out --for, --pay-to, --allow-targets, --allowed-keys and --elevated (or use --level ask-me)`);
+  if (level === "look") return { capabilities: [], allowTargets: [...TOKEN_INTERFACE_IDS.lsp7, ...TOKEN_INTERFACE_IDS.lsp8].map((standard) => ({ callTypes: ["STATICCALL"], address: "*", standard, selector: "*" })) };
+  if (level === "social") return { capabilities: ["social", "profile"], allowTargets: [] };
+  if (level !== "ask-me") throw new UpError("BAD_ARGS", `unknown level "${level}" (look, social, ask-me, budget, own-account)`);
+  const caps: string[] = a.for ?? [];
+  // the same normalising as buildAuthorizeRequest (trimmed, any case), and a wildcard address with CALL or VALUE
+  // (any contract or any recipient) is token-wide too
+  const wide = (Array.isArray(a["allow-targets"]) ? a["allow-targets"] : []).some((t: any) => {
+    try {
+      const c = normaliseAllowedCall(t);
+      return isWildcardAddress(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0;
+    } catch {
+      return false; // buildAuthorizeRequest refuses it with its own message
+    }
+  });
+  if (wide || caps.some((c) => /^(tokens|nfts)$/i.test(String(c).trim())) || (a.elevated ?? []).some((e: string) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
+    throw new UpError("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts, a wildcard address with CALL or VALUE in --allow-targets) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
+  }
+  return { capabilities: caps, allowTargets: a["allow-targets"] };
+}
+
 export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
   const cfg = await ctx.config();
   const chainId = a.chain !== undefined ? ctx.chainId(a.chain) : authorizeDefaultChainId();
@@ -83,12 +126,13 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
   const baseUrl = authorizeBaseUrl();
   if (baseUrl !== AUTHORIZE_WEBSITE) warnings.push(`the link points to a local copy of the website (${baseUrl}, from UP_AUTHORIZE_URL): for testing only; give the human links to ${AUTHORIZE_WEBSITE} only`);
 
+  const lv = levelLink(a);
   const req = buildAuthorizeRequest({
     controller: key.address,
     chainId,
-    capabilities: a.for,
+    capabilities: lv.capabilities,
     payTo: a["pay-to"],
-    allowTargets: a["allow-targets"],
+    allowTargets: lv.allowTargets,
     allowedKeys: a["allowed-keys"],
     elevated: a.elevated,
     relay: a.relay,
@@ -139,6 +183,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
     data: releaseKeys({
       status: "link-ready",
       granted: false,
+      ...(a.level !== undefined && { level: a.level, worstCase: LEVEL_WORST_CASE[a.level] }),
       url: req.url,
       link: req.url,
       chainId: req.chainId,
@@ -170,7 +215,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
       next: [
         "Send `say` to the human with the QR code from `media` attached. Do not shorten or rewrite the link.",
         `When the human says it is done: up permissions check-grant${req.profile ? "" : " --profile <their profile address>"}`,
-        "If it reports exact or narrower: up profile join <profile> --chains 42 --approval \"<the human's words that gave you this profile>\" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.",
+        "If it reports exact or narrower: up profile join <profile> --chains 42 --approval \"CONFIG <code from their reply>\" (making it the default profile needs the human's approval; add --set-default false instead when you already use your own profile by default), then up profile status --chain 42.",
         "Never deploy a new profile for this, never ask for a key, seed phrase or password, and do not act on the profile before check-grant confirms the permission on-chain.",
       ],
     }, "url", "link"),
@@ -180,6 +225,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
       `Requests: ${req.permissions.names.join(", ")}${req.elevated.length ? ` (elevated, unticked on the page: ${req.elevated.join(", ")})` : ""}`,
       ...(req.allowedCalls.described.length ? ["Allowed calls:", ...req.allowedCalls.described.map((d) => `  - ${d}`)] : []),
       ...(req.allowedDataKeys.keys.length ? [`Allowed data keys: ${req.allowedDataKeys.keys.join(", ")}`] : []),
+      ...(a.level !== undefined ? [`Level ${a.level}. Worst case: ${LEVEL_WORST_CASE[a.level]}`] : []),
     ].join("\n"),
     media,
     warnings: warnings.length ? warnings : undefined,
@@ -255,7 +301,7 @@ export async function runCheckGrant(ctx: VerbContext, a: Record<string, any>): P
   const ownDefault = cfg.defaultProfile && cfg.defaultProfile.toLowerCase() !== profile.toLowerCase() && (await profileRole(ctx, cfg.defaultProfile as Address)) === "own";
   // making it the default profile is the human's decision (SKILL-12): their own words that named this profile are the approval
   const becomesDefault = !ownDefault && cfg.defaultProfile?.toLowerCase() !== profile.toLowerCase();
-  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "<the human's words that gave you this profile>"` : ""}`;
+  const join = `up profile join ${profile} --chains ${chainId}${ownDefault ? " --set-default false" : ""}${becomesDefault ? ` --approval "CONFIG <code from their reply>"` : ""}`;
   const say = {
     exact: `Done: your profile now lets me do exactly what you approved. I can't change owners, controllers or permissions.`,
     narrower: `Done: your profile lets me do part of what I asked${missing.length ? ` (not: ${missing.join(", ")})` : ""}. That's fine; I'll only do what you allowed.`,

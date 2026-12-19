@@ -2,7 +2,7 @@
 // cloud-agent host hints, headless/SSH session and the systemd version.
 // Everything here is read-only and non-interactive (no prompts, no network).
 import { existsSync, readFileSync } from "node:fs";
-import { runProcess, type RunFn } from "./proc.ts";
+import { resolveSystemBinary, runProcess, type RunFn } from "./proc.ts";
 
 export type AgentHost = "dots" | "muse" | "vm";
 
@@ -131,7 +131,9 @@ function detectContainer(d: EnvDeps, hints: string[]): string | null {
 async function detectVm(d: EnvDeps, wsl: boolean, hints: string[]): Promise<string | null> {
   if (wsl) return null;
   if (d.platform === "linux") {
-    const r = await d.run("systemd-detect-virt", ["--vm"], { timeoutMs: 5_000 });
+    // helpers from the system folders only, never $PATH (WP4 F10, as the key stores do)
+    const bin = resolveSystemBinary("systemd-detect-virt", d.exists);
+    const r = bin ? await d.run(bin, ["--vm"], { timeoutMs: 5_000 }) : { code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: "ENOENT" as const, message: "not in the system folders" } };
     if (!r.error) {
       const v = r.stdout.toString("utf8").trim();
       if (r.code === 0 && v && v !== "none") {
@@ -166,7 +168,9 @@ async function detectVm(d: EnvDeps, wsl: boolean, hints: string[]): Promise<stri
 
 async function detectSystemd(d: EnvDeps, hints: string[]): Promise<number | null> {
   if (d.platform !== "linux") return null;
-  const r = await d.run("systemd-creds", ["--version"], { timeoutMs: 5_000 });
+  const bin = resolveSystemBinary("systemd-creds", d.exists);
+  if (!bin) return null;
+  const r = await d.run(bin, ["--version"], { timeoutMs: 5_000 });
   if (r.error || r.code !== 0) return null;
   const v = parseSystemdVersion(r.stdout.toString("utf8"));
   if (v !== null) hints.push(`systemd ${v}`);

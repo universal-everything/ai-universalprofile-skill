@@ -5,7 +5,7 @@
 // Policy (abi-and-ecosystem-plan §2): a VALUE-MOVING call needs an ABI from
 // rung ≤ 4 (bundled/onchain/exact/partial/proxy); otherwise (caller-supplied ABI
 // that could not be matched on-chain, bare signature, selector guess) it is only
-// built when the human approved this exact action (--approval "<their words>")
+// built when the human approved this exact action (their one-time code)
 // after seeing the decoded call, the raw calldata and the trust label.
 // A `guessed` ABI is never used for ANY state-changing call without approval,
 // because even the function name is unverified.
@@ -234,12 +234,9 @@ export function enforceTrustPolicy(ctx: VerbContext, call: ResolvedCall, value: 
   if (call.trust === "guessed") reason = "the function was identified from a selector database guess";
   else if (moving && !trusted) reason = `value-moving call (${moving}) with an ABI of trust "${call.trust}" (needs bundled/onchain/exact/partial/proxy)`;
   if (!reason) return { requiresApproval: false };
-  if (ctx.flags.dryRun) return { requiresApproval: true, reason };
-  if (!ctx.flags.approval || ctx.flags.approval.trim().length < 3) {
-    throw new UpError("ABI_UNTRUSTED", `human approval required: ${reason}`, {
-      hint: 'show the human the decoded call, raw calldata and trust label below; if they approve, re-run with --approval "<their exact words>"',
-      details: { confirmation: { target: raw.to, value: value.toString(), call: call.encoded.description, signature: call.encoded.signature, calldata: raw.data, trust: call.trust, abiSource: call.source, warnings: call.warnings } },
-    });
-  }
+  // 2.0.0: only the human's code lets it through (the caller runs it with humanRequired(ctx, reason));
+  // the confirmation shows the decoded call, raw calldata and trust label
+  void ctx;
+  void raw;
   return { requiresApproval: true, reason };
 }

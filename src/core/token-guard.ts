@@ -6,7 +6,7 @@
 // variants, which a selector blocklist cannot see into.
 import { encodeFunctionData, parseAbi, toFunctionSelector, type Address, type Hex } from "viem";
 import type { ConsentRequest, VerbContext } from "./types.ts";
-import type { DelegationPolicy } from "./policy.ts";
+import { budgetFor, type DelegationPolicy } from "./policy.ts";
 import { UpError } from "./errors.ts";
 
 /** Token functions that never move the holder's assets or grant spending rights. */
@@ -104,18 +104,31 @@ export async function isTokenContract(ctx: VerbContext, chainId: number, target:
   return token;
 }
 
-function delegated(policy: DelegationPolicy, target: Address): boolean {
-  return policy.allowTokenMoves && (policy.tokenTargets.includes("*") || policy.tokenTargets.map((t) => t.toLowerCase()).includes(target.toLowerCase()));
+/** True when the contract reports ERC-721 (ERC-165); the ERC-20 and ERC-721 transferFrom/approve share selectors. Throws TokenCheckUnavailable on an RPC failure. */
+export async function isErc721(ctx: VerbContext, chainId: number, target: Address): Promise<boolean> {
+  const r = await call(ctx, chainId, target, encodeFunctionData({ abi: probeAbi, functionName: "supportsInterface", args: [NFT_IDS[0] as Hex] }));
+  return Boolean(r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n);
+}
+
+/**
+ * A token whose budget is "unlimited" without a per-transaction amount (the 1.x allowTokenMoves/tokenTargets): any
+ * state-changing call to it passes the guard. With any finite limit a call whose amount cannot be counted needs a code.
+ */
+export function delegated(policy: DelegationPolicy, chainId: number, target: Address): boolean {
+  const b = budgetFor(policy, chainId, target);
+  return b?.perDay === "unlimited" && b.perTx === undefined;
 }
 
 /** Throws POLICY_DENIED if an autonomous (--yes) write would touch a token outside the delegation. */
 export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<void> {
   if (req.chainId === undefined) return;
-  const calls = req.calls?.length ? req.calls : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
+  const calls = req.calls?.length
+    ? req.calls.map((c) => ({ target: c.to, selector: (c.data.length >= 10 ? c.data.slice(0, 10) : "0x") as Hex, value: c.value }))
+    : req.target ? [{ target: req.target, selector: req.selector, value: req.value }] : [];
   for (const c of calls) {
     const sel = (c.selector ?? "0x").toLowerCase();
     if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel)) continue;
-    if (delegated(policy, c.target)) continue;
+    if (delegated(policy, req.chainId, c.target)) continue;
     let token: boolean;
     try {
       token = await isTokenContract(ctx, req.chainId, c.target);
@@ -123,13 +136,13 @@ export async function guardTokenMoves(ctx: VerbContext, policy: DelegationPolicy
       if (!(e instanceof TokenCheckUnavailable)) throw e;
       // fail closed: without an answer the call may move tokens, so it needs the human
       throw new UpError("POLICY_DENIED", `outside the delegated policy: could not check whether ${c.target} is a token contract (RPC error: ${e.message.slice(0, 160)}), so function ${sel} may move assets`, {
-        hint: "retry when the RPC works again, or ask the human to approve this exact action and pass their words with --approval",
+        hint: "retry when the RPC works again, or show the human details.approval.say and pass the code from their reply with --approval",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel, reason: "token-check-unavailable" },
       });
     }
     if (token) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (policy.allowTokenMoves${policy.allowTokenMoves ? "/tokenTargets" : ""} does not cover it)`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or to delegate this token via up policy set",
+      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${c.target} is a token contract and function ${sel} may move assets or grant spending rights (no "unlimited" budget for it in policy.tokenBudgets)`, {
+        hint: "show the human details.approval.say and pass the code from their reply with --approval, or to delegate this token via up policy set (LIMIT code)",
         details: { confirmation: { action: req.verb, chainId: req.chainId, ...req.summary }, target: c.target, selector: sel },
       });
     }

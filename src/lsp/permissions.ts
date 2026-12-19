@@ -197,6 +197,7 @@ export const PRESETS: Record<PresetName, Preset> = {
     allowedCalls: TOKEN_STANDARD_ALLOWED_CALLS,
     allowedDataKeys: [],
     notes: [
+      "Worst case: it can move every token and NFT in the profile (token-wide CALL).",
       "Cannot add/edit controllers, change ownership, extensions or receiver delegates.",
       "Native value can only go to addresses listed in AllowedCalls (with the VALUE call type).",
       "SETDATA is effective only for the data keys listed in AllowedERC725YDataKeys (none by default).",

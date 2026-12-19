@@ -94,7 +94,7 @@ defineVerb({
     if (a.unlink) {
       if (a.address !== undefined) throw new UpError("BAD_ARGS", "--unlink takes no address");
       if (!previous) return { data: { profile: identity, chainId, linked: null, changed: false }, text: `Your profile ${identity} has no linked address on ${where}; it uses ${identity} there.` };
-      await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
+      await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, body: { unlink: previous.toLowerCase() }, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
       if (ctx.flags.dryRun) return { data: { dryRun: true, profile: identity, chainId, removedLink: previous }, text: `DRY RUN: the link ${previous} on ${where} would be removed.` };
       // only this chain's entry changes, against the latest record (a concurrent link elsewhere is kept)
       await updateProfileRecord(ctx.home, identity, (latest) => {
@@ -133,7 +133,7 @@ defineVerb({
       checks: { deployed: true, lsp0: true, keyManager: km.keyManager, agentKey: agentKey ?? null, agentIsController: agentIsController ?? null },
       note: "assets sent to your profile on this chain must go to the linked address; a wrong link would point the human to someone else's contract",
     };
-    await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary, target: address });
+    await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, summary, target: address, body: { link: address.toLowerCase(), previous: previous?.toLowerCase() ?? null } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, ...summary }, text: `DRY RUN: on ${where} your profile would be ${address}.`, warnings };
     // the link keeps what was verified about it: the agent's key controls the linked address (a backup then lists that controller for it)
     await updateProfileRecord(ctx.home, identity, (latest) => {

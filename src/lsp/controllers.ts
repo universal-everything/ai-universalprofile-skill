@@ -7,7 +7,7 @@ import { encodeFunctionData, getAddress, type Address, type Hex } from "viem";
 import { UpError } from "../core/errors.ts";
 import { UP_ABI } from "./abis.ts";
 import { ADMIN_PERMISSIONS, DATA_KEYS, PERMISSIONS, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey, uint128Hex } from "./constants.ts";
-import { decodePermissions, explainPermissions, getPreset, grantWarnings, toBytes32, type PresetName } from "./permissions.ts";
+import { decodePermissions, explainPermissions, getPreset, grantWarnings, toBytes32, type Preset, type PresetName } from "./permissions.ts";
 import { describeAllowedCall, encodeAllowedCalls, encodeAllowedDataKeys, normaliseAllowedCall, validateAllowedCall, type AllowedCall, type AllowedCallInput } from "./allowed.ts";
 import type { ControllerInfo } from "./profile.ts";
 
@@ -172,13 +172,8 @@ export function wouldLockProfile(state: ControllerState, change: { address: Addr
   return adminControllers(state, change).length === 0;
 }
 
-export function requireLockApproval(approval: string | undefined): void {
-  if (!approval || !/last admin|lock/i.test(approval)) {
-    throw new UpError("CONSENT_REQUIRED", "this change removes the LAST controller that can change permissions or ownership: nobody could ever add, edit or recover controllers again", {
-      hint: 'only proceed if the human explicitly accepts this; pass their words with --approval and they must say so explicitly, e.g. --approval "I understand this removes the last admin controller and locks the profile"',
-    });
-  }
-}
+/** What the human approves when a change locks the profile (named in the code's confirmation; --yes never covers it). */
+export const LOCK_REASON = "this removes the LAST controller that can change permissions or ownership: nobody could change controllers again, nobody could ever add, edit or recover controllers";
 
 // ---------------------------------------------------------------------------
 // Recommendation (J2 / any existing profile)
@@ -186,6 +181,9 @@ export function requireLockApproval(approval: string | undefined): void {
 
 export interface RecommendationOptions {
   preset?: PresetName | string;
+  /** Autonomy level (plan WP2 "Levels", NEW-1); its preset (autonomy-run.ts levelPreset) is passed as `levelPreset`. */
+  level?: string;
+  levelPreset?: Omit<Preset, "name"> & { name: string };
   /** explicit AllowedCalls (replaces the preset default) */
   allowedCalls?: (AllowedCall | AllowedCallInput)[];
   /** extra AllowedCalls appended to the preset default */
@@ -209,7 +207,7 @@ export interface Recommendation {
 }
 
 export function recommend(controller: Address, profile: Address | undefined, opts: RecommendationOptions = {}): Recommendation {
-  const preset = getPreset(opts.preset ?? "agent-operator");
+  const preset = opts.levelPreset ?? getPreset(opts.preset ?? "agent-operator");
   let perms = preset.permissions | (opts.extraPermissions ?? 0n);
   if (opts.with4337) perms |= PERMISSIONS._4337_PERMISSION;
   const entries = (opts.allowedCalls ?? [...(preset.allowedCalls ?? []), ...(opts.allowTargets ?? []).map((t) => ({ callTypes: t.callTypes ?? ["CALL", "VALUE"], address: t.address, selector: t.selector }))]).map((e) => normaliseAllowedCall(e));
@@ -231,6 +229,7 @@ export function recommend(controller: Address, profile: Address | undefined, opt
     ...(entries.length ? entries.map((e) => `  - ${describeAllowedCall(e)}`) : ["  - none"]),
     "Allowed data keys:",
     ...(keys.length ? keys.map((k) => `  - ${k}`) : ["  - none (the agent cannot write profile data)"]),
+    ...preset.notes,
     "Enter these in the relayer dashboard or your wallet/extension (Universal Profile → controllers → add controller). Afterwards the agent verifies on-chain.",
   ];
   return {

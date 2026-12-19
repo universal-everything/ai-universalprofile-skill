@@ -16,12 +16,37 @@ describe("backup documentation", () => {
     for (const v of allVerbs().filter((x) => x.group === "backup")) expect(text, v.name).toContain(`up ${v.name}`);
     expect(text).toMatch(/One exception: the password of an account backup/);
     expect(text).toMatch(/Never read the file/);
-    expect(text).toContain("`data.password`");
+    // 2.0.0 (D5): the generated password is shown in the EXPORT confirmation, never in a result
+    expect(text).toContain("`EXPORT` confirmation");
+    expect(text).not.toContain("`data.password`");
+  });
+
+  it("2.0.0 safe channels (D4): SKILL.md and security.md carry the handling rules; no doc teaches a removed flag or --password on the CLI", () => {
+    for (const f of ["SKILL.md", "references/security.md"]) {
+      const text = read(f);
+      expect(text, f).toMatch(/direct one-to-one chat with the owner/);
+      expect(text, f).toMatch(/separate message/);
+      expect(text, f).toMatch(/never uploaded/);
+      expect(text, f).toContain("handling");
+    }
+    expect(read("references/security.md")).toMatch(/Local limits hold on MCP-only hosts; on shell hosts only the on-chain limits hold/);
+    expect(read("references/security.md")).toContain("6 characters");
+    expect(read("references/host-settings.md")).toMatch(/unverified/);
+    for (const f of ["SKILL.md", "references/security.md", "references/onboarding.md", "references/onboarding-ux.md", "references/verbs.md"]) {
+      const text = read(f);
+      expect(text, f).not.toMatch(/--explicit-consent --|--mode unencrypted --|UP_BACKUP_PASSPHRASE=|`data\.password`|--password <theirs>|--password …/);
+    }
+    // the backup verbs' options as the generated reference shows them
+    const verbsMd = read("references/verbs.md");
+    expect(verbsMd).not.toContain("| `--explicit-consent` |");
+    expect(verbsMd).not.toContain("| `--generate-password` |");
+    expect(verbsMd).toContain("| `--password-stdin` |");
   });
 
   it("security.md, onboarding.md and the changelog cover it", () => {
     expect(read("references/security.md")).toMatch(/### Account backups/);
     expect(read("references/security.md")).toMatch(/password may pass through the chat; keys may not/);
+    expect(read("references/errors.md")).toContain("`KEY_BOUND_ELSEWHERE`");
     expect(read("references/onboarding.md")).toMatch(/## Backup \(offer once/);
     expect(read("CHANGELOG.md")).toMatch(/Account backups in the Universal Profile mobile app's own format/);
   });

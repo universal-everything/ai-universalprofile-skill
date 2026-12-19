@@ -25,7 +25,7 @@ import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { recoverMessageAddress } from "viem";
 import type { ConsentRequest } from "../../src/core/types.ts";
 import { fixture, getHarness, LOCAL_CHAIN_ID, type Harness } from "./harness.ts";
-import { testContext, testSigner } from "../support/context.ts";
+import { previewThenApprove, testContext, testSigner } from "../support/context.ts";
 import type { Signer, VerbContext } from "../../src/core/types.ts";
 import { UpError } from "../../src/core/errors.ts";
 import { DEFAULT_POLICY, savePolicy } from "../../src/core/policy.ts";
@@ -125,7 +125,8 @@ const testKmTransport: ExecTransport = {
         ? encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [BigInt(calls[0].operation), calls[0].to, calls[0].value, calls[0].data] })
         : encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [calls.map((c) => BigInt(c.operation)), calls.map((c) => c.to), calls.map((c) => c.value), calls.map((c) => c.data)] }));
     const verb = (req as any).verb ?? "exec send";
-    await ctx.consent({ verb, risk: (req as any).risk ?? "write", chainId: req.chainId, summary: { path: "km (test)", description: req.description } });
+    // the request shape of the real transports (exec/common.ts consentForRequest): profile, calls, or the raw payload
+    await ctx.consent({ verb, risk: (req as any).risk ?? "write", chainId: req.chainId, profile: req.profile, calls: calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })), ...(req.payload ? { body: { payload: req.payload.toLowerCase() } } : {}), summary: { path: "km (test)", description: req.description } });
     const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: km, data: encodeFunctionData({ abi: KM_ABI, functionName: "execute", args: [payload] }) });
     return { path: "km", chainId: req.chainId, profile: req.profile, keyManager: km, gasPayer: signer.address, status: tx.status === "dry-run" ? "dry-run" : "success", txHash: tx.hash, blockNumber: tx.blockNumber, confirmation: {} };
   },
@@ -328,7 +329,9 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
 
   it("enable (super scope + deposit from the profile): links the extension, adds the EntryPoint controller, grants bit 23, verifies", async () => {
     const upBefore = await balance(h, A.up);
-    const r = await run(ctx, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
+    // 2.0.0: preview → one code (one invocation later, a minute later) → the whole plan, the profile-funded deposit included
+    const { offer, result: r } = await previewThenApprove(home, agent, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
+    expect(offer.kind).toBe("action");
     const d = r.data as any;
     expect(d.steps.map((s: any) => s.status)).toEqual(["skipped", "skipped", "done", "done"]);
     expect(d.verification.ok).toBe(true);
@@ -452,7 +455,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     };
     const r = await run(c, "exec userop", { chain, profile: A.up, to: recorder, value: "9" });
     expect((r.data as any).status).toBe("success");
-    expect(spy.log).toEqual(["consent:exec (via userop)", "sign"]);
+    expect(spy.log).toEqual(["consent:exec userop", "sign"]);
     expect(spy.signatures).toBe(1);
 
     // consent refused ⇒ nothing is signed
@@ -463,6 +466,59 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     };
     await failure(run(c2, "exec userop", { chain, profile: A.up, to: recorder, value: "9" }));
     expect(refused.signatures).toBe(0);
+  });
+
+  it("D8 MEDIUM-1: the fee ceiling holds before consent, is bound in the digest and named in say; preview → code → real with the same --max-prefund", async () => {
+    // a ceiling below the op's requiredPrefund: refused before any consent or signature, with a suggested ceiling
+    const spy = spySigner(agent);
+    const low = await failure(run(testContext(home, spy.signer, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": "1" }));
+    expect(low.code).toBe("POLICY_DENIED");
+    const d = low.details as any;
+    expect(BigInt(d.suggestedMaxPrefund)).toBeGreaterThanOrEqual(BigInt(d.requiredPrefund));
+    // the hint says when a higher ceiling needs the human's code
+    expect(low.hint).toMatch(BigInt(d.suggestedMaxPrefund) > 10n ** 16n ? /needs the human's approval code/ : /inside the default ceiling\)$/);
+    expect(spy.signatures).toBe(0);
+    // the suggested ceiling: the preview's code passes the real call with the same flag (gas may move in between)
+    const { offer, result } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": d.suggestedMaxPrefund });
+    expect(offer.say).toContain(`fee ceiling ${d.suggestedMaxPrefund} wei`);
+    expect((result.data as any).status).toBe("success");
+    // a code for one ceiling never passes a higher one
+    const pre = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9" }).then(() => "ok");
+    expect(pre).toBe("ok");
+    const v = getVerb("exec userop")!;
+    const a1 = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "9" });
+    const p1 = testContext(home, agent, { dryRun: true, yes: false, args: a1 });
+    await v.run(p1, a1);
+    const reply = p1.issuedApprovals!()[0].reply;
+    const a2 = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "9", "max-prefund": "1 ether" });
+    await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a2 }), a2)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+  });
+
+  it("MEDIUM-1 gap (re-check): --max-prefund above 0.01 native needs the human's code; at or below it --yes acts alone", async () => {
+    // above the default: --yes alone is refused with a code, before anything is signed (arguments bound as the CLI binds them)
+    const v = getVerb("exec userop")!;
+    const a = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "0", "max-prefund": "1 ether" });
+    const spy = spySigner(agent);
+    const high = await failure(v.run(testContext(home, spy.signer, { yes: true, args: a }), a));
+    expect(high.code).toBe("POLICY_DENIED");
+    expect(high.message).toMatch(/fee ceiling 1000000000000000000 wei is above the default 10000000000000000 wei/);
+    expect((high.details as any).approval.say).toContain("fee ceiling 1000000000000000000 wei");
+    expect(spy.signatures).toBe(0);
+    // the code works for exactly that call, once
+    const reply = (high.details as any).approval.reply as string;
+    const ok = await v.run(testContext(home, agent, { yes: false, approval: reply, args: a }), a);
+    expect((ok.data as any).status).toBe("success");
+    await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a }), a)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    // the preview issues a code whose say names the higher ceiling
+    const { offer } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": "1 ether" });
+    expect(offer.say).toContain("fee ceiling 1000000000000000000 wei");
+    // at or below the default: --yes alone
+    for (const mp of ["0.01 ether", "0.005 ether"]) {
+      const r = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": mp });
+      expect((r.data as any).status).toBe("success");
+    }
+    const dflt = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0" });
+    expect((dflt.data as any).status).toBe("success");
   });
 
   it("raw --payload: consent sees the decoded value, target and inner selector; control-changing or unknown payloads are admin", async () => {
@@ -634,8 +690,16 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     await run(ctxPolicy, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether" });
     expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(depBefore - parseEther("0.01"));
     // with the human's approval the third-party withdrawal goes through
-    await run(ctx, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
+    const w2 = await previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
+    expect(w2.offer.say).toMatch(/withdraw the profile's EntryPoint deposit to another address/);
     expect(await balance(h, stranger)).toBe(parseEther("0.01"));
+
+    // D8 HIGH-1 guard: the signer is part of the digest; a code previewed with one key passes no other key
+    const otherKey = testSigner();
+    const depBeforeGuard = await depositOf(ctx, LOCAL_CHAIN_ID, A.up);
+    await expect(previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger }, {}, { realSigner: otherKey })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await expect(previewThenApprove(home, agent, "account 4337 deposit", { chain, profile: A.up, amount: "0.01 ether", from: "controller" }, {}, { realSigner: otherKey })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(depBeforeGuard);
   });
 
   describe("through a bundler (ERC-7769 stub)", () => {
@@ -683,13 +747,16 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
       const sent = stub.seen.filter((m) => m === "eth_sendUserOperation").length;
       const e = await failure(run(auto, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url }));
       expect(e.code).toBe("CONSENT_REQUIRED");
-      expect(e.message).toMatch(/exec userop --bundler/);
-      expect((e.details as any).confirmation.bundler).toBe(`${stub.url}/`);
+      // 2.0.0: folded into the user operation's own consent as one CONFIG code (bundler in the digest)
+      expect((e.details as any).approval).toMatchObject({ kind: "CONFIG" });
+      expect((e.details as any).confirmation.bundlerOverride.bundler).toBe(`${stub.url}/`);
       expect(stub.seen.filter((m) => m === "eth_sendUserOperation")).toHaveLength(sent);
       // a dry run needs no consent; the human's approval lets this one call through without saving the bundler
       const dry = await run(testContext(home, agent, { yes: true, dryRun: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
       expect((dry.data as any).status).toBe("dry-run");
-      const r = await run(ctx, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      const { offer, result: r } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
+      expect(offer).toMatchObject({ kind: "CONFIG" });
+      expect(offer.say).toContain(`through bundler ${stub.url}/`);
       expect((r.data as any).confirmation.mode).toBe("bundler");
       expect(await slot(h, recorder, 1)).toBe(43n);
       expect((await ctx.config()).bundlers?.[chain]).toBeUndefined();
@@ -760,7 +827,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     expect((dry.data as any).steps.map((s: any) => s.status)).toEqual(["dry-run", "dry-run"]);
     expect((await status4337(ctx, LOCAL_CHAIN_ID, A.up, agent.address)).enabled).toBe(true);
 
-    const r = await run(ctx, "account 4337 disable", { chain, profile: A.up, withdraw: true });
+    const { result: r } = await previewThenApprove(home, agent, "account 4337 disable", { chain, profile: A.up, withdraw: true });
     expect((r.data as any).steps.map((s: any) => s.status)).toEqual(["done", "done"]);
     expect(await balance(h, A.up)).toBe(upBefore + dep);
     expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(0n);
