@@ -207,7 +207,7 @@ defineVerb({
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
   description:
     "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. " +
-    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
+    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself while no other default is set) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -279,13 +279,21 @@ defineVerb({
     }
     // the agent's own profile, deployed from this state folder, needs no code as the default (owner decision 2026-12-19);
     // proved from the record `account deploy` wrote, never from the arguments (explain/run.ts ownDeployedProfile)
-    const own = a.key === "default-profile" && (await (await loadExplain()).ownDeployedProfile(ctx, cfg.defaultProfile!));
+    // and never in place of a default that is already set. If the proof cannot be made (also when the explain chunk
+    // does not load), the code is asked as for any other address.
+    let own: (() => Promise<void>) | undefined;
+    if (a.key === "default-profile") {
+      try {
+        own = await (await loadExplain()).ownDefaultProfile(ctx, cfg.defaultProfile!, summary.replaces as string | undefined);
+      } catch {}
+    }
     if (needsHuman && !own) {
       // which profile the agent acts for and which endpoints it trusts: the human decides (SKILL-12); values are validated first
       await ctx.consent({ verb: "config set", risk: "config", summary });
     }
     if (needsHuman && ctx.flags.dryRun) return { data: { dryRun: true, key: a.key, ...(own ? { ownProfile: true } : {}) }, text: `Dry run: ${a.key} would be saved` };
     await ctx.saveConfig(cfg);
+    await own?.(); // the audit line a coded change would have left
     // never echo values: credentials must not come back into the conversation
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
     return { data: { saved: a.key, ...(own ? { ownProfile: true } : {}), ...(secret ? { stored: v ? "[redacted]" : "removed" } : {}) }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };

@@ -171,12 +171,21 @@ describe("the default profile of the agent's own, freshly deployed profile", () 
     await h.fund(key.address, parseEther("5"));
     // the key is listed in this folder's config, as init does
     const setup = testContext(other, key, { approval: "the human approves the setup" });
-    await setup.saveConfig({ ...(await setup.config()), controller: { address: key.address, backend: "memory", createdAt: new Date().toISOString() }, defaultProfile: STRANGER });
+    await setup.saveConfig({ ...(await setup.config()), controller: { address: key.address, backend: "memory", createdAt: new Date().toISOString() } });
     const m = await deployProfileFor(setup, key, h.chainId);
+    // no default is set yet (review of D1, M3: a default that is already set is never replaced without the code)
+    const { defaultProfile: _none, ...withoutDefault } = await setup.config();
+    await setup.saveConfig(withoutDefault as any);
     const plain = () => testContext(other, key, { yes: false });
     const r = await run(plain(), "config set", { key: "default-profile", value: m.profile });
     expect(r.data).toEqual({ saved: "default-profile", ownProfile: true });
     expect(JSON.parse(readFileSync(join(other, "config.json"), "utf8")).defaultProfile).toBe(m.profile);
+    // it left its line in the audit log
+    expect(readFileSync(join(other, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).at(-1)).toMatchObject({ action: "config set", decision: "policy", kind: "CONFIG", ownProfile: true, value: m.profile });
+    // once the human's choice is the default, the agent's own profile does not replace it without their code
+    await run(testContext(other, key, { yes: false, approval: "the human picks another profile" }), "config set", { key: "default-profile", value: STRANGER });
+    await expect(run(testContext(other, key, { yes: true }), "config set", { key: "default-profile", value: m.profile })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "CONFIG" } } });
+    expect(JSON.parse(readFileSync(join(other, "config.json"), "utf8")).defaultProfile).toBe(STRANGER);
     // the first state folder did not deploy that profile: there it needs the human's code
     await expect(run(testContext(home, agent, { yes: true }), "config set", { key: "default-profile", value: m.profile })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "CONFIG" } } });
     await expect(run(plain(), "config set", { key: "default-profile", value: STRANGER })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "CONFIG" } } });

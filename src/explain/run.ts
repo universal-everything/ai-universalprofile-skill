@@ -16,6 +16,7 @@ import { assertNothingSecretToWrite } from "../core/secret-guard.ts";
 import { decodeCalldata } from "../exec/common.ts";
 import { UP_ABI } from "../lsp/abis.ts";
 import { DATA_KEYS, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey } from "../lsp/constants.ts";
+import { verifyManifest, type DeploymentManifest } from "../lsp/lsp23.ts";
 import { getDataBatch } from "../lsp/profile.ts";
 import { getCode, tryRead } from "../lsp/read.ts";
 import { classifyDataKey } from "../lsp/schemas.ts";
@@ -203,11 +204,14 @@ export async function readSnapshot(ctx: VerbContext, chainId: number, profile: A
     const values = all.length ? await getDataBatch(ctx, chainId, profile, all.flatMap((a) => [permissionsKey(a), allowedCallsKey(a), allowedDataKeysKey(a)])) : [];
     const controllers: Record<string, SnapshotController> = {};
     all.forEach((a, i) => (controllers[a] = { permissions: values[i * 3] ?? "0x", allowedCalls: values[i * 3 + 1] ?? "0x", allowedData: values[i * 3 + 2] ?? "0x" }));
-    // what each admin is: a key (no code), an LSP11 recovery contract, or another contract (named, not counted)
+    // what each admin is: a key (no code), an LSP11 recovery contract, or another contract (named, not counted).
+    // Also for every controller the action touches: one that only gets its admin rights now must not count as a key
+    // when it is a contract.
+    const touchedSet = new Set(touched.map((a) => a.toLowerCase()));
     await Promise.all(
       all.map(async (a) => {
         const p = controllers[a].permissions;
-        if (p.length !== 66 || (BigInt(p) & REPAIR_PERMISSIONS) === 0n) return;
+        if (!touchedSet.has(a) && (p.length !== 66 || (BigInt(p) & REPAIR_PERMISSIONS) === 0n)) return;
         const code = await getCode(ctx, chainId, getAddress(a));
         if (!code || code === "0x") controllers[a].kind = "key";
         else controllers[a].kind = (await tryRead<boolean>(ctx, chainId, getAddress(a), ERC165, "supportsInterface", [LSP11_INTERFACE])) === true ? "recovery" : "contract";
@@ -266,7 +270,8 @@ export async function explainConsent(ctx: VerbContext, req: ConsentRequest): Pro
   if (req.chainId === undefined || (req.risk !== "write" && req.risk !== "admin")) return undefined;
   const rawPayload = (req.body as { payload?: unknown } | undefined)?.payload;
   const calls: PlannedCall[] = (req.calls ?? []).map((c) => ({ to: getAddress(c.to), value: c.value, data: c.data, ...(c.operation !== undefined ? { operation: c.operation } : {}) }));
-  const payload = !calls.length && typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? (rawPayload as Hex) : undefined;
+  // a request can carry calls AND a profile payload (account 4337 enable --deposit, disable --withdraw): both are read
+  const payload = typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? (rawPayload as Hex) : undefined;
   if (!calls.length && !payload) return undefined;
   try {
     const chainId = req.chainId;
@@ -276,7 +281,7 @@ export async function explainConsent(ctx: VerbContext, req: ConsentRequest): Pro
     const plan = simulationPlan(req);
     // the execution transports run their own eth_call before they ask (summary.path): the fallback does not repeat it
     const simulation = plan ? await runSimulation(ctx, chainId, plan, typeof s.path === "string") : undefined;
-    const all: PlannedCall[] = calls.length ? calls : profile ? [{ to: profile, value: 0n, data: payload!, operation: 0 }] : [];
+    const all: PlannedCall[] = [...calls, ...(payload && profile ? [{ to: profile, value: 0n, data: payload, operation: 0 } as PlannedCall] : [])];
     // token facts only where a token is involved: the target of a token function, or a contract the simulation saw move tokens
     const targets = all.flatMap((c) => tokenTargets(c, profile));
     const tokens = await tokenFacts(ctx, chainId, [...targets, ...(simulation ? tokensInLogs(simulation.logs) : [])]);
@@ -293,28 +298,41 @@ export async function explainConsent(ctx: VerbContext, req: ConsentRequest): Pro
         const target = await tryRead<Address>(ctx, chainId, newOwner, ERC165, "target").catch(() => undefined);
         facts.newOwnerIsKeyManager = !!target && target.toLowerCase() === profile.toLowerCase();
       }
+      // a call through another contract's execute(bytes): it is read as a call on the profile only when the chain
+      // says that contract is a Key Manager of this profile (e.g. the pending one that accepts ownership)
+      for (const c of all) {
+        if (c.to.toLowerCase() === profile.toLowerCase() || !c.data.startsWith("0x09c5eabe")) continue;
+        const target = await tryRead<Address>(ctx, chainId, c.to, ERC165, "target").catch(() => undefined);
+        if (target && target.toLowerCase() === profile.toLowerCase()) (facts.keyManagers ??= []).push(c.to);
+      }
     }
     const input: ActionInput = { verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), ...(snapshot ? { snapshot } : {}), ...(simulation ? { simulation } : {}), functionName, facts };
     const e = explainAction(input);
     inputs.set(e, { action: input });
     return e;
   } catch (e) {
-    ctx.log(`explanation skipped: ${(e as Error)?.message ?? e}`);
-    return undefined;
+    // the preview failed for a reason nobody foresaw: the explanation is then what the calls themselves say, with a
+    // note that nothing was previewed (never silently nothing)
+    ctx.log(`preview skipped: ${(e as Error)?.message ?? e}`);
+    return readOffline(ctx, req, true);
   }
 }
 
-/** What a request's calls say they do, without the network: no simulation, no token facts (amounts in base units). */
-async function readOffline(ctx: Pick<VerbContext, "registry" | "config" | "home">, req: ConsentRequest): Promise<Explanation | undefined> {
+/**
+ * What a request's calls say they do, without the network: no simulation, no token facts (amounts in base units).
+ * `previewFailed`: it stands in for an explanation whose preview failed, and says so.
+ */
+async function readOffline(ctx: Pick<VerbContext, "registry" | "config" | "home">, req: ConsentRequest, previewFailed = false): Promise<Explanation | undefined> {
   if (req.chainId === undefined) return undefined;
   const rawPayload = (req.body as { payload?: unknown } | undefined)?.payload;
   const calls: PlannedCall[] = (req.calls ?? []).map((c) => ({ to: getAddress(c.to), value: c.value, data: c.data, ...(c.operation !== undefined ? { operation: c.operation } : {}) }));
-  const payload = !calls.length && typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? (rawPayload as Hex) : undefined;
+  const payload = typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? (rawPayload as Hex) : undefined;
   if (!calls.length && !payload) return undefined;
   try {
     const profile = req.profile ? getAddress(req.profile) : undefined;
     const lookup = await lookupFor(ctx, req.chainId, profile, req.signer, await cachedFacts(ctx.home, req.chainId, calls.map((c) => c.to)));
-    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), functionName });
+    const simulation = previewFailed ? { simulation: { report: { method: "none" as const, exact: true, incomplete: "The effects of this action could not be previewed.", caveats: ["I can only tell you what the call says, not what it really does."] }, logs: [] } } : {};
+    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...(payload ? { payload } : {}), ...simulation, functionName });
   } catch {
     return undefined;
   }
@@ -433,6 +451,9 @@ export async function finishError(ctx: VerbContext, err: UpError, x: Explained |
 // up activity
 // ---------------------------------------------------------------------------
 
+const MAX_ACTIVITY_ITEMS = 1000;
+const MAX_ACTIVITY_EVENTS = 100;
+
 export async function runActivity(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
   let period;
   try {
@@ -458,9 +479,14 @@ export async function runActivity(ctx: VerbContext, a: Record<string, any>): Pro
     }
   }
   const report = buildActivity(lines, period, await wordsFor(ctx));
-  const limit = Number.isSafeInteger(a.limit) && a.limit > 0 ? (a.limit as number) : 200;
-  const warnings = unreadable ? [`${unreadable} line(s) of the audit log could not be read and are left out`] : undefined;
-  return { data: { ...report, items: report.items.slice(-limit) }, text: report.say, ...(warnings ? { warnings } : {}) };
+  // the answer stays a size an agent can read: at most 1000 items (200 unless asked) and the 100 latest notes
+  const limit = Math.min(Number.isSafeInteger(a.limit) && a.limit > 0 ? (a.limit as number) : 200, MAX_ACTIVITY_ITEMS);
+  const warnings = [
+    ...(unreadable ? [`${unreadable} line(s) of the audit log could not be read and are left out`] : []),
+    ...(report.items.length > limit ? [`${report.items.length - limit} earlier item(s) are left out of the list (the counts and totals include them); ask for a shorter period to see them`] : []),
+    ...(report.events.length > MAX_ACTIVITY_EVENTS ? [`${report.events.length - MAX_ACTIVITY_EVENTS} earlier note(s) are left out`] : []),
+  ];
+  return { data: { ...report, items: report.items.slice(-limit), events: report.events.slice(-MAX_ACTIVITY_EVENTS) }, text: report.say, ...(warnings.length ? { warnings } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -468,19 +494,51 @@ export async function runActivity(ctx: VerbContext, a: Record<string, any>): Pro
 // ---------------------------------------------------------------------------
 
 /**
- * True when `address` is a profile this state folder deployed itself: its record holds the deployment manifest that
- * `account deploy` saved, with a finished deployment whose deployer, and the manifest's first controller, are keys
- * of this folder. The proof is local state written at deploy time; nothing the agent passes in can make it true.
+ * True when `address` is a profile this state folder deployed itself, on the network in use, and it is there:
+ *  - its record holds the deployment manifest that `account deploy` saved, for this address, and the manifest is
+ *    consistent (lsp23.ts verifyManifest: the addresses follow from its own deployment call);
+ *  - the manifest's first controller is the key this folder signs with now (not a replaced one);
+ *  - on the network in use (the --chain of the call, else the default network) the record holds a finished
+ *    deployment with a real transaction hash, sent by a key of this folder;
+ *  - on that network the profile exists and its owner is the manifest's Key Manager (read now).
+ * The proof is local state written at deploy time plus one read of the network; nothing the agent passes in can
+ * make it true. Any doubt (no network, no record, a damaged file) is "no": the CONFIG code is asked.
  */
 export async function ownDeployedProfile(ctx: VerbContext, address: Address): Promise<boolean> {
   try {
     const record = await readProfileRecord(ctx.home, address);
-    const m = record.deployment as { profile?: string; controller?: string; deployments?: Record<string, { status?: string; deployer?: string; txHash?: string }> } | undefined;
-    if (!m || typeof m.profile !== "string" || m.profile.toLowerCase() !== address.toLowerCase() || typeof m.controller !== "string") return false;
-    const keys = new Set(configKeys(await ctx.config()).map((k) => k.address.toLowerCase()));
-    if (!keys.has(m.controller.toLowerCase())) return false;
-    return Object.values(m.deployments ?? {}).some((d) => d?.status === "deployed" && typeof d.txHash === "string" && typeof d.deployer === "string" && keys.has(d.deployer.toLowerCase()));
+    const m = record.deployment as (DeploymentManifest & { controller?: string }) | undefined;
+    if (!m || typeof m.profile !== "string" || m.profile.toLowerCase() !== address.toLowerCase() || typeof m.controller !== "string" || typeof m.keyManager !== "string") return false;
+    if (!verifyManifest(m).ok) return false;
+    const cfg = await ctx.config();
+    const all = configKeys(cfg);
+    const keys = new Set(all.map((k) => k.address.toLowerCase()));
+    // the key in use, and the keys this folder holds for single networks; a key that was replaced proves nothing
+    const current = new Set([cfg.controller?.address, ...Object.values(cfg.chainControllers ?? {}).map((k) => (k as { address?: string } | undefined)?.address)].filter((a): a is string => typeof a === "string").map((a) => a.toLowerCase()));
+    if (!current.has(m.controller.toLowerCase())) return false;
+    let chainId: number;
+    try {
+      chainId = ctx.chainId();
+    } catch {
+      return false;
+    }
+    const d = (m.deployments ?? {})[String(chainId)] as { status?: string; deployer?: string; txHash?: string } | undefined;
+    if (!d || d.status !== "deployed" || typeof d.txHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(d.txHash) || typeof d.deployer !== "string" || !keys.has(d.deployer.toLowerCase())) return false;
+    const owner = await tryRead<Address>(ctx, chainId, getAddress(address), UP_ABI, "owner");
+    return typeof owner === "string" && owner.toLowerCase() === m.keyManager.toLowerCase();
   } catch {
     return false;
   }
+}
+
+/**
+ * `config set default-profile` without a CONFIG code (owner decision 2026-12-19): only for the agent's own, freshly
+ * deployed profile (ownDeployedProfile), and only when it does not replace a default that is already set: a default
+ * the human chose (or approved) is never changed without their code. Returns undefined ("ask for the code"), or the
+ * function the verb calls once the setting is saved: it writes the audit line a coded change would have left.
+ */
+export async function ownDefaultProfile(ctx: VerbContext, address: Address, previous: string | undefined): Promise<(() => Promise<void>) | undefined> {
+  if (previous && previous.toLowerCase() !== address.toLowerCase()) return undefined;
+  if (!(await ownDeployedProfile(ctx, address))) return undefined;
+  return () => audit(ctx.home, { key: "default-profile", value: address, what: `make ${address.slice(0, 6)}…${address.slice(-4)}, the profile I created myself, the profile I act for by default`, severity: "notable", action: "config set", risk: "config", decision: "policy", kind: "CONFIG", ownProfile: true, local: true });
 }
