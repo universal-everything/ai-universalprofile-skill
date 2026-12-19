@@ -217,7 +217,9 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
   // native value: the calls when there are any (top-level and nested), else the request's own value
   usage.native = req.calls?.length ? expanded.calls.reduce((t, c) => t + c.value, 0n) : (req.value ?? 0n);
   const chainId = req.chainId;
-  if (req.risk === "write" && chainId !== undefined) {
+  // the selector rules (amounts, value-moving functions) for writes and admin actions alike (1.x checked value-moving
+  // selectors for every risk class); the RPC probe of unknown functions on token contracts for writes only
+  if ((req.risk === "write" || req.risk === "admin") && chainId !== undefined) {
     const spend = await readSpend(ctx.home);
     // a request without calls but with a target and selector is checked as that one call (its amount is unknown)
     const checked = req.calls?.length ? expanded.calls : req.target && req.selector ? [{ to: req.target, value: req.value ?? 0n, data: req.selector }] : [];
@@ -253,6 +255,7 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
         why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
         continue;
       }
+      if (req.risk !== "write") continue;
       try {
         await guardTokenMoves(ctx, policy, { ...req, calls: [{ to: c.to, value: c.value, data: c.data }] });
       } catch (e) {

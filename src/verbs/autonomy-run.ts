@@ -24,6 +24,7 @@ import { readControllerPermissions, readControllers } from "../lsp/profile.ts";
 import { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } from "../lsp/constants.ts";
 import { getPreset, type Preset } from "../lsp/permissions.ts";
 import type { RecommendationOptions } from "../lsp/controllers.ts";
+import { controllerFor } from "../signer/select.ts";
 
 // ---------------------------------------------------------------------------
 // Reading a policy file (plan 4.1): conversion and the fail-closed cases (loadPolicy in core/policy.ts calls these)
@@ -413,7 +414,8 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
   if (!a.offline) {
     try {
       const chainId = ctx.chainId(a.chain);
-      const signer = await ctx.signer(chainId).catch(() => undefined);
+      // the agent's key address from the config (a read verb does not open the key store), else the signer's
+      const signer = controllerFor(await ctx.config(), chainId) ?? (await ctx.signer(chainId).catch(() => undefined));
       const profile = await ctx.profile(a.profile, chainId);
       chain = { chainId, profile };
       if (!(await hasCode(ctx, chainId, profile))) chain.deployed = "no: the profile is not deployed on this chain; the first key would control this address if anyone deployed it here";
@@ -424,7 +426,7 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
           const value = me.permissions.value;
           chain.agentKey = { address: signer.address, permissions: me.permissions.names, allowedCalls: me.allowedCallsDescribed, allowedDataKeys: me.allowedDataKeys };
           const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && !/^0x(ff){4}$/i.test(c.standard) && (c.callTypes & 2) !== 0) || (value & (PERMISSIONS.SUPER_CALL | PERMISSIONS.SUPER_TRANSFERVALUE)) !== 0n;
-          if (tokenWide && (policy.level === "look" || policy.level === "social" || policy.level === "ask-me")) flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId}: narrow it with a new authorize link`);
+          if (tokenWide && policy.level !== "own-account" && policy.level !== "budget") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId} (it can move every token in the profile if it goes around the skill): narrow it with a new link, up permissions authorize-link --level ask-me`);
           if ((value & ADMIN_PERMISSIONS) !== 0n && policy.level !== "own-account" && policy.level !== "custom") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key can change controllers or ownership on chain ${chainId}`);
           if (policy.level === "look" && (value & PERMISSIONS.SIGN) !== 0n) flags.push("level Look but the agent's key has SIGN");
           const all = await readControllers(ctx, chainId, profile, { limit: 20 }).catch(() => undefined);

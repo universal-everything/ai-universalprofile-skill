@@ -1,7 +1,7 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint aed8a8771753 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s13, $s20, $s25, $s28, $s29, $s30, $s38, $s41 } from "./app.mjs";
+// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s10, $s11, $s13, $s20, $s25, $s28, $s29, $s30, $s36, $s38, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -30,6 +30,7 @@ const { tryRead, getBalance, hasCode } = $s30;
 const { readControllerPermissions, readControllers } = $s29;
 const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s25;
 const { getPreset } = $s28;
+const { controllerFor } = $s36;
 var LOOK_CEILINGS = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
 var UINT = /^(0|[1-9][0-9]{0,77})$/;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -335,7 +336,7 @@ async function runAutonomyShow(ctx, a) {
   if (!a.offline) {
     try {
       const chainId = ctx.chainId(a.chain);
-      const signer = await ctx.signer(chainId).catch(() => void 0);
+      const signer = controllerFor(await ctx.config(), chainId) ?? await ctx.signer(chainId).catch(() => void 0);
       const profile = await ctx.profile(a.profile, chainId);
       chain = { chainId, profile };
       if (!await hasCode(ctx, chainId, profile)) chain.deployed = "no: the profile is not deployed on this chain; the first key would control this address if anyone deployed it here";
@@ -346,7 +347,7 @@ async function runAutonomyShow(ctx, a) {
           const value = me.permissions.value;
           chain.agentKey = { address: signer.address, permissions: me.permissions.names, allowedCalls: me.allowedCallsDescribed, allowedDataKeys: me.allowedDataKeys };
           const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && !/^0x(ff){4}$/i.test(c.standard) && (c.callTypes & 2) !== 0) || (value & (PERMISSIONS.SUPER_CALL | PERMISSIONS.SUPER_TRANSFERVALUE)) !== 0n;
-          if (tokenWide && (policy.level === "look" || policy.level === "social" || policy.level === "ask-me")) flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId}: narrow it with a new authorize link`);
+          if (tokenWide && policy.level !== "own-account" && policy.level !== "budget") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId} (it can move every token in the profile if it goes around the skill): narrow it with a new link, up permissions authorize-link --level ask-me`);
           if ((value & ADMIN_PERMISSIONS) !== 0n && policy.level !== "own-account" && policy.level !== "custom") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key can change controllers or ownership on chain ${chainId}`);
           if (policy.level === "look" && (value & PERMISSIONS.SIGN) !== 0n) flags.push("level Look but the agent's key has SIGN");
           const all = await readControllers(ctx, chainId, profile, { limit: 20 }).catch(() => void 0);

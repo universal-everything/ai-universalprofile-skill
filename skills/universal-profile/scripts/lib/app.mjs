@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint aed8a8771753 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7940,7 +7940,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "aed8a8771753" : "source";
+var SOURCE = true ? "f62f2aae75f6" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -10163,12 +10163,12 @@ var lsp0Transport = {
 
 // src/exec/relay.ts
 init_errors();
+import { decodeFunctionData as decodeFunctionData3, getAddress as getAddress21, keccak256 as keccak25611, toBytes as toBytes3, zeroAddress as zeroAddress3 } from "./vendor-viem.mjs";
 init_tx();
 init_abis();
 init_profile();
 init_permissions();
 init_read2();
-import { decodeFunctionData as decodeFunctionData3, getAddress as getAddress21, keccak256 as keccak25611, toBytes as toBytes3, zeroAddress as zeroAddress3 } from "./vendor-viem.mjs";
 import { encodeFunctionData as encodeFunctionData8 } from "./vendor-viem.mjs";
 
 // src/lsp/lsp25.ts
@@ -10419,7 +10419,8 @@ var relayTransport = {
         relayEntry: "KeyManager.executeRelayCall(signature, nonce, validityTimestamps, payload) — the signature is created only after approval; the relayer receives {address, chainId, transaction:{abi: payload, signature, nonce, validityTimestamps}} (no chainId for lukso-live; nonce = the full getNonce value and validityTimestamps, both as exact 0x hex)"
       }
     });
-    const decision = await consentForRequest(ctx, req, confirmation);
+    const relayCtx = vstate === "not-yet-valid" ? humanRequired(ctx, "the signed call becomes valid only later (a future --valid-from), so it could be used long after this approval") : ctx;
+    const decision = await consentForRequest(relayCtx, req, confirmation);
     if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation, warnings };
     if (nonce === void 0 || channel === void 0) throw new UpError("INTERNAL", "relay nonce missing outside a dry run");
     let entryCalldata, signature, pending;

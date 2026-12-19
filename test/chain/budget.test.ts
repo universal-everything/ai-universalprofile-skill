@@ -96,6 +96,7 @@ describe("Budget: the chain is the wall (plan 5.2)", () => {
     const bal = BigInt(await h.request<Hex>("eth_getBalance", [A.profile, "latest"]));
     const refused = await run(actx, "exec send", { to: shop, value: String(bal + 1n), via: "km" }).catch((e) => e);
     expect(refused).toBeInstanceOf(Error);
+    expect(refused.code).not.toBe("POLICY_DENIED"); // the skill let it through (wide open): the chain refused it
     await expect(raw(agent, A.keyManager, asProfile(shop, "0x", bal + 1n))).rejects.toThrow(/reverted/);
     expect(BigInt(await h.request<Hex>("eth_getBalance", [A.profile, "latest"]))).toBe(bal);
   });
@@ -126,6 +127,11 @@ describe("Budget: the chain is the wall (plan 5.2)", () => {
     // with a fresh allowance the report shows it
     await run(hctx, "token approve", { asset: token, operator: A.profile, amount: "7", raw: true, via: "km" });
     expect((await run(actx, "autonomy show", {})).data.chain.tokens[0].allowanceLeft).toBe("7");
+    // a level that does not match the key: Social on a key that controls the profile (agent-owner)
+    await savePolicy(home, { ...INITIAL_POLICY, level: "social", targets: [A.profile], selectors: ["0x4dbf27cc"] });
+    const flags = (await run(actx, "autonomy show", {})).data.flags.join("\n");
+    expect(flags).toMatch(/level Social but the agent's key has token-wide CALL or SUPER_CALL/);
+    expect(flags).toMatch(/level Social but the agent's key can change controllers/);
   });
 
   it("the Budget preset's daily token budget is enforced by the skill; a code lets one transfer through and it counts", async () => {

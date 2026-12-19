@@ -179,8 +179,10 @@ export function parseSiwe(message: string): SiweFields | undefined {
   const lines = message.replace(/\r\n/g, "\n").split("\n");
   const head = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^\s/?#]+) wants you to sign in with your Ethereum account:$/.exec(lines[0] ?? "");
   if (!head || !/^0x[0-9a-fA-F]{40}$/.test(lines[1] ?? "") || lines[2] !== "") return undefined;
+  // EIP-4361: address LF LF [statement LF] LF "URI: " — without a statement two empty lines (one also accepted)
   let i = 3;
-  if (lines[i] !== undefined && !lines[i].startsWith("URI: ")) {
+  if (lines[i] === "") i++;
+  else if (lines[i] !== undefined && !lines[i].startsWith("URI: ")) {
     if (lines[i + 1] !== "") return undefined; // a statement line, then an empty line
     i += 2;
   }

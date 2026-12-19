@@ -14,6 +14,7 @@
 import { decodeFunctionData, getAddress, keccak256, toBytes, zeroAddress, type Address, type Hex } from "viem";
 import type { Signer, VerbContext } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
+import { humanRequired } from "../core/context.ts";
 import { explorerTxUrl, simulate, waitForReceipt } from "../chain/tx.ts";
 import { encodeFunctionData } from "viem";
 import { KM_ABI } from "../lsp/abis.ts";
@@ -146,7 +147,9 @@ export const relayTransport: ExecTransport = {
       },
     });
 
-    const decision = await consentForRequest(ctx, req, confirmation);
+    // a window that starts later is not bounded by the duration cap (it could be used long after the approval): a code
+    const relayCtx = vstate === "not-yet-valid" ? humanRequired(ctx, "the signed call becomes valid only later (a future --valid-from), so it could be used long after this approval") : ctx;
+    const decision = await consentForRequest(relayCtx, req, confirmation);
     if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation, warnings };
     if (nonce === undefined || channel === undefined) throw new UpError("INTERNAL", "relay nonce missing outside a dry run");
 

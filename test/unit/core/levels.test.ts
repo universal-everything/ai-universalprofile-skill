@@ -1,6 +1,7 @@
 // Plan WP2: level presets, the loosening rule of policy set (LIMIT / action), policy preset (LEVEL), the sign-in
 // (EIP-4361) rule of sign message, the level presets of permissions recommend / authorize-link (NEW-1), autonomy show.
 import { describe, expect, it } from "vitest";
+import { encodeFunctionData, parseAbi } from "viem";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -145,6 +146,9 @@ describe("sign message: the sign-in (EIP-4361) rule (SKILL-11)", () => {
   it("parses well-formed messages only", () => {
     expect(parseSiwe(siwe())).toMatchObject({ domain: "app.example", chainId: 42, uri: "https://app.example/login" });
     expect(parseSiwe(siwe({ statement: false }))).toBeDefined();
+    // the EIP-4361 form without a statement: two empty lines before URI (viem, SIWE libraries)
+    expect(parseSiwe(siwe({ statement: false }).replace("\n\nURI:", "\n\n\nURI:"))).toMatchObject({ domain: "app.example" });
+    expect(parseSiwe(siwe().replace("\n\nURI:", "\n\n\nURI:"))).toBeUndefined(); // a statement then two empty lines is malformed
     expect(parseSiwe(siwe() + "\nResources:\n- https://app.example/a")).toBeDefined();
     expect(parseSiwe("hello")).toBeUndefined();
     expect(parseSiwe(siwe().replace("Version: 1", "Version: 2"))).toBeUndefined();
@@ -248,5 +252,53 @@ describe("doctor: the policy line (plan 4.1)", () => {
     expect(policy(await run(home, "doctor", { offline: true }))).toEqual({ name: "policy", ok: true, detail: "level Look" });
     writeFileSync(join(home, "policy.json"), "[1");
     expect(policy(await run(home, "doctor", { offline: true }))).toMatchObject({ ok: false, detail: expect.stringMatching(/could not be read/) });
+  });
+});
+
+describe("token budgets per standard and admin actions (policy-eval)", () => {
+  const ERC721 = "0x00000000000000000000000000000000000007a1";
+  const abi = parseAbi(["function transfer(address,uint256)", "function approve(address,uint256)", "function transferFrom(address,address,uint256)", "function safeTransferFrom(address,address,uint256,uint256,bytes)", "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "function transfer(address,address,uint256,bool,bytes)"]);
+  const ONE = ("0x" + "0".repeat(63) + "1") as `0x${string}`;
+  const ZERO = ("0x" + "0".repeat(64)) as `0x${string}`;
+  // ERC-721 answers supportsInterface(0x80ac58cd); everything else answers no
+  const ctx = (home: string): any => ({ home, rpc: { request: async (_c: number, m: string, p: any[]) => (m === "eth_call" ? (p[0].to.toLowerCase() === ERC721 && p[0].data.slice(10, 18) === "80ac58cd" ? ONE : ZERO) : "0x6080") } });
+  const req = (to: string, data: `0x${string}`, risk: "write" | "admin" = "write") => ({ verb: "exec send", risk, chainId: 42, summary: {}, calls: [{ to: to as any, value: 0n, data, operation: 0 }] });
+  const ev = async (p: DelegationPolicy, r: any) => (await import("../../../src/core/policy-eval.ts")).evaluatePolicy(ctx(tmp()), p, r);
+
+  it("ERC-20 transfer, approve and transferFrom count units; ERC-721 transferFrom and approve count one item; ERC-1155 counts quantities", async () => {
+    const b = (perDay: string, t = TOKEN) => v2({ tokenBudgets: { [`*:${t}`]: { perDay } } });
+    const e = (fn: string, args: unknown[]) => encodeFunctionData({ abi, functionName: fn as any, args: args as any });
+    expect(await ev(b("10"), req(TOKEN, e("transfer", [ME, 11n])))).toMatch(/daily budget \(10\)/);
+    expect(await ev(b("10"), req(TOKEN, e("transfer", [ME, 10n])))).toBeUndefined();
+    expect(await ev(b("10"), req(TOKEN, e("approve", [ME, 11n])))).toMatch(/daily budget/);
+    expect(await ev(b("10"), req(TOKEN, e("approve", [ME, 2n ** 256n - 1n])))).toMatch(/unlimited approval/);
+    expect(await ev(b("10"), req(TOKEN, e("transferFrom", [ME, ME, 11n])))).toMatch(/daily budget/);
+    // ERC-721: the same selectors count one item (token id 99 is not an amount)
+    expect(await ev(b("1", ERC721), req(ERC721, e("transferFrom", [ME, ME, 99n])))).toBeUndefined();
+    expect(await ev(b("1", ERC721), req(ERC721, e("approve", [ME, 99n])))).toBeUndefined();
+    expect(await ev(b("0", ERC721), req(ERC721, e("transferFrom", [ME, ME, 99n])))).toMatch(/daily budget \(0\)/);
+    expect(await ev(b("4"), req(TOKEN, e("safeTransferFrom", [ME, ME, 7n, 5n, "0x"])))).toMatch(/daily budget \(4\)/);
+    expect(await ev(b("4"), req(TOKEN, e("safeBatchTransferFrom", [ME, ME, [1n, 2n], [2n, 2n], "0x"])))).toBeUndefined();
+  });
+
+  it("an admin action carrying a value-moving call is checked too (allowAdmin does not cover token moves)", async () => {
+    const lsp7 = encodeFunctionData({ abi, functionName: "transfer", args: [ME, ME, 5n, true, "0x"] });
+    expect(await ev(v2({ allowAdmin: true }), req(TOKEN, lsp7, "admin"))).toMatch(/no budget/);
+    const home = tmp();
+    await savePolicy(home, v2({ allowAdmin: true }));
+    await expect(decideFor(home, { yes: true }, req(TOKEN, lsp7, "admin") as any)).rejects.toMatchObject({ code: "POLICY_DENIED" });
+    await savePolicy(home, v2({ allowAdmin: true, tokenBudgets: { [`*:${TOKEN}`]: { perDay: "5" } } }));
+    expect((await decideFor(home, { yes: true }, req(TOKEN, lsp7, "admin") as any)).via).toBe("policy");
+  });
+
+  it("authorize-link --level look and social build the level's permissions through buildAuthorizeRequest", async () => {
+    const { buildAuthorizeRequest } = await import("../../../src/lsp/authorize-link.ts");
+    const build = (level: string) => buildAuthorizeRequest({ controller: ME, chainId: 42, ...(levelLink({ level }) as any) });
+    const look = build("look");
+    expect(look.permissions.names).toEqual(["STATICCALL"]);
+    expect(look.allowedCalls.entries).toHaveLength(6);
+    const social = build("social");
+    expect(social.permissions.names.sort()).toEqual(["CALL", "EXECUTE_RELAY_CALL", "SETDATA"]);
+    expect(social.allowedDataKeys.keys).toHaveLength(1);
   });
 });

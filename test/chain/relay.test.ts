@@ -121,6 +121,16 @@ describe("relayer verbs and the relay path", () => {
     await expect(run(testContext(actx.home, agent, { yes: false, approval: offer.reply }), "exec relay", { to: recA, value: "777", data: "0x01020304" })).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
   });
 
+  it("2.0.0 (WP2): a relay window above maxRelayValiditySeconds, unlimited, or starting in the future needs the human's code", async () => {
+    const yes = testContext(actx.home, agent, { yes: true });
+    const now = Math.floor(Date.now() / 1000);
+    for (const args of [{ validity: 7200 }, { validity: 0 }, { "valid-from": now + 365 * 86400, "valid-until": now + 365 * 86400 + 600 }]) {
+      const e = await run(yes, "exec relay", { to: recA, data: "0x01020304", ...args }).catch((x) => x);
+      expect(e.code, JSON.stringify(args)).toMatch(/POLICY_DENIED|CONSENT_REQUIRED/);
+      expect(e.details.approval.say, JSON.stringify(args)).toBeDefined();
+    }
+  });
+
   it("exec send --via auto chooses relay (relayer covers the chain, quota > 0)", async () => {
     const r = await run(actx, "exec send", { to: recA, data: "0x05", via: "auto" });
     expect(r.data.path).toBe("relay");

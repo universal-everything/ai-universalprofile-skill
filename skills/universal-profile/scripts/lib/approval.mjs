@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint aed8a8771753 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -302,7 +302,7 @@ async function analyse(ctx, policy, req) {
   }
   usage.native = req.calls?.length ? expanded.calls.reduce((t, c) => t + c.value, 0n) : req.value ?? 0n;
   const chainId = req.chainId;
-  if (req.risk === "write" && chainId !== void 0) {
+  if ((req.risk === "write" || req.risk === "admin") && chainId !== void 0) {
     const spend = await readSpend(ctx.home);
     const checked = req.calls?.length ? expanded.calls : req.target && req.selector ? [{ to: req.target, value: req.value ?? 0n, data: req.selector }] : [];
     for (const c of checked) {
@@ -335,6 +335,7 @@ async function analyse(ctx, policy, req) {
         why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
         continue;
       }
+      if (req.risk !== "write") continue;
       try {
         await guardTokenMoves(ctx, policy, { ...req, calls: [{ to: c.to, value: c.value, data: c.data }] });
       } catch (e) {
