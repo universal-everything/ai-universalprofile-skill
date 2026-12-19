@@ -1,20 +1,21 @@
 // Universal Profile skill — message and typed-data signing (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s10, $s14, $s26, $s28, $s29, $s30, $s33 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s15, $s24, $s29, $s31, $s32, $s33, $s36 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/lsp/sign-run.ts
+const { loadExplain } = $s24;
 import { getAddress, hashMessage, hashTypedData, isHex } from "./vendor-viem.mjs";
-const { UpError } = $s10;
-const { loadPolicy } = $s14;
-const { ERC1271_MAGIC, extensionKey } = $s26;
-const { hasPermission } = $s29;
-const { getData } = $s30;
-const { preflightProfileOnChain } = $s28;
-const { isValidSignature1271, parseTypedData } = $s33;
+const { UpError } = $s11;
+const { loadPolicy } = $s15;
+const { ERC1271_MAGIC, extensionKey } = $s29;
+const { hasPermission } = $s32;
+const { getData } = $s33;
+const { preflightProfileOnChain } = $s31;
+const { isValidSignature1271, parseTypedData } = $s36;
 function typedDataWarnings(td) {
   const w = [];
   const pt = String(td.primaryType);
@@ -114,7 +115,15 @@ async function signFlow(ctx, a, kind) {
   };
   const verifyingContract = td && td.domain?.verifyingContract ? getAddress(td.domain.verifyingContract) : void 0;
   const notSignIn = kind === "message" ? await signMessageRule(ctx.home, message, chainId) : void 0;
+  const explain = await (await loadExplain()).explainSigning(ctx, {
+    ...chainId !== void 0 ? { chainId } : {},
+    ...profile ? { profile } : {},
+    signer: signer.address,
+    as,
+    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : message.raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td.domain, primaryType: String(td.primaryType), message: td.message }
+  });
   await ctx.consent({
+    ...explain ? { explain } : {},
     verb: `sign ${kind}`,
     risk: blind || valueMoving ? "admin" : "write",
     chainId,

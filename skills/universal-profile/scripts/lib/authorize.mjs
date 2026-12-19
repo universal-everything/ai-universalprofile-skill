@@ -1,31 +1,31 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s10, $s12, $s15, $s18, $s19, $s20, $s23, $s24, $s25, $s26, $s29, $s30, $s31, $s32, $s37, $s39 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s13, $s16, $s19, $s20, $s21, $s26, $s27, $s28, $s29, $s32, $s33, $s34, $s35, $s40, $s42 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/lsp/authorize-run.ts
-const { UpError: UpError2 } = $s10;
-const { releaseKeys } = $s12;
-const { readProfileRecord } = $s15;
-const { controllerFor, localControllers } = $s37;
-const { qrMatrix, qrPng } = $s20;
-const { writeMedia } = $s19;
-const { blockiePng } = $s18;
-const { describeAllowedCall: describeAllowedCall2, isWildcardAddress, normaliseAllowedCall: normaliseAllowedCall2 } = $s23;
-const { decodePermissions: decodePermissions2, explainPermissions, TOKEN_INTERFACE_IDS: TOKEN_INTERFACE_IDS2 } = $s29;
-const { ADMIN_PERMISSIONS, CALLTYPE: CALLTYPE2 } = $s26;
-const { readControllerPermissions, resolveKeyManager } = $s30;
-const { hasCode } = $s31;
-const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s25;
-const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s24;
+const { UpError: UpError2 } = $s11;
+const { releaseKeys } = $s13;
+const { readProfileRecord } = $s16;
+const { controllerFor, localControllers } = $s40;
+const { qrMatrix, qrPng } = $s21;
+const { writeMedia } = $s20;
+const { blockiePng } = $s19;
+const { describeAllowedCall: describeAllowedCall2, isWildcardAddress, normaliseAllowedCall: normaliseAllowedCall2 } = $s26;
+const { decodePermissions: decodePermissions2, explainPermissions, TOKEN_INTERFACE_IDS: TOKEN_INTERFACE_IDS2 } = $s32;
+const { ADMIN_PERMISSIONS, CALLTYPE: CALLTYPE2 } = $s29;
+const { readControllerPermissions, resolveKeyManager } = $s33;
+const { hasCode } = $s34;
+const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s28;
+const { AUTHORIZE_WEBSITE: AUTHORIZE_WEBSITE2, authorizeDefaultChainId: authorizeDefaultChainId2 } = $s27;
 
 // src/lsp/authorize-link.ts
 import { getAddress, isAddress } from "./vendor-viem.mjs";
-const { UpError } = $s10;
-const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s26;
+const { UpError } = $s11;
+const { CALLTYPE, DATA_KEYS, PERMISSIONS, WILDCARD_ADDRESS, WILDCARD_BYTES4 } = $s29;
 const {
   decodeAllowedCalls,
   decodeAllowedDataKeys,
@@ -34,16 +34,16 @@ const {
   encodeAllowedDataKeys,
   normaliseAllowedCall,
   validateAllowedCall
-} = $s23;
-const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s29;
-const { allowedKeyFor } = $s32;
-const { lsp26Registry } = $s39;
-const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s24;
+} = $s26;
+const { decodePermissions, toBytes32, TOKEN_INTERFACE_IDS } = $s32;
+const { allowedKeyFor } = $s35;
+const { lsp26Registry } = $s42;
+const { AUTHORIZE_WEBSITE, CAPABILITIES, authorizeDefaultChainId, authorizeNetwork } = $s27;
 var AUTHORIZE_PATH = "/authorize";
 var LINK_LIMITS = { maxNameLength: 48, maxPurposeLength: 200, maxAllowedCalls: 16, maxAllowedDataKeys: 16, maxUrlLength: 4096 };
 var CAPABILITY_TEXT = {
-  tokens: { summary: "CALL to any contract that reports an LSP7 interface id, any function (use and send every LSP7 token the profile holds)", human: "use and send your tokens" },
-  nfts: { summary: "CALL to any contract that reports an LSP8 interface id, any function (use and send every NFT the profile holds)", human: "use and send your NFTs" },
+  tokens: { summary: "CALL to any contract that reports an LSP7 interface id, any function (use and send every LSP7 token the profile holds)", human: "send any of your tokens, any amount, to anyone, without asking you each time" },
+  nfts: { summary: "CALL to any contract that reports an LSP8 interface id, any function (use and send every NFT the profile holds)", human: "send any of your NFTs to anyone, without asking you each time" },
   social: { summary: "CALL to the LSP26 follower registry: follow, unfollow, followBatch, unfollowBatch", human: "follow and unfollow profiles for you" },
   profile: { summary: "SETDATA on the LSP3Profile key only (name, description, pictures, links, tags)", human: "update your profile name, description and pictures" },
   pay: { summary: "TRANSFERVALUE to the listed recipients only (LSP6 limits recipients, not amounts)", human: "send LYX from your profile to the people you named (with no amount limit)" },
@@ -492,12 +492,14 @@ async function runAuthorizeLink(ctx, a) {
   const first6 = key.address.slice(0, 8);
   const last6 = key.address.slice(-6);
   const asks = humanAsks(req);
+  const broad = asks.some((x) => /^send any of your (tokens|NFTs)/.test(x));
   const say = [
-    "To let me act for your Universal Profile, please open this link and connect your profile:",
-    req.url,
-    `It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app${qr ? " (on a computer you can also scan the attached QR code with your phone)" : ""}.`,
-    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}. I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
-    `Nothing happens until you approve it in your wallet. Tell me "done" when you have${req.profile ? "" : ", and send me your profile address (the page shows it at the end)"}.`
+    `To let me act for your Universal Profile, please ${qr ? "scan the attached QR code with your phone, or tap the link at the end of this message" : "tap the link at the end of this message"}, and connect your profile.`,
+    "It opens the official Universal Profile authorization page. Connect with the Universal Profile browser extension, or on your phone with the Universal Profile app.",
+    `Check that my address on the page starts with ${first6} and ends with ${last6} (the first 6 and last 6 characters)${media.some((m) => m.path.includes("identicon-")) ? "; the attached picture is the identicon of my address" : ""}. I'm asking to ${listWords(asks)}.${broad ? " If that's more than you want, tell me which tokens or which people instead." : ""} I can't change owners, controllers or permissions, and you can untick anything before you approve.`,
+    `Nothing happens until you approve it in your wallet. Tell me "done" when you have${req.profile ? "" : ", and send me your profile address (the page shows it at the end)"}.`,
+    "The link:",
+    req.url
   ].join("\n");
   return {
     data: releaseKeys({
@@ -630,7 +632,7 @@ async function runCheckGrant(ctx, a) {
       granted: { permissions: info.permissions.names, hex: info.permissions.hex, allowedCalls: info.allowedCallsDescribed, allowedDataKeys: info.allowedDataKeys },
       differences: { missingPermissions: missing, extraPermissions: extra.names, unknownBits: extra.unknownBits, missingAllowedCalls: missingCalls, extraAllowedCalls: extraCalls, missingDataKeys: missingKeys, extraDataKeys: extraKeys },
       say,
-      next: status === "not-authorised" ? ["Wait for the human, then run this check again. Do not act on the profile and do not make a new link unless the human asks for different permissions."] : [`${join}`, `up profile status --chain ${chainId}`, "This profile belongs to the human: never deploy a new one for it, and keep it apart from your own profile."]
+      next: status === "not-authorised" ? ["Wait for the human, then run this check again. Do not act on the profile and do not make a new link unless the human asks for different permissions."] : [`${join}`, `up profile status --chain ${chainId}`, "This profile belongs to the human: never deploy a new one for it, and keep it apart from your own profile.", "The level Own account is meant for a profile of your own. For the human's profile offer Ask me (or Budget when they give you money to spend): up policy preset ask-me, with their LEVEL code. up autonomy show says which level is set."]
     },
     text: `${status}: ${req.controller} on ${profile} (chain ${chainId}) has ${info.permissions.names.join(", ") || "no permissions"}${missing.length ? `; not granted: ${missing.join(", ")}` : ""}${extra.names.length ? `; more than requested: ${extra.names.join(", ")}` : ""}`,
     warnings: warnings.length ? warnings : void 0

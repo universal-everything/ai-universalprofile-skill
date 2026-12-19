@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s10, $s11, $s12, $s16, $s17, $s18, $s25, $s29, $s30, $s32, $s33, $s34, $s37, $s38, $s39, $s40, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -9,14 +9,14 @@ const require = __upCreateRequire(import.meta.url);
 // src/backup/run.ts
 import { lstat as lstat3, readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import { basename as basename2 } from "node:path";
-const { UpError: UpError11 } = $s10;
-const { paths: paths4 } = $s11;
-const { readProfileRecord: readProfileRecord2 } = $s15;
+const { UpError: UpError11 } = $s11;
+const { paths: paths4 } = $s12;
+const { readProfileRecord: readProfileRecord2 } = $s16;
 
 // src/core/public-record.ts
-const { UpError } = $s10;
-const { looksLikeKey } = $s16;
-const { containsSecret } = $s17;
+const { UpError } = $s11;
+const { looksLikeKey } = $s17;
+const { containsSecret } = $s18;
 var TEXT_FIELDS = /* @__PURE__ */ new Set(["name", "type", "hint", "passwordHint", "encryptionType", "backupDate", "file", "path", "destination", "alias", "label", "note", "effect", "say", "message", "chain", "network"]);
 var PURE_HEX = /^(0x)?[0-9a-f]*$/i;
 var MAX_DEPTH = 24;
@@ -43,35 +43,35 @@ function assertNoKeyMaterial(what, value) {
 }
 
 // src/backup/run.ts
-const { safeFileText: safeFileText3 } = $s16;
-const { chooseBackend, internalBackend: internalBackend7 } = $s34;
+const { safeFileText: safeFileText3 } = $s17;
+const { chooseBackend, internalBackend: internalBackend7 } = $s37;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
 import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-viem.mjs";
-const { UpError: UpError5 } = $s10;
-const { paths: paths2 } = $s11;
-const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s15;
-const { hasCode } = $s31;
-const { planFactory, verifyManifest: verifyManifest2 } = $s27;
-const { readControllers } = $s30;
-const { internalBackend } = $s34;
-const { chainControllerList, controllerFor } = $s37;
-const { keptKeys } = $s38;
+const { UpError: UpError5 } = $s11;
+const { paths: paths2 } = $s12;
+const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s16;
+const { hasCode } = $s34;
+const { planFactory, verifyManifest: verifyManifest2 } = $s30;
+const { readControllers } = $s33;
+const { internalBackend } = $s37;
+const { chainControllerList, controllerFor } = $s40;
+const { keptKeys } = $s41;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
 const { LSP } = $s7;
-const { UpError: UpError3 } = $s10;
-const { PERMISSION_NAMES } = $s26;
-const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s16;
+const { UpError: UpError3 } = $s11;
+const { PERMISSION_NAMES } = $s29;
+const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s17;
 
 // src/backup/lsp30-crypto.ts
 import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:crypto";
 import { getAddress } from "./vendor-viem.mjs";
-const { UpError: UpError2 } = $s10;
-const { registerSecret } = $s17;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s36;
+const { UpError: UpError2 } = $s11;
+const { registerSecret } = $s18;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s39;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -411,10 +411,10 @@ function parseBackup(text) {
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
 const { LSP: LSP2 } = $s7;
-const { LSP23_ABI } = $s22;
-const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s26;
-const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s27;
-const { decodePermissions } = $s29;
+const { LSP23_ABI } = $s25;
+const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s29;
+const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s30;
+const { decodePermissions } = $s32;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -554,11 +554,11 @@ function manifestFromBackup(item, dec, heldKeys) {
 import { createHash } from "node:crypto";
 import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-const { UpError: UpError4 } = $s10;
-const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s11;
-const { assertNotKeyMaterialPath } = $s17;
-const { looksLikeKey: looksLikeKey2 } = $s16;
-const { writeNewFileExclusive } = $s38;
+const { UpError: UpError4 } = $s11;
+const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s12;
+const { assertNotKeyMaterialPath } = $s18;
+const { looksLikeKey: looksLikeKey2 } = $s17;
+const { writeNewFileExclusive } = $s41;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -882,17 +882,17 @@ const { checkHint, choosePassword: choosePassword2 } = $s6;
 // src/backup/restore.ts
 import { basename } from "node:path";
 import { getAddress as getAddress5, isAddress as isAddress3 } from "./vendor-viem.mjs";
-const { UpError: UpError6 } = $s10;
-const { updateProfileRecord } = $s15;
-const { containsSecret: containsSecret2 } = $s17;
-const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s16;
-const { verifyManifest: verifyManifest3 } = $s27;
-const { readControllerPermissions } = $s30;
-const { hasCode: hasCode2 } = $s31;
-const { internalBackend: internalBackend2 } = $s34;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s38;
-const { readInventory } = $s35;
-const { chainControllerList: chainControllerList2 } = $s37;
+const { UpError: UpError6 } = $s11;
+const { updateProfileRecord } = $s16;
+const { containsSecret: containsSecret2 } = $s18;
+const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s17;
+const { verifyManifest: verifyManifest3 } = $s30;
+const { readControllerPermissions } = $s33;
+const { hasCode: hasCode2 } = $s34;
+const { internalBackend: internalBackend2 } = $s37;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s41;
+const { readInventory } = $s38;
+const { chainControllerList: chainControllerList2 } = $s40;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }
@@ -1172,16 +1172,16 @@ async function applyImportConfig(ctx, change) {
 
 // src/backup/key-backup.ts
 import { lstat as lstat2 } from "node:fs/promises";
-const { UpError: UpError8 } = $s10;
-const { assertSafeOutputPath: assertSafeOutputPath2, paths: paths3, writeNewFileExclusive: writeNewFileExclusive2 } = $s11;
-const { internalBackend: internalBackend3 } = $s34;
+const { UpError: UpError8 } = $s11;
+const { assertSafeOutputPath: assertSafeOutputPath2, paths: paths3, writeNewFileExclusive: writeNewFileExclusive2 } = $s12;
+const { internalBackend: internalBackend3 } = $s37;
 
 // src/signer/keystore-v3.ts
 import { createCipheriv as createCipheriv2, createDecipheriv as createDecipheriv2, pbkdf2 as pbkdf22, randomBytes as randomBytes2, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { bytesToHex, hexToBytes, keccak256 } from "./vendor-viem.mjs";
-const { UpError: UpError7 } = $s10;
-const { addressOf: addressOf2, assertValidPrivateKey, normalizePrivateKey: normalizePrivateKey2 } = $s36;
+const { UpError: UpError7 } = $s11;
+const { addressOf: addressOf2, assertValidPrivateKey, normalizePrivateKey: normalizePrivateKey2 } = $s39;
 var scryptAsync = promisify(scrypt);
 var pbkdf2Async = promisify(pbkdf22);
 var STANDARD_SCRYPT = { n: 262144, r: 8, p: 1 };
@@ -1270,7 +1270,7 @@ async function decryptKeystoreV3(input, passphrase) {
 }
 
 // src/backup/key-backup.ts
-const { controllerFor: controllerFor2 } = $s37;
+const { controllerFor: controllerFor2 } = $s40;
 const { choosePassword } = $s6;
 var MIN_PASSPHRASE_LENGTH = 12;
 function keyOf(ctx, cfg, args) {
@@ -1349,14 +1349,14 @@ sha256: ${sha256}`,
 
 // src/signer/rebind-run.ts
 import { getAddress as getAddress6 } from "./vendor-viem.mjs";
-const { configKeys } = $s9;
-const { UpError: UpError10 } = $s10;
+const { configKeys } = $s10;
+const { UpError: UpError10 } = $s11;
 
 // src/signer/binding-run.ts
-const { UpError: UpError9 } = $s10;
-const { bindingTag, homeBinding, writeFileAtomic } = $s11;
-const { registerSecret: registerSecret2 } = $s17;
-const { addressOf: addressOf3, normalizePrivateKey: normalizePrivateKey3 } = $s36;
+const { UpError: UpError9 } = $s11;
+const { bindingTag, homeBinding, writeFileAtomic } = $s12;
+const { registerSecret: registerSecret2 } = $s18;
+const { addressOf: addressOf3, normalizePrivateKey: normalizePrivateKey3 } = $s39;
 var legacyName = (id) => `up-signer-${id}`;
 var boundName = (id, home) => `up-signer-${id}-${homeBinding(home)}`;
 var BOUND = ["up-bound", "1"];
@@ -1471,8 +1471,8 @@ ${fresh}
 }
 
 // src/signer/rebind-run.ts
-const { internalBackend: internalBackend4 } = $s34;
-const { readCandidates: readCandidates2, withKeyLock: withKeyLock2 } = $s38;
+const { internalBackend: internalBackend4 } = $s37;
+const { readCandidates: readCandidates2, withKeyLock: withKeyLock2 } = $s41;
 var sameAddress4 = (a, b) => a.toLowerCase() === b.toLowerCase();
 async function runKeyRebind(ctx, args) {
   const cfg = await ctx.config();
@@ -1500,9 +1500,9 @@ async function runKeyRebind(ctx, args) {
 }
 
 // src/signer/backend-run.ts
-const { custodyWarnings, environment, internalBackend: internalBackend5, plainProtection, probeAll, tpm2Of } = $s34;
-const { chainControllerList: chainControllerList3 } = $s37;
-const { chainText, perChainLines } = $s38;
+const { custodyWarnings, environment, internalBackend: internalBackend5, plainProtection, probeAll, tpm2Of } = $s37;
+const { chainControllerList: chainControllerList3 } = $s40;
+const { chainText, perChainLines } = $s41;
 async function runKeyBackend(ctx) {
   const cfg = await ctx.config();
   const [probes, env] = await Promise.all([probeAll(), environment()]);
@@ -1543,8 +1543,8 @@ async function runKeyBackend(ctx) {
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as join2, resolve as resolve2 } from "node:path";
-const { internalBackend: internalBackend6 } = $s34;
-const { localControllers } = $s37;
+const { internalBackend: internalBackend6 } = $s37;
+const { localControllers } = $s40;
 async function keyBindingCheck(cfg) {
   const out = [];
   for (const k of localControllers(cfg)) {

@@ -17,7 +17,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **knowledge**: [`docs`](#docs), [`protocols list`](#protocols-list), [`protocols verify`](#protocols-verify), [`standards list`](#standards-list)
 - **permissions**: [`allowed-calls set`](#allowed-calls-set), [`allowed-calls show`](#allowed-calls-show), [`allowed-keys set`](#allowed-keys-set), [`allowed-keys show`](#allowed-keys-show), [`controller add`](#controller-add), [`controller edit`](#controller-edit), [`controller remove`](#controller-remove), [`ownership accept`](#ownership-accept), [`ownership renounce`](#ownership-renounce), [`ownership transfer`](#ownership-transfer), [`permissions authorize-link`](#permissions-authorize-link), [`permissions check-grant`](#permissions-check-grant), [`permissions decode`](#permissions-decode), [`permissions encode`](#permissions-encode), [`permissions list`](#permissions-list), [`permissions presets`](#permissions-presets), [`permissions recommend`](#permissions-recommend), [`permissions show`](#permissions-show)
 - **relayer**: [`relayer add`](#relayer-add), [`relayer execute`](#relayer-execute), [`relayer list`](#relayer-list), [`relayer quota`](#relayer-quota), [`relayer remove`](#relayer-remove)
-- **setup**: [`autonomy show`](#autonomy-show), [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy preset`](#policy-preset), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
+- **setup**: [`activity`](#activity), [`autonomy show`](#autonomy-show), [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy preset`](#policy-preset), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
@@ -1667,6 +1667,21 @@ Changes which relayer carries the profile's relay calls on its chains: re-run wi
 
 ## setup
 
+### activity
+
+What the agent did, in plain words, from the audit log: per day or since a time ("What did you do today?"). Amounts in coin units.
+
+Each line says what was done, on which network, whether it was done alone inside the limits or approved by the human, and whether it finished (an action without a recorded result is reported as started). data.say is ready to show. Times are UTC.
+
+- CLI: `up activity [options]`
+- MCP tool: `up_activity` · risk: **local**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--since` | string |  | Start of the period: today (default), yesterday, 24h, 7d, a date (2026-12-19) or an ISO time. |
+| `--day` | string |  | One UTC day (YYYY-MM-DD); overrides --since. |
+| `--limit` | integer |  | Most recent items to return (default 200). |
+
 ### autonomy show
 
 What the agent does alone, what needs the human's code, the worst case, today's use, and the agent key's on-chain permissions and balances.
@@ -1693,7 +1708,7 @@ Show the local configuration (public data only; credentials such as etherscan-ke
 
 Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).
 
-IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.
+IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.
 
 - CLI: `up config set <key> <value> [options]`
 - MCP tool: `up_config_set` · risk: **config**

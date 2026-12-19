@@ -1,7 +1,7 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s10, $s11, $s12, $s13, $s14, $s17, $s42 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s15, $s18, $s24, $s45 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -11,28 +11,28 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, s
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appendFile } from "node:fs/promises";
-const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s14;
-const { ensureDir, paths: paths2 } = $s11;
-const { toJson } = $s12;
-const { UpError: UpError3 } = $s10;
-const { writeFileAtomic, isJsonObject } = $s11;
-const { withLock: withLock2 } = $s13;
-const { releaseKeys } = $s12;
-const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s17;
-const { x402Suspension } = $s42;
+const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s15;
+const { ensureDir, paths: paths2 } = $s12;
+const { toJson } = $s13;
+const { UpError: UpError3 } = $s11;
+const { writeFileAtomic, isJsonObject } = $s12;
+const { withLock: withLock2 } = $s14;
+const { releaseKeys } = $s13;
+const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s18;
+const { x402Suspension } = $s45;
 
 // src/core/policy-eval.ts
 import { readdir, unlink } from "node:fs/promises";
 import { decodeFunctionData, parseAbi as parseAbi2, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
-const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s14;
-const { paths, readJson, writeJson } = $s11;
-const { UpError: UpError2 } = $s10;
-const { withLock } = $s13;
+const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s15;
+const { paths, readJson, writeJson } = $s12;
+const { UpError: UpError2 } = $s11;
+const { withLock } = $s14;
 
 // src/core/token-guard.ts
 import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
-const { budgetFor } = $s14;
-const { UpError } = $s10;
+const { budgetFor } = $s15;
+const { UpError } = $s11;
 var TOKEN_SAFE_SELECTORS = new Set(
   [
     "function revokeOperator(address,address,bool,bytes)",
@@ -187,14 +187,18 @@ var selectorOf = (data) => data && data.length >= 10 ? data.slice(0, 10).toLower
 var inList = (list, v) => list.includes("*") || list.some((x) => String(x).toLowerCase() === v.toLowerCase());
 function policyAllows(p, req) {
   if (req.outside) return { ok: false, reason: req.outside };
-  if (req.chainId !== void 0 && !inList(p.chains, String(req.chainId))) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
-  if (req.target && !inList(p.targets, req.target)) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
-  if (req.selector !== void 0 && !inList(p.selectors, req.selector)) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
+  if (req.chainId !== void 0 && !inList(p.chains, String(req.chainId))) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains`, plain: { code: "chain", chainId: req.chainId } };
+  if (req.target && !inList(p.targets, req.target)) return { ok: false, reason: `target ${req.target} is not in policy.targets`, plain: { code: "target", chainId: req.chainId } };
+  if (req.selector !== void 0 && !inList(p.selectors, req.selector)) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors`, plain: { code: "function", chainId: req.chainId } };
   if (req.value !== void 0 && req.value > 0n) {
     const cap = perChain(p.maxValuePerTx, req.chainId ?? "*");
-    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
+    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`, plain: nativeCap(p, req.chainId, req.value, cap) };
   }
   return { ok: true };
+}
+function nativeCap(p, chainId, amount, cap) {
+  const day = perChain(p.maxValuePerDay, chainId ?? "*");
+  return day === 0n ? { code: "native-per-day", chainId, amount: amount.toString(), cap: "0" } : { code: "native-per-tx", chainId, amount: amount.toString(), cap: cap.toString() };
 }
 var MAX_NESTING = 3;
 var NEST_ABI = parseAbi2([
@@ -300,26 +304,30 @@ async function readSpend(home, day = utcDay()) {
 async function analyse(ctx, policy, req) {
   const usage = { native: 0n, tokens: /* @__PURE__ */ new Map() };
   let reason;
-  const why = (r) => reason ??= r;
+  let plain;
+  const why = (r, p) => {
+    if (reason === void 0) plain = p;
+    return reason ??= r;
+  };
   const top = policyAllows(policy, req);
-  if (!top.ok) why(top.reason);
-  if (req.feeCeiling !== void 0 && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) why(`fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`);
+  if (!top.ok) why(top.reason, top.plain);
+  if (req.feeCeiling !== void 0 && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) why(`fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`, { code: "fee-ceiling", chainId: req.chainId, amount: req.feeCeiling.toString(), cap: DEFAULT_USEROP_FEE_CEILING.toString() });
   if (req.relayValidity !== void 0) {
     const w = req.relayValidity === "unlimited" ? void 0 : BigInt(req.relayValidity);
-    if (w === void 0) why("the relay call would be valid without end (no validity limit)");
-    else if (w > BigInt(policy.maxRelayValiditySeconds)) why(`the relay call would stay valid for ${w} s, longer than policy.maxRelayValiditySeconds (${policy.maxRelayValiditySeconds} s)`);
+    if (w === void 0) why("the relay call would be valid without end (no validity limit)", { code: "relay-unlimited" });
+    else if (w > BigInt(policy.maxRelayValiditySeconds)) why(`the relay call would stay valid for ${w} s, longer than policy.maxRelayValiditySeconds (${policy.maxRelayValiditySeconds} s)`, { code: "relay-window", amount: w.toString(), cap: String(policy.maxRelayValiditySeconds) });
   }
   const expanded = expandCalls(req.calls ?? []);
-  if (expanded.reason) why(expanded.reason);
+  if (expanded.reason) why(expanded.reason, { code: "uncounted" });
   for (const c of expanded.calls) {
     const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c.to, selector: selectorOf(c.data), value: c.value });
-    if (!v.ok) why(`call to ${c.to}: ${v.reason}`);
+    if (!v.ok) why(`call to ${c.to}: ${v.reason}`, v.plain);
   }
   const callsNative = nativeOf(req.calls ?? []);
   usage.native = (req.value ?? 0n) > callsNative ? req.value ?? 0n : callsNative;
   if (usage.native > 0n) {
     const cap = perChain(policy.maxValuePerTx, req.chainId ?? "*");
-    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`);
+    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`, nativeCap(policy, req.chainId, usage.native, cap));
   }
   const chainId = req.chainId;
   if ((req.risk === "write" || req.risk === "admin") && chainId !== void 0) {
@@ -343,28 +351,28 @@ async function analyse(ctx, policy, req) {
         const key = tokenKey(chainId, c.to);
         const total = (usage.tokens.get(key) ?? 0n) + BigInt(a?.amount ?? 0n);
         if (a) usage.tokens.set(key, total);
-        if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`);
-        else if (!a) why(unknown);
-        else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`);
-        else if (budget.perTx !== void 0 && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`);
-        else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`);
+        if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`, { code: "token-no-budget", chainId, token: c.to });
+        else if (!a) why(unknown, { code: "uncounted", chainId, token: c.to });
+        else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`, { code: "unlimited-grant", chainId, token: c.to });
+        else if (budget.perTx !== void 0 && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`, { code: "token-per-tx", chainId, token: c.to, amount: total.toString(), cap: budget.perTx });
+        else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`, { code: "token-per-day", chainId, token: c.to, amount: total.toString(), cap: budget.perDay, used: spend.tokens[key] ?? "0" });
         continue;
       }
       if (delegated(policy, chainId, c.to)) continue;
       const named = [`*:${c.to.toLowerCase()}`, `${chainId}:${c.to.toLowerCase()}`];
       if (budget && Object.keys(policy.tokenBudgets).some((k) => named.includes(k.toLowerCase()))) {
-        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`);
+        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`, { code: "uncounted", chainId, token: c.to });
         continue;
       }
       if (VALUE_MOVING_SELECTORS.has(sel)) {
-        why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
+        why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`, { code: "uncounted", chainId, token: c.to });
         continue;
       }
       if (req.risk !== "write") continue;
       try {
         await guardTokenMoves(ctx, policy, { ...req, calls: [{ to: c.to, value: c.value, data: c.data }] });
       } catch (e) {
-        if (e instanceof UpError2 && e.code === "POLICY_DENIED") why(e.message.replace(/^outside the delegated policy: /, ""));
+        if (e instanceof UpError2 && e.code === "POLICY_DENIED") why(e.message.replace(/^outside the delegated policy: /, ""), { code: "token-no-budget", chainId, token: c.to });
         else throw e;
       }
     }
@@ -373,19 +381,25 @@ async function analyse(ctx, policy, req) {
     const spend = await readSpend(ctx.home);
     const cap = perChain(policy.maxValuePerDay, chainId);
     const after = BigInt(spend.native[String(chainId)] ?? "0") + usage.native;
-    if (after > cap) why(`value ${usage.native} wei would bring today's native total on chain ${chainId} to ${after} wei, above policy.maxValuePerDay (${cap} wei)`);
+    if (after > cap) why(`value ${usage.native} wei would bring today's native total on chain ${chainId} to ${after} wei, above policy.maxValuePerDay (${cap} wei)`, { code: "native-per-day", chainId, amount: usage.native.toString(), cap: cap.toString(), used: spend.native[String(chainId)] ?? "0" });
   }
-  return { reason, usage };
+  return { reason, plain, usage };
 }
 var analysed = /* @__PURE__ */ new WeakMap();
 async function evaluatePolicy(ctx, policy, req) {
-  const { reason, usage } = await analyse(ctx, policy, req);
+  const { reason, plain, usage } = await analyse(ctx, policy, req);
   analysed.set(req, usage);
+  if (plain) plainReasons.set(req, plain);
   if (reason) return reason;
   const spend = await readSpend(ctx.home);
-  if (spend.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  if (spend.count >= policy.maxTxPerDay) {
+    plainReasons.set(req, { code: "actions-per-day", cap: String(policy.maxTxPerDay), used: String(spend.count) });
+    return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  }
   return void 0;
 }
+var plainReasons = /* @__PURE__ */ new WeakMap();
+var limitReasonOf = (req) => plainReasons.get(req);
 var add = (m, k, v) => {
   const n = BigInt(m[k] ?? "0") + v;
   if (n > 0n) m[k] = n.toString();
@@ -510,6 +524,9 @@ var VERB_APPROVAL_KINDS = {
 };
 
 // src/core/approval.ts
+const { createRegistry } = $s7;
+const { readConfigFile } = $s10;
+const { loadExplain } = $s24;
 var CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 var CODE_LENGTH = 6;
 var CODE_TTL_MS = 5 * 6e4;
@@ -541,7 +558,7 @@ function newCode() {
 var showCode = (c) => `${c.slice(0, 3)}-${c.slice(3)}`;
 function parseApproval(input) {
   if (input === void 0) return void 0;
-  const raw = String(input).trim();
+  const raw = String(input).trim().replace(/^[`'"“”‘’\s]+|[`'"“”‘’\s.!]+$/g, "");
   if (raw === "") return void 0;
   const m = /^(?:([A-Za-z]+)[\s:]+)?([A-Za-z0-9][A-Za-z0-9\s-]*)$/.exec(raw);
   let word;
@@ -678,47 +695,29 @@ function unseal(s, code, digest) {
 var KIND_WORDING = {
   action: "",
   LIMIT: "This changes my limits: what I may do on my own without asking you.",
-  LEVEL: "This changes my autonomy level: what I may do on my own without asking you.",
-  CONFIG: "This changes which relayer, network endpoint or profile I trust and act for.",
-  KEYSTORE: "This changes my keys or where they are stored.",
-  EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. This cannot be undone."
+  LEVEL: "This changes how much I may do on my own without asking you.",
+  CONFIG: "This changes which relayer, network connection or profile I trust and act for.",
+  KEYSTORE: "This changes my keys or where they are kept.",
+  EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. Once made, this copy can't be taken back."
 };
 var short = (a) => /^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
-function describeCall(c, unit) {
-  const parts = [];
-  if (c.value > 0n) parts.push(`send ${c.value} wei ${unit}`.trim());
-  if (c.data && c.data !== "0x") parts.push(`call function ${c.data.slice(0, 10)}`);
-  return `${parts.length ? parts.join(" and ") : "call"} ${c.value > 0n && !(c.data && c.data !== "0x") ? "to" : "on"} ${short(c.to)}`;
-}
 function describeAction(req) {
-  const where = req.chainId !== void 0 ? ` on chain ${req.chainId}` : "";
-  if (req.describe) return `${req.describe}${req.describe.includes("chain") ? "" : where}`;
   const s = req.summary ?? {};
   const str = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-  let what;
-  if (req.calls?.length) {
-    const calls = req.calls.slice(0, 3).map((c) => describeCall(c, "")).join("; ");
-    what = `${req.calls.length > 1 ? `do ${req.calls.length} calls: ` : ""}${calls}${req.calls.length > 3 ? `; and ${req.calls.length - 3} more` : ""}`;
-    const described = str(s.description);
-    if (described) what = `${described}: ${what}`;
-  } else {
-    what = str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.target ? `${req.value && req.value > 0n ? `send ${req.value} wei to` : "act on"} ${short(req.target)}` : `run "${req.verb}"`);
-  }
-  const total = str(s.totalValueFormatted);
-  const extras = [
-    total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : void 0,
-    req.profile ? `as profile ${short(req.profile)}` : void 0,
-    req.relayValidity !== void 0 ? `relay window ${relayWindow(req.relayValidity) === "unlimited" ? "unlimited" : `${relayWindow(req.relayValidity)} s`}` : void 0,
-    req.feeCeiling !== void 0 ? `fee ceiling ${req.feeCeiling} wei` : void 0,
-    typeof s.bundlerOverride?.bundler === "string" ? `through bundler ${s.bundlerOverride.bundler}` : void 0
-  ].filter(Boolean);
-  return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
+  const what = str(req.describe) ?? str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
+  return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
-function sayFor(req, kind, reply, password) {
-  const head = kind === "action" ? `I want to ${describeAction(req)}.` : `${KIND_WORDING[kind]} I want to ${describeAction(req)}.`;
-  const pw = password ? ` The backup password will be ${password} (write it down now; I will not repeat it with the file).` : "";
-  const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
-  return `${head}${why}${pw} If that's OK, reply with \`${reply}\` (valid 5 minutes, only for this).`;
+async function sayFor(home, req, kind, reply, parts = {}) {
+  try {
+    const ctx = parts.ctx ?? { home, registry: createRegistry(home), config: () => readConfigFile(home) };
+    const { ctx: _c, ...rest } = parts;
+    return await (await loadExplain()).sayApproval(ctx, { req, kind, kindSentence: KIND_WORDING[kind], ...reply ? { reply } : {}, ...rest });
+  } catch {
+    const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
+    const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
+    const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
+    return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
+  }
 }
 async function issueCode(home, req, opts = {}) {
   const kind = resolveKind(req);
@@ -728,9 +727,11 @@ async function issueCode(home, req, opts = {}) {
   const now = clock();
   const generate = opts.generatePassword ?? (kind === "EXPORT" && req.passwordSource === "generated");
   const password = generate ? generatePassword() : void 0;
+  let passwordReplaces = false;
   await withLock2(home, "approvals", async () => {
     const { store } = await readStore(home);
     prune2(store, now);
+    passwordReplaces = !!password && (store.entries.some((x) => x.digest === digest) || store.past.some((x) => x.digest === digest && x.reason !== "used"));
     for (const e of store.entries.filter((x) => x.digest === digest)) store.past.push({ digest, salt: e.salt, codeHash: e.codeHash, reason: "replaced-by-newer", at: now });
     store.entries = store.entries.filter((x) => x.digest !== digest);
     while (store.entries.length >= MAX_PENDING) {
@@ -741,7 +742,8 @@ async function issueCode(home, req, opts = {}) {
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password), ...req.handling !== void 0 ? { handling: req.handling } : {} };
+  const say = await sayFor(home, req, kind, reply, { ...opts.reason ? { reason: opts.reason } : {}, ...opts.explain ? { explain: opts.explain } : {}, ...opts.ctx ? { ctx: opts.ctx } : {}, ...password ? { password, passwordReplaces } : {} });
+  const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say, ...req.handling !== void 0 ? { handling: req.handling } : {} };
   if (password) {
     releaseKeys(offer, "say");
     registerSecretAfterOutput(password);
@@ -829,10 +831,11 @@ function configureHostApproval(enabled, provider) {
 function hostApprovalState() {
   return { enabled: host.enabled, ...host.provider ? { provider: host.provider.id } : {} };
 }
-async function askHost(req, kind) {
+async function askHost(req, kind, home, parts = {}) {
   if (kind !== "action" || !host.enabled || !host.provider) return "unavailable";
   try {
-    return await host.provider.confirm({ kind: "action", say: `I want to ${describeAction(req)}.${req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : ""} Allow this once?`, digest: digestOf(req, kind), summary: req.summary });
+    const say = home !== void 0 ? await sayFor(home, req, kind, void 0, parts) : `I'd like to ${describeAction(req)}. Allow this once?`;
+    return await host.provider.confirm({ kind: "action", say, digest: digestOf(req, kind), summary: req.summary });
   } catch {
     return "unavailable";
   }
@@ -848,7 +851,8 @@ function humanOnly(policy, req, kind) {
 }
 async function auditDecision(home, d, req) {
   await ensureDir(home);
-  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...req.auditSummary ?? req.summary, action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
+  const said = d.explain ? { what: d.explain.what, severity: d.explain.severity } : {};
+  const line = toJson({ at: (/* @__PURE__ */ new Date()).toISOString(), ...req.auditSummary ?? req.summary, ...said, action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
   assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths2.audit(home), line, { mode: 384 });
 }
@@ -865,31 +869,49 @@ async function decide(ctx, approvalInput, req) {
   const digest = digestOf(req, kind);
   const human = humanOnly(policy, req, kind);
   const reason = human ?? await evaluatePolicy(ctx, policy, req);
+  const explain = await explanationOf(ctx, req, kind);
+  const withExplain = explain ? { explain } : {};
+  const plain = human ? req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : void 0 : limitReasonOf(req);
+  const sayParts = { ctx, ...plain ? { reason: plain } : {}, ...withExplain };
   if (flags.dryRun) {
-    if (!reason) return { via: "preview", kind, digest };
-    return { via: "preview", kind, digest, approval: await issueCode(home, req) };
+    if (!reason) return { via: "preview", kind, digest, ...withExplain };
+    return { via: "preview", kind, digest, ...withExplain, approval: await issueCode(home, req, sayParts) };
   }
   const allowed = async (d) => {
     const release = await recordAction(ctx, policy, req, d.via);
     await auditDecision(home, d, req);
     return release ? { ...d, release } : d;
   };
-  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest });
+  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest, ...withExplain });
   if (given) {
     const r = await consumeCode(home, req, given);
-    return allowed({ via: "code", kind, digest: r.digest, ...r.generatedPassword ? { generatedPassword: r.generatedPassword } : {} });
+    return allowed({ via: "code", kind, digest: r.digest, ...withExplain, ...r.generatedPassword ? { generatedPassword: r.generatedPassword } : {} });
   }
   if (!reason) {
-    throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
+    throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, {
+      hint: `add --yes; no code is needed inside the limits.${explain?.confirmFirst ? " If the human asked for this specific action, show them details.explain.sayLong first and wait for their go (details.explain.confirmFirst is true); under a standing instruction to act on your own, just run it" : ""}`,
+      details: { confirmation: block, ...withExplain }
+    });
   }
-  const host2 = await askHost(req, kind);
-  if (host2 === "accept") return allowed({ via: "host", kind, digest });
+  const host2 = await askHost(req, kind, home, sayParts);
+  if (host2 === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
   if (host2 === "decline") throw new UpError3("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
-  const approval = await issueCode(home, req);
-  const hint = `show the human details.confirmation in plain words, then details.approval.say verbatim, and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
+  const approval = await issueCode(home, req, sayParts);
+  const effect = kind === "LIMIT" || kind === "LEVEL" ? "Approving saves exactly the new limits shown and nothing else" : kind === "action" ? "Approving lets this one action through and never changes the limits" : "Approving allows exactly this one change and nothing else";
+  const hint = `show the human details.approval.say word for word (it says what, why a code is needed and the main danger; details.explain.sayLong holds the full explanation if they want it), and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. ${effect}`;
   const handling = req.handling !== void 0 ? { handling: req.handling } : {};
-  if (flags.yes && !human) throw new UpError3("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
-  throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
+  if (flags.yes && !human) throw new UpError3("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+  throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+}
+async function explanationOf(ctx, req, kind) {
+  if (req.explain) return req.explain;
+  try {
+    const m = await loadExplain();
+    const e = await m.explainConsent(ctx, req);
+    return e ?? (kind === "action" ? void 0 : m.explainSetting(req, kind, await m.wordsFor(ctx)));
+  } catch {
+    return void 0;
+  }
 }
 export {
   CODE_ALPHABET,

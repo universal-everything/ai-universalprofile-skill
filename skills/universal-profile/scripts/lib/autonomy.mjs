@@ -1,7 +1,7 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s10, $s11, $s12, $s14, $s21, $s23, $s26, $s29, $s30, $s31, $s37, $s39, $s42 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s12, $s13, $s15, $s23, $s24, $s26, $s29, $s32, $s33, $s34, $s40, $s42, $s45 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -9,9 +9,9 @@ const require = __upCreateRequire(import.meta.url);
 // src/verbs/autonomy-run.ts
 import { createHash } from "node:crypto";
 import { getAddress, isAddress, parseAbi } from "./vendor-viem.mjs";
-const { UpError } = $s10;
-const { toJson } = $s12;
-const { readJson } = $s11;
+const { UpError } = $s11;
+const { toJson } = $s13;
+const { readJson } = $s12;
 const {
   DEFAULT_POLICY,
   INITIAL_POLICY,
@@ -22,16 +22,17 @@ const {
   savePolicy,
   spendFile,
   utcDay
-} = $s14;
-const { liftX402Suspension, x402Suspension } = $s42;
-const { parseValue } = $s21;
-const { lsp26Registry } = $s39;
-const { tryRead, getBalance, hasCode } = $s31;
-const { readControllerPermissions, readControllers } = $s30;
-const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s26;
-const { getPreset } = $s29;
-const { isWildcardAddress, normaliseAllowedCall } = $s23;
-const { controllerFor } = $s37;
+} = $s15;
+const { liftX402Suspension, x402Suspension } = $s45;
+const { parseValue } = $s23;
+const { lsp26Registry } = $s42;
+const { tryRead, getBalance, hasCode } = $s34;
+const { readControllerPermissions, readControllers } = $s33;
+const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s29;
+const { getPreset } = $s32;
+const { isWildcardAddress, normaliseAllowedCall } = $s26;
+const { controllerFor } = $s40;
+const { loadExplain } = $s24;
 var LOOK_CEILINGS = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
 var UINT = /^(0|[1-9][0-9]{0,77})$/;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -284,13 +285,16 @@ async function runPolicySet(ctx, a) {
   };
   const kind = loosens.length || suspended ? "LIMIT" : "action";
   const resulting = toJson(next) + "\n";
+  const x = await loadExplain();
+  const changes = x.limitChangesInWords(now.policy, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next)));
+  const changed = changes.length ? changes.slice(0, 6).join("; ") + (changes.length > 6 ? `; and ${changes.length - 6} more` : "") : "nothing that changes what I may do";
   await ctx.consent({
     verb: "policy set",
     risk: "admin",
     kind,
-    summary: { newPolicy: next, ...loosens.length ? { loosens } : { onlyTightens: true }, ...lifts && { liftsX402Suspension: lifts } },
+    summary: { newPolicy: next, ...loosens.length ? { loosens } : { onlyTightens: true }, ...lifts && { liftsX402Suspension: lifts }, changes },
     body: { resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256, liftsX402Suspension: !!suspended },
-    describe: `${loosens.length ? `loosen my limits (${loosens.slice(0, 3).join("; ")}${loosens.length > 3 ? "; …" : ""})` : "tighten my limits"} in policy.json as shown${lifts ? ", and lift the x402 suspension" : ""}`
+    describe: `${loosens.length ? "change my limits" : "lower my limits"}: ${changed}${lifts ? ". This also lets me pay for web content again; it was stopped because my key showed up in something I paid for, so only approve once that key has been replaced" : ""}`
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, policy: next, kind, ...loosens.length && { loosens }, ...lifts && { liftsX402Suspension: lifts } } };
   await savePolicy(ctx.home, next);
@@ -322,13 +326,14 @@ async function runPolicyPreset(ctx, a) {
   const next = presetPolicy(level, o);
   const now = await current(ctx.home);
   const resulting = toJson(next) + "\n";
+  const x = await loadExplain();
   await ctx.consent({
     verb: "policy preset",
     risk: "admin",
     kind: "LEVEL",
     summary: { level, levelName: LEVEL_NAMES[level], worstCase: WORST_CASE[level], from: now.policy.level, newPolicy: next },
     body: { level, resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256 },
-    describe: `set my autonomy level to ${LEVEL_NAMES[level]} (worst case: ${WORST_CASE[level]})`
+    describe: x.levelSentence(level, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next)))
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, level, worstCase: WORST_CASE[level], policy: next } };
   await savePolicy(ctx.home, next);
@@ -425,7 +430,19 @@ async function runAutonomyShow(ctx, a) {
       chain = { error: e instanceof UpError ? `${e.code}: ${e.message}` : String(e?.message ?? e) };
     }
   }
+  const x = await loadExplain();
+  let role = "unknown";
+  try {
+    const word = await x.profileWord(ctx, await ctx.identity(a.profile));
+    role = word === "my" ? "own" : word === "your" ? "joined" : "unknown";
+  } catch {
+  }
+  if (role === "joined" && policy.level === "own-account") flags.push("the level is Own account, but this profile belongs to the human: offer Ask me (or Budget when they give you money to spend) with up policy preset and their LEVEL code");
+  const agentKey = chain?.agentKey?.permissions;
+  const say = x.autonomySay(policy, today, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, policy)), role, agentKey?.length ? [x.permissionWords(agentKey)] : void 0);
   const data = {
+    say,
+    profileRole: role,
     level: policy.level,
     levelName: LEVEL_NAMES[policy.level],
     worstCase: WORST_CASE[policy.level],
@@ -438,15 +455,18 @@ async function runAutonomyShow(ctx, a) {
     note: "These are the skill's own limits. On a host where the agent also has a shell, only the on-chain limits hold: the money in the profile and the permissions of the agent's key."
   };
   const text = [
+    say,
+    "",
     `Autonomy level: ${LEVEL_NAMES[policy.level]}. Worst case: ${WORST_CASE[policy.level]}`,
     "I do alone:",
     ...limits.alone.map((l) => `  - ${l}`),
     "Needs your code:",
     ...limits.needsCode.map((l) => `  - ${l}`),
     `Today (${today.day} UTC): ${today.actionsLeft} actions left`,
-    ...flags.map((x) => `Note: ${x}`),
+    ...flags.map((x2) => `Note: ${x2}`),
     ...converted.map((c) => `Converted: ${c}`),
-    ...chain ? [`On chain: ${toJson(chain, false)}`] : []
+    // no chain given is not an error to show: the line is left out (M7)
+    ...chain && !chain.error ? [`On chain: ${toJson(chain, false)}`] : chain && !/no chain given/.test(String(chain.error)) ? [`On chain: could not be read (${chain.error})`] : []
   ];
   return { data, text: text.join("\n") };
 }

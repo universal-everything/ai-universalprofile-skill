@@ -1,13 +1,14 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s10, $s11, $s12, $s14, $s16, $s17, $s28, $s29, $s31, $s33, $s41, $s42 } from "./app.mjs";
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s12, $s13, $s15, $s17, $s18, $s24, $s31, $s32, $s34, $s36, $s44, $s45 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/x402/run.ts
 import { createHash, randomUUID } from "node:crypto";
+const { loadExplain } = $s24;
 import { join as join2 } from "node:path";
 import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem.mjs";
 
@@ -15,23 +16,23 @@ import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import { join } from "node:path";
 import { encodeEventTopics, isAddress as isAddress2, parseAbi, toHex } from "./vendor-viem.mjs";
-const { UpError: UpError3 } = $s10;
-const { isJsonObject: isJsonObject2, readJsonStrict, writeJson } = $s11;
-const { assertRpcChainId, read } = $s31;
+const { UpError: UpError3 } = $s11;
+const { isJsonObject: isJsonObject2, readJsonStrict, writeJson } = $s12;
+const { assertRpcChainId, read } = $s34;
 
 // src/x402/protocol.ts
 import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, maxUint256, zeroAddress } from "./vendor-viem.mjs";
-const { UpError: UpError2 } = $s10;
-const { isJsonObject } = $s11;
-const { safeEcho } = $s16;
+const { UpError: UpError2 } = $s11;
+const { isJsonObject } = $s12;
+const { safeEcho } = $s17;
 
 // src/x402/http.ts
 import { lookup } from "node:dns";
 import { get } from "node:https";
 import { isIP } from "node:net";
-const { UpError } = $s10;
-const { isBlockedAddress } = $s41;
+const { UpError } = $s11;
+const { isBlockedAddress } = $s44;
 function resourceUrl(raw) {
   const invalid = new UpError("BAD_ARGS", "use a public HTTPS URL with a DNS name, no credentials or fragment, on port 443");
   if (!URL.canParse(raw) || raw.length > 4096 || raw.includes("#") || /[\s\\]/.test(raw)) throw invalid;
@@ -455,16 +456,16 @@ async function status(ctx, args) {
 }
 
 // src/x402/run.ts
-const { assertNothingSecretToWrite } = $s17;
-const { UpError: UpError4 } = $s10;
-const { isJsonObject: isJsonObject3, paths, readJsonStrict: readJsonStrict2, writeJson: writeJson2, writeFileAtomic } = $s11;
-const { toJson } = $s12;
-const { auditEvent } = $s14;
-const { preflightProfileOnChain } = $s28;
-const { hasPermission } = $s29;
-const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s31;
-const { isValidSignature1271 } = $s33;
-const { suspendX402, x402Suspension } = $s42;
+const { assertNothingSecretToWrite } = $s18;
+const { UpError: UpError4 } = $s11;
+const { isJsonObject: isJsonObject3, paths, readJsonStrict: readJsonStrict2, writeJson: writeJson2, writeFileAtomic } = $s12;
+const { toJson } = $s13;
+const { auditEvent } = $s15;
+const { preflightProfileOnChain } = $s31;
+const { hasPermission } = $s32;
+const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s34;
+const { isValidSignature1271 } = $s36;
+const { suspendX402, x402Suspension } = $s45;
 var abi2 = parseAbi2([
   "function balanceOf(address) view returns (uint256)"
 ]);
@@ -579,6 +580,13 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
   const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
+  const explain = await (await loadExplain()).explainSigning(ctx, {
+    chainId,
+    profile,
+    signer: signer.address,
+    payFor: new URL(url).host,
+    request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } }
+  });
   const consentFor = (summaryShown, auditSummary2) => ({
     verb: "x402 pay",
     risk: "write",
@@ -588,6 +596,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
     summary: summaryShown,
     body: { quote },
     outside,
+    ...explain ? { explain } : {},
     describe: `pay ${usd(amount)} USDC from ${profile} to ${offer.payTo} for ${shown.text} on chain ${chainId}`,
     ...auditSummary2 ? { auditSummary: auditSummary2 } : {}
   });

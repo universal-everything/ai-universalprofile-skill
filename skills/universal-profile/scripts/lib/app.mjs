@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -861,8 +861,19 @@ function createRpcManager(home, registry2, getConfig) {
       details: { tried: errors.slice(0, 8) }
     });
   }
+  async function ask(chainId, method, params = [], timeoutMs = TIMEOUT_MS) {
+    const inUse = async () => (await endpoints(chainId)).find((e) => verified.has(`${chainId}:${e.url}`));
+    let ep = await inUse();
+    if (!ep) {
+      await request(chainId, "eth_chainId");
+      ep = await inUse();
+    }
+    if (!ep) throw new UpError("RPC_UNAVAILABLE", `no RPC endpoint in use for chain ${chainId}`);
+    return await rawRpc(ep.url, method, params, timeoutMs);
+  }
   return {
     request,
+    ask,
     ranked: (chainId) => {
       try {
         return registry2.chain(chainId).rpcs;
@@ -1567,6 +1578,18 @@ var init_error_abis = __esm({
 });
 
 // src/chain/tx.ts
+var tx_exports = {};
+__export(tx_exports, {
+  decodeRevert: () => decodeRevert,
+  explorerTxUrl: () => explorerTxUrl,
+  gasCheck: () => gasCheck,
+  hintForRevert: () => hintForRevert,
+  notBroadcast: () => notBroadcast,
+  revertData: () => revertData,
+  sendTx: () => sendTx,
+  simulate: () => simulate,
+  waitForReceipt: () => waitForReceipt
+});
 import { decodeErrorResult, keccak256 } from "./vendor-viem.mjs";
 function revertData(e) {
   let cur = e;
@@ -1722,6 +1745,7 @@ async function sendTx(ctx, signer, req) {
   let receipt;
   try {
     receipt = await waitForReceipt(ctx, req.chainId, hash);
+    ctx.noteReceipt?.(req.chainId, receipt);
   } catch (e) {
     throw new UpError("TX_FAILED", `no receipt yet for ${hash} on chain ${req.chainId}`, {
       hint: `the transaction may still be pending — do NOT resend; check later with: up exec receipt ${hash} --chain ${req.chainId}`,
@@ -7922,6 +7946,13 @@ var init_media = __esm({
   }
 });
 
+// src/explain/load.ts
+var load_exports = {};
+__export(load_exports, {
+  loadExplain: () => loadExplain
+});
+var loadExplain = () => import("./explain.mjs");
+
 // src/verbs/autonomy.ts
 init_verbs();
 
@@ -8027,6 +8058,19 @@ defineVerb({
   params: [{ name: "offline", type: "boolean", description: "Skip the on-chain part." }],
   run: (ctx, a) => run().then((m) => m.runAutonomyShow(ctx, a))
 });
+defineVerb({
+  name: "activity",
+  group: "setup",
+  summary: 'What the agent did, in plain words, from the audit log: per day or since a time ("What did you do today?"). Amounts in coin units.',
+  description: "Each line says what was done, on which network, whether it was done alone inside the limits or approved by the human, and whether it finished (an action without a recorded result is reported as started). data.say is ready to show. Times are UTC.",
+  risk: "local",
+  params: [
+    { name: "since", type: "string", description: "Start of the period: today (default), yesterday, 24h, 7d, a date (2026-12-19) or an ISO time." },
+    { name: "day", type: "string", description: "One UTC day (YYYY-MM-DD); overrides --since." },
+    { name: "limit", type: "integer", description: "Most recent items to return (default 200)." }
+  ],
+  run: (ctx, a) => loadExplain().then((m) => m.runActivity(ctx, a))
+});
 
 // src/verbs/setup.ts
 init_assets();
@@ -8054,7 +8098,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "0f48e47f50e2" : "source";
+var SOURCE = true ? "7cba3f6fcefa" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8378,7 +8422,7 @@ defineVerb({
   name: "config set",
   group: "setup",
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
-  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
+  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -8447,13 +8491,14 @@ defineVerb({
         setKey("kuboAuth", v || void 0);
         break;
     }
-    if (needsHuman) {
+    const own = a.key === "default-profile" && await (await loadExplain()).ownDeployedProfile(ctx, cfg.defaultProfile);
+    if (needsHuman && !own) {
       await ctx.consent({ verb: "config set", risk: "config", summary });
-      if (ctx.flags.dryRun) return { data: { dryRun: true, key: a.key }, text: `Dry run: ${a.key} would be saved` };
     }
+    if (needsHuman && ctx.flags.dryRun) return { data: { dryRun: true, key: a.key, ...own ? { ownProfile: true } : {} }, text: `Dry run: ${a.key} would be saved` };
     await ctx.saveConfig(cfg);
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
-    return { data: { saved: a.key, ...secret ? { stored: v ? "[redacted]" : "removed" } : {} }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
+    return { data: { saved: a.key, ...own ? { ownProfile: true } : {}, ...secret ? { stored: v ? "[redacted]" : "removed" } : {} }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
   }
 });
 defineVerb({
@@ -8935,6 +8980,7 @@ function createContext(opts) {
   const rpc = createRpcManager(home, registry2, config);
   const verbArgs = opts.args ? digestArgs(opts.args) : void 0;
   const issued = [];
+  const explained = { decisions: [], receipts: [] };
   const ctx = {
     home,
     flags: opts.flags,
@@ -8970,9 +9016,12 @@ function createContext(opts) {
     async consent(req) {
       const d = await requireConsent(ctx, opts.approval, verbArgs && req.verbArgs === void 0 ? { ...req, verbArgs } : req);
       if (d.approval) issued.push(d.approval);
+      if (d.explain) explained.decisions.push({ explain: d.explain, verb: req.verb, digest: d.digest, chainId: req.chainId, via: d.via });
       return d;
     },
     issuedApprovals: () => [...issued],
+    explained: () => explained,
+    noteReceipt: (chainId, receipt) => void explained.receipts.push({ chainId, receipt }),
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
       if (v !== void 0 && v !== "") return registry2.chain(v).chainId;
@@ -9692,6 +9741,30 @@ init_profile();
 import { encodeFunctionData as encodeFunctionData6 } from "./vendor-viem.mjs";
 
 // src/exec/common.ts
+var common_exports = {};
+__export(common_exports, {
+  OPERATION_NAMES: () => OPERATION_NAMES,
+  PATH_LABEL: () => PATH_LABEL,
+  callViews: () => callViews,
+  chainName: () => chainName,
+  confirmationBlock: () => confirmationBlock,
+  consentForRequest: () => consentForRequest,
+  controllerValueContext: () => controllerValueContext,
+  decodeCalldata: () => decodeCalldata2,
+  decodeProfilePayload: () => decodeProfilePayload,
+  decodeReceiptEvents: () => decodeReceiptEvents,
+  effectiveCalls: () => effectiveCalls,
+  encodeUpExecute: () => encodeUpExecute,
+  encodeUpExecuteBatch: () => encodeUpExecuteBatch,
+  nativeSymbol: () => nativeSymbol,
+  outcomeText: () => outcomeText,
+  payloadRisk: () => payloadRisk,
+  relayDuration: () => relayDuration,
+  releaseUnsent: () => releaseUnsent,
+  totalValue: () => totalValue,
+  upPayload: () => upPayload,
+  validateRequest: () => validateRequest
+});
 init_assets();
 import {
   decodeEventLog as decodeEventLog2,
@@ -9918,6 +9991,9 @@ function validateRequest(req, keyManager) {
     if (getAddress18(c.to) === getAddress18(req.profile) && c.data !== "0x") warnings.push("the profile calls itself: the inner call is checked against the profile's own (empty) permissions and will normally revert");
   }
   return warnings;
+}
+function payloadRisk(payload) {
+  return decodeProfilePayload(payload).risk;
 }
 function callViews(req, nativeSymbol3) {
   return (req.calls ?? []).map((c) => {
@@ -10459,6 +10535,7 @@ var relayTransport = {
     } catch (e) {
       return settleAmbiguous(pending, base, confirmation, `relayer ${relayer.name} returned transaction ${hash}, but no receipt appeared on chain ${chainId}`, e, res.taskId);
     }
+    ctx.noteReceipt?.(chainId, receipt);
     const events = decodeReceiptEvents(receipt);
     const match = await matchRelayCall(await ctx.rpc.request(chainId, "eth_getTransactionByHash", [hash]).catch(() => null), pending);
     const verified = events.some((e) => e.event === "PermissionsVerified" && getAddress21(e.address) === getAddress21(keyManager) && String(e.args.signer).toLowerCase() === signer.address.toLowerCase());
@@ -14620,6 +14697,7 @@ async function submitToBundler(ctx, bundler, prep) {
   if (txHash) {
     const chainReceipt = await ctx.rpc.request(chainId, "eth_getTransactionReceipt", [txHash]);
     if (chainReceipt) {
+      ctx.noteReceipt?.(chainId, chainReceipt);
       decoded = decodeUserOpLogs(chainReceipt.logs ?? [], userOpHash, entryPoint);
       blockNumber = BigInt(chainReceipt.blockNumber).toString();
     }
@@ -18830,6 +18908,23 @@ init_lock();
 
 // src/core/output.ts
 init_json();
+async function withExplanation(ctx, r) {
+  const x = ctx.explained?.();
+  if (!x?.decisions.length) return r;
+  try {
+    return await (await loadExplain()).finishResult(ctx, r, x);
+  } catch {
+    return r;
+  }
+}
+async function withFailureSay(ctx, e) {
+  if (!ctx) return e;
+  try {
+    return await (await loadExplain()).finishError(ctx, e, ctx.explained?.());
+  } catch {
+    return e;
+  }
+}
 function withIssuedApprovals(r, offers) {
   const offer = offers[0];
   if (!offer) return r;
@@ -18915,6 +19010,7 @@ async function runCli(argv) {
     process.stdout.write(helpFor(verb) + "\n");
     return 0;
   }
+  let failed;
   try {
     const raw = { ...options };
     delete raw.help;
@@ -18929,7 +19025,7 @@ async function runCli(argv) {
     if (raw.password !== void 0 && verb.params.some((p) => p.name === "password")) throw new UpError("BAD_ARGS", "--password <text> is refused on the command line: a process argument is visible to other programs", { hint: "pipe it: --password-stdin (or --password-env NAME where offered); over MCP pass password" });
     if (raw.approval !== void 0) (await import("./approval.mjs")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);
-    const ctx = createContext({
+    const ctx = failed = createContext({
       flags: { json: json2, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile },
       approval: args.approval,
       // handed unread to the decision (src/core/approval.ts)
@@ -18942,13 +19038,13 @@ async function runCli(argv) {
       await ctx.refreshConfig?.();
       return verb.run(ctx, args);
     });
-    const result = withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
+    const result = withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
     const out = guardOutput(renderResult(verb.name, result, json2), json2);
     process.stdout.write(out + "\n");
     flushAfterOutput(out);
     return 0;
   } catch (e) {
-    const err = asUpError(e);
+    const err = await withFailureSay(failed, asUpError(e));
     const out = guardOutput(renderError(verb.name, err, json2), json2);
     process.stdout.write(out + "\n");
     flushAfterOutput(out);
@@ -19046,12 +19142,16 @@ risk: ${v.risk}`,
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
             const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
-            await preloadConfig(ctx);
-            const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
-              await ctx.refreshConfig?.();
-              return v.run(ctx, args);
-            }));
-            return withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
+            try {
+              await preloadConfig(ctx);
+              const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
+                await ctx.refreshConfig?.();
+                return v.run(ctx, args);
+              }));
+              return withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
+            } catch (e) {
+              throw await withFailureSay(ctx, asUpError(e));
+            }
           };
           const r = v.risk === "local" || v.risk === "read" ? await execute() : await serialised(execute);
           const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });
@@ -19125,6 +19225,7 @@ init_http();
 init_read();
 init_signature();
 init_registry();
+init_tx();
 init_assets();
 init_errors();
 init_home();
@@ -19151,47 +19252,50 @@ init_safe_fetch();
 export {
   codec_exports as $s0,
   detect_exports as $s1,
-  errors_exports as $s10,
-  home_exports as $s11,
-  json_exports as $s12,
-  lock_exports as $s13,
-  policy_exports as $s14,
-  profile_record_exports as $s15,
-  safe_text_exports as $s16,
-  secret_guard_exports as $s17,
-  blockies_exports as $s18,
-  media_exports as $s19,
+  context_exports as $s10,
+  errors_exports as $s11,
+  home_exports as $s12,
+  json_exports as $s13,
+  lock_exports as $s14,
+  policy_exports as $s15,
+  profile_record_exports as $s16,
+  safe_text_exports as $s17,
+  secret_guard_exports as $s18,
+  blockies_exports as $s19,
   http_exports as $s2,
-  qr_exports as $s20,
-  inputs_exports as $s21,
-  abis_exports as $s22,
-  allowed_exports as $s23,
-  authorize_site_exports as $s24,
-  authorize_store_exports as $s25,
-  constants_exports as $s26,
-  lsp23_exports as $s27,
-  multichain_exports as $s28,
-  permissions_exports as $s29,
+  media_exports as $s20,
+  qr_exports as $s21,
+  common_exports as $s22,
+  inputs_exports as $s23,
+  load_exports as $s24,
+  abis_exports as $s25,
+  allowed_exports as $s26,
+  authorize_site_exports as $s27,
+  authorize_store_exports as $s28,
+  constants_exports as $s29,
   proxy_exports as $s3,
-  profile_exports as $s30,
-  read_exports2 as $s31,
-  schemas_exports as $s32,
-  verbs_sign_exports as $s33,
-  signer_exports as $s34,
-  inventory_exports as $s35,
-  local_signer_exports as $s36,
-  select_exports as $s37,
-  verbs_exports2 as $s38,
-  lsp26_exports as $s39,
+  lsp23_exports as $s30,
+  multichain_exports as $s31,
+  permissions_exports as $s32,
+  profile_exports as $s33,
+  read_exports2 as $s34,
+  schemas_exports as $s35,
+  verbs_sign_exports as $s36,
+  signer_exports as $s37,
+  inventory_exports as $s38,
+  local_signer_exports as $s39,
   read_exports as $s4,
-  assets_exports2 as $s40,
-  safe_fetch_exports as $s41,
-  suspension_exports as $s42,
+  select_exports as $s40,
+  verbs_exports2 as $s41,
+  lsp26_exports as $s42,
+  assets_exports2 as $s43,
+  safe_fetch_exports as $s44,
+  suspension_exports as $s45,
   signature_exports as $s5,
   password_exports as $s6,
   registry_exports as $s7,
-  assets_exports as $s8,
-  context_exports as $s9,
+  tx_exports as $s8,
+  assets_exports as $s9,
   GLOBAL_PARAMS,
   allVerbs,
   handleMcpMessage,

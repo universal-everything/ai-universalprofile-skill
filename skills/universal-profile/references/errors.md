@@ -2,6 +2,8 @@
 
 Failures come back as `{ "ok": false, "verb": "…", "error": { "code", "message", "hint", "details" } }` (exit code `1`, or `2` for `BAD_ARGS`/`UNKNOWN_VERB`; over MCP `isError: true` with the same object in `structuredContent`). Branch on `code`; follow `hint`; show the human `message` in plain words. Never retry a failed write blindly and never work around a refusal.
 
+Two fields may come with any error since 2.0.0. `details.say`: a plain sentence about the failure for the human (a key that belongs to another setup folder, a locked key store, a profile not on that network yet, a code that ran out or did not match, the network not answering); say it as it is. `details.explain`: on `CONSENT_REQUIRED` and `POLICY_DENIED` for an action, what the action does and what could go wrong (`severity`, `effects`, `dangers`, `reversible`, `sayShort`, `sayLong`, `confirmFirst`, `simulation`); the code's sentence `details.approval.say` is built from it.
+
 ## Skill error codes
 
 | Code | Meaning | Next step |
