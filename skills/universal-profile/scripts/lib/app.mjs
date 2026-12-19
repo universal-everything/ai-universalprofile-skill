@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d42425c2cd75 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -4021,6 +4021,7 @@ var init_linux_systemd_creds = __esm({
         this.assertPlatform();
         const f = this.file(id);
         if (existsSync8(f)) throw new UpError("INTERNAL", `a credential file for ${id} already exists; refusing to overwrite it`);
+        this.bin();
         await ensureDir(this.dirFn(), 448);
         await writeFileAtomic(f, await this.encrypt(privateKey, boundCredentialName(id, this.homeFn())), 384);
       }
@@ -4531,6 +4532,7 @@ var init_windows_dpapi = __esm({
         await this.assertPlatform();
         const f = this.file(id);
         if (existsSync11(f)) throw new UpError("INTERNAL", `a DPAPI blob for ${id} already exists; refusing to overwrite it`);
+        this.ps();
         await ensureDir(this.dirFn(), 448);
         const tag = bindingTag(this.homeFn());
         await writeFileAtomic(f, `${tag}
@@ -8052,7 +8054,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "d42425c2cd75" : "source";
+var SOURCE = true ? "0f48e47f50e2" : "source";
 
 // src/chain/discovery.ts
 init_assets();

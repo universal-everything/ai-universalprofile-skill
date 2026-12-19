@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { recoverMessageAddress } from "viem";
 import { PS_CANARY, PS_PROTECT, PS_UNPROTECT, WindowsDpapiBackend, parsePsOutput, powershellArgs, wslAutomountRoot } from "../../../src/signer/windows-dpapi.ts";
 import { catchErr, enoent, env, errorText, fakeRun, out, tempHome } from "./helpers.ts";
@@ -131,6 +132,8 @@ for (const mode of ["windows", "wsl"] as const) {
         expect(none.powershellPath()).toBe(null);
         expect((await none.probe()).available).toBe(false);
         expect((await catchErr(none.create())).code).toBe("SIGNER_BACKEND_UNAVAILABLE");
+        // the helper is checked before any folder is made
+        expect(existsSync(join(home.dir, "keys"))).toBe(false);
       }
     });
 

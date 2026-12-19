@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d42425c2cd75 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 0f48e47f50e2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1491,7 +1491,7 @@ async function runKeyRebind(ctx, args) {
     risk: "secret",
     signer: getAddress6(c.address),
     body: { key: c.address.toLowerCase(), backend: c.backend, home: ctx.home, from: from ?? null },
-    summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...from ? { from } : {}, note: "the key is unchanged; a rebound key does not load in 1.1.x" }
+    summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...from ? { from } : {}, note: `the key is unchanged; ${/systemd-creds|dpapi/.test(c.backend) ? "a rebound key from this store does not load in 1.1.x" : "1.1.x still loads it"}` }
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, address: c.address, backend: c.backend, home: ctx.home }, text: `Dry run: ${c.address} would be bound to ${ctx.home}.` };
   const r = await withKeyLock2(ctx.home, () => rebindKey(backend, c.address.toLowerCase(), from));
@@ -1557,7 +1557,7 @@ async function keyBindingCheck(cfg) {
     try {
       const state = await keyBinding(internalBackend6(k.backend), k.address.toLowerCase());
       if (state === void 0) out.push({ name, ok: true, detail: `keys in ${k.backend} are not bound to the state folder in this version` });
-      else if (state === "elsewhere") out.push({ name, ok: false, detail: `${who} is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)`, remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" });
+      else if (state === "elsewhere") out.push({ name, ok: false, detail: `${who} is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)`, remedy: `use the folder it was made in; if this folder is its new home, the human approves: up key rebind${k.default ? "" : ` ${k.address}`}` });
       else if (state === "unbound") out.push({ name, ok: true, detail: `${who} was made by 1.x: not bound to this folder (another UP_HOME could use it)`, remedy: `up key rebind${k.default ? "" : ` ${k.address}`} binds it (KEYSTORE code); a bound key from systemd-creds or DPAPI no longer loads in 1.1.x` });
       else out.push({ name, ok: true, detail: `${who} is bound to this state folder` });
     } catch (e) {

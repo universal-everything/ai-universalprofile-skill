@@ -28,7 +28,7 @@ export async function runKeyRebind(ctx: VerbContext, args: Record<string, any>):
     risk: "secret",
     signer: getAddress(c.address),
     body: { key: c.address.toLowerCase(), backend: c.backend, home: ctx.home, from: from ?? null },
-    summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...(from ? { from } : {}), note: "the key is unchanged; a rebound key does not load in 1.1.x" },
+    summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...(from ? { from } : {}), note: `the key is unchanged; ${/systemd-creds|dpapi/.test(c.backend) ? "a rebound key from this store does not load in 1.1.x" : "1.1.x still loads it"}` },
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, address: c.address, backend: c.backend, home: ctx.home }, text: `Dry run: ${c.address} would be bound to ${ctx.home}.` };
   const r = await withKeyLock(ctx.home, () => rebindKey(backend, c.address.toLowerCase(), from));

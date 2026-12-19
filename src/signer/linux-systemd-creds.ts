@@ -130,7 +130,8 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
     this.assertPlatform();
     const f = this.file(id);
     if (existsSync(f)) throw new UpError("INTERNAL", `a credential file for ${id} already exists; refusing to overwrite it`);
-    await ensureDir(this.dirFn(), 0o700); // first: the folder's real path is what the name binds to
+    this.bin(); // the helper must exist before any folder is created
+    await ensureDir(this.dirFn(), 0o700); // then the folder: its real path is what the name binds to
     await writeFileAtomic(f, await this.encrypt(privateKey, boundCredentialName(id, this.homeFn())), 0o600);
   }
 

@@ -223,7 +223,8 @@ export class WindowsDpapiBackend extends KeyBackend {
     await this.assertPlatform();
     const f = this.file(id);
     if (existsSync(f)) throw new UpError("INTERNAL", `a DPAPI blob for ${id} already exists; refusing to overwrite it`);
-    await ensureDir(this.dirFn(), 0o700); // first: the folder's real path is what the entropy binds to
+    this.ps(); // the helper must exist before any folder is created
+    await ensureDir(this.dirFn(), 0o700); // then the folder: its real path is what the entropy binds to
     const tag = bindingTag(this.homeFn());
     await writeFileAtomic(f, `${tag}\n${await this.protect(privateKey, tag)}\n`, 0o600);
   }

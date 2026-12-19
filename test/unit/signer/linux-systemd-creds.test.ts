@@ -85,9 +85,12 @@ describe("linux-systemd-creds (mocked)", () => {
   it("probe: needs Linux, the binary, systemd >= 256 and a working canary round trip", async () => {
     expect((await new LinuxSystemdCredsBackend({ platform: "darwin" }).probe()).available).toBe(false);
     expect((await make(fakeRun((c) => enoent(c))).probe()).reason).toMatch(/not installed/);
-    const notInSystemDirs = new LinuxSystemdCredsBackend({ run: fakeCreds(), platform: "linux", which: () => null });
+    // a temporary folder, never the real HOME (the default dir is ~/.universal-profile/keys)
+    const notInSystemDirs = new LinuxSystemdCredsBackend({ run: fakeCreds(), platform: "linux", which: () => null, dir: () => join(home.dir, "keys"), home: () => home.dir });
     expect((await notInSystemDirs.probe()).available).toBe(false);
     expect((await catchErr(notInSystemDirs.create())).code).toBe("SIGNER_BACKEND_UNAVAILABLE");
+    // the helper is checked before any folder is made
+    expect(readdirSync(home.dir)).not.toContain("keys");
     const old = await make(fakeCreds({ version: "systemd 255 (255.4-1ubuntu8)\n" })).probe();
     expect(old.available).toBe(false);
     expect(old.reason).toMatch(/255.*256/);

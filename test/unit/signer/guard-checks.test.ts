@@ -77,6 +77,15 @@ describe("key rebind", () => {
       expect(e.code).toBe("BAD_ARGS");
       expect(e.hint).toMatch(/--from/);
       expect(consents).toEqual([]);
+      // with --from the confirmation says that 1.1.x still loads a keyring key (only systemd-creds and DPAPI keys stop)
+      const dry = fakeContext(home, { approval: "KEYSTORE ABC-DEF", dryRun: true }, { version: 1, controller: { address: ADDR, backend: "linux-secret-service", createdAt: "x" } });
+      await keyRebindVerb.run(dry.ctx, coerceArgs(keyRebindVerb, { from: "/old/home" }));
+      expect((dry.consents[0] as any).summary.note).toMatch(/1\.1\.x still loads it/);
+      // doctor: a per-chain key bound elsewhere names its own address in the remedy
+      const B2 = "0x00000000000000000000000000000000000000b2";
+      const checks = await keyBindingCheck({ version: 1, chainControllers: { "8453": { address: B2, backend: "linux-secret-service", createdAt: "x" } } } as any);
+      expect(checks[0]).toMatchObject({ name: "key-binding:8453", ok: false });
+      expect(checks[0].remedy).toMatch(new RegExp(`up key rebind ${B2}$`));
     } finally {
       setBackendsForTests();
     }
