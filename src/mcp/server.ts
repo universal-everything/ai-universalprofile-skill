@@ -15,7 +15,7 @@ import { skillDir } from "../core/assets.ts";
 import { VERSION } from "../version.ts";
 import { WITHHELD_MESSAGE, containsSecret, flushAfterOutput } from "../core/secret-guard.ts";
 import { nodeFloorProblem } from "../core/node-floor.ts";
-import { withIssuedApprovals } from "../core/output.ts";
+import { withExplanation, withFailureSay, withIssuedApprovals } from "../core/output.ts";
 import { safeEcho } from "../core/safe-text.ts";
 
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -112,13 +112,17 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
             // the approval value is handed unread to the decision (src/core/approval.ts)
             const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
-            await preloadConfig(ctx);
-            const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
-              // re-read the config inside the lock: another command may have switched keys meanwhile
-              await ctx.refreshConfig?.();
-              return v.run(ctx, args);
-            }));
-            return withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
+            try {
+              await preloadConfig(ctx);
+              const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
+                // re-read the config inside the lock: another command may have switched keys meanwhile
+                await ctx.refreshConfig?.();
+                return v.run(ctx, args);
+              }));
+              return withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
+            } catch (e) {
+              throw await withFailureSay(ctx, asUpError(e));
+            }
           };
           const r = v.risk === "local" || v.risk === "read" ? await execute() : await serialised(execute);
           const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });

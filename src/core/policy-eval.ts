@@ -24,6 +24,7 @@ import { paths, readJson, writeJson } from "./home.ts";
 import { UpError } from "./errors.ts";
 import { withLock } from "./lock.ts";
 import { TOKEN_SAFE_SELECTORS, TokenCheckUnavailable, delegated, guardTokenMoves, isErc721 } from "./token-guard.ts";
+import type { LimitReason } from "../explain/say.ts";
 
 /** How an action that is recorded was allowed (a preview records nothing). */
 export type RecordedVia = "policy" | "code" | "host";
@@ -70,16 +71,26 @@ const selectorOf = (data: Hex | undefined): Hex => ((data && data.length >= 10 ?
 const inList = (list: (string | number)[], v: string) => list.includes("*") || list.some((x) => String(x).toLowerCase() === v.toLowerCase());
 
 /** The request (or one of its calls) against chains, targets, selectors and the per-transaction native value. */
-export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: boolean; reason?: string } {
+export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: boolean; reason?: string; plain?: LimitReason } {
+  // `outside` is the verb's own reason: the approval sentence names it itself, so it has no plain form here
   if (req.outside) return { ok: false, reason: req.outside };
-  if (req.chainId !== undefined && !inList(p.chains, String(req.chainId))) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
-  if (req.target && !inList(p.targets, req.target)) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
-  if (req.selector !== undefined && !inList(p.selectors, req.selector)) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
+  if (req.chainId !== undefined && !inList(p.chains, String(req.chainId))) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains`, plain: { code: "chain", chainId: req.chainId } };
+  if (req.target && !inList(p.targets, req.target)) return { ok: false, reason: `target ${req.target} is not in policy.targets`, plain: { code: "target", chainId: req.chainId } };
+  if (req.selector !== undefined && !inList(p.selectors, req.selector)) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors`, plain: { code: "function", chainId: req.chainId } };
   if (req.value !== undefined && req.value > 0n) {
     const cap = perChain(p.maxValuePerTx, req.chainId ?? "*");
-    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
+    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`, plain: nativeCap(p, req.chainId, req.value, cap) };
   }
   return { ok: true };
+}
+
+/**
+ * A native amount above the per-transaction cap, for the approval sentence: when there is no daily amount at all the
+ * human never gave one, which is the reason to name (not the per-transaction number).
+ */
+function nativeCap(p: DelegationPolicy, chainId: number | undefined, amount: bigint, cap: bigint): LimitReason {
+  const day = perChain(p.maxValuePerDay, chainId ?? "*");
+  return day === 0n ? { code: "native-per-day", chainId, amount: amount.toString(), cap: "0" } : { code: "native-per-tx", chainId, amount: amount.toString(), cap: cap.toString() };
 }
 
 // ---------------------------------------------------------------------------
@@ -214,24 +225,29 @@ async function readSpend(home: string, day = utcDay()): Promise<DaySpend> {
  * whose amount cannot be known (RPC down) is not counted and gives the reason; a token check that cannot be answered
  * fails closed.
  */
-async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<{ reason?: string; usage: Usage }> {
+async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<{ reason?: string; plain?: LimitReason; usage: Usage }> {
   const usage: Usage = { native: 0n, tokens: new Map() };
   let reason: string | undefined;
-  const why = (r: string) => (reason ??= r);
+  let plain: LimitReason | undefined;
+  /** The first reason stands; `p` is the same reason in a form the approval sentence can put into plain words. */
+  const why = (r: string, p?: LimitReason) => {
+    if (reason === undefined) plain = p;
+    return (reason ??= r);
+  };
   const top = policyAllows(policy, req);
-  if (!top.ok) why(top.reason!);
+  if (!top.ok) why(top.reason!, top.plain);
   // a user operation's fee ceiling above the default (exec userop --max-prefund) is a limit the agent cannot raise alone
-  if (req.feeCeiling !== undefined && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) why(`fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`);
+  if (req.feeCeiling !== undefined && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) why(`fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`, { code: "fee-ceiling", chainId: req.chainId, amount: req.feeCeiling.toString(), cap: DEFAULT_USEROP_FEE_CEILING.toString() });
   if (req.relayValidity !== undefined) {
     const w = req.relayValidity === "unlimited" ? undefined : BigInt(req.relayValidity);
-    if (w === undefined) why("the relay call would be valid without end (no validity limit)");
-    else if (w > BigInt(policy.maxRelayValiditySeconds)) why(`the relay call would stay valid for ${w} s, longer than policy.maxRelayValiditySeconds (${policy.maxRelayValiditySeconds} s)`);
+    if (w === undefined) why("the relay call would be valid without end (no validity limit)", { code: "relay-unlimited" });
+    else if (w > BigInt(policy.maxRelayValiditySeconds)) why(`the relay call would stay valid for ${w} s, longer than policy.maxRelayValiditySeconds (${policy.maxRelayValiditySeconds} s)`, { code: "relay-window", amount: w.toString(), cap: String(policy.maxRelayValiditySeconds) });
   }
   const expanded = expandCalls(req.calls ?? []);
-  if (expanded.reason) why(expanded.reason);
+  if (expanded.reason) why(expanded.reason, { code: "uncounted" });
   for (const c of expanded.calls) {
     const v = policyAllows(policy, { ...req, calls: undefined, outside: undefined, target: c.to, selector: selectorOf(c.data), value: c.value });
-    if (!v.ok) why(`call to ${c.to}: ${v.reason}`);
+    if (!v.ok) why(`call to ${c.to}: ${v.reason}`, v.plain);
   }
   // native value of the whole transaction: the larger of the request's own value and what its calls send (nested ones
   // included), so a value moved only by nested calls or only by the request (an EntryPoint withdrawal) is counted and
@@ -240,7 +256,7 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
   usage.native = (req.value ?? 0n) > callsNative ? (req.value ?? 0n) : callsNative;
   if (usage.native > 0n) {
     const cap = perChain(policy.maxValuePerTx, req.chainId ?? "*");
-    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`);
+    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`, nativeCap(policy, req.chainId, usage.native, cap));
   }
   const chainId = req.chainId;
   // the selector rules (amounts, value-moving functions) for writes and admin actions alike (1.x checked value-moving
@@ -270,11 +286,11 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
         const key = tokenKey(chainId, c.to);
         const total = (usage.tokens.get(key) ?? 0n) + BigInt(a?.amount ?? 0n);
         if (a) usage.tokens.set(key, total);
-        if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`);
-        else if (!a) why(unknown!);
-        else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`);
-        else if (budget.perTx !== undefined && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`);
-        else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`);
+        if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`, { code: "token-no-budget", chainId, token: c.to });
+        else if (!a) why(unknown!, { code: "uncounted", chainId, token: c.to });
+        else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`, { code: "unlimited-grant", chainId, token: c.to });
+        else if (budget.perTx !== undefined && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`, { code: "token-per-tx", chainId, token: c.to, amount: total.toString(), cap: budget.perTx });
+        else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`, { code: "token-per-day", chainId, token: c.to, amount: total.toString(), cap: budget.perDay, used: spend.tokens[key] ?? "0" });
         continue;
       }
       if (delegated(policy, chainId, c.to)) continue;
@@ -282,18 +298,18 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
       // (no RPC probe needed: the human said it is a token)
       const named = [`*:${c.to.toLowerCase()}`, `${chainId}:${c.to.toLowerCase()}`];
       if (budget && Object.keys(policy.tokenBudgets).some((k) => named.includes(k.toLowerCase()))) {
-        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`);
+        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`, { code: "uncounted", chainId, token: c.to });
         continue;
       }
       if (VALUE_MOVING_SELECTORS.has(sel)) {
-        why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
+        why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`, { code: "uncounted", chainId, token: c.to });
         continue;
       }
       if (req.risk !== "write") continue;
       try {
         await guardTokenMoves(ctx, policy, { ...req, calls: [{ to: c.to, value: c.value, data: c.data }] });
       } catch (e) {
-        if (e instanceof UpError && e.code === "POLICY_DENIED") why(e.message.replace(/^outside the delegated policy: /, ""));
+        if (e instanceof UpError && e.code === "POLICY_DENIED") why(e.message.replace(/^outside the delegated policy: /, ""), { code: "token-no-budget", chainId, token: c.to });
         else throw e;
       }
     }
@@ -302,9 +318,9 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
     const spend = await readSpend(ctx.home);
     const cap = perChain(policy.maxValuePerDay, chainId);
     const after = BigInt(spend.native[String(chainId)] ?? "0") + usage.native;
-    if (after > cap) why(`value ${usage.native} wei would bring today's native total on chain ${chainId} to ${after} wei, above policy.maxValuePerDay (${cap} wei)`);
+    if (after > cap) why(`value ${usage.native} wei would bring today's native total on chain ${chainId} to ${after} wei, above policy.maxValuePerDay (${cap} wei)`, { code: "native-per-day", chainId, amount: usage.native.toString(), cap: cap.toString(), used: spend.native[String(chainId)] ?? "0" });
   }
-  return { reason, usage };
+  return { reason, plain, usage };
 }
 
 /** What evaluatePolicy found for a request, for recordAction (decide() passes the same request object to both). */
@@ -316,13 +332,21 @@ const analysed = new WeakMap<ConsentRequest, Usage>();
  * behind the first), the relay window, the fee ceiling, token budgets, native value per day and the day's count.
  */
 export async function evaluatePolicy(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<string | undefined> {
-  const { reason, usage } = await analyse(ctx, policy, req);
+  const { reason, plain, usage } = await analyse(ctx, policy, req);
   analysed.set(req, usage);
+  if (plain) plainReasons.set(req, plain);
   if (reason) return reason;
   const spend = await readSpend(ctx.home);
-  if (spend.count >= policy.maxTxPerDay) return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  if (spend.count >= policy.maxTxPerDay) {
+    plainReasons.set(req, { code: "actions-per-day", cap: String(policy.maxTxPerDay), used: String(spend.count) });
+    return `daily limit of ${policy.maxTxPerDay} autonomous actions reached`;
+  }
   return undefined;
 }
+
+/** Why evaluatePolicy found a request outside the limits, in the form the approval sentence puts into plain words (UX S3). */
+const plainReasons = new WeakMap<ConsentRequest, LimitReason>();
+export const limitReasonOf = (req: ConsentRequest): LimitReason | undefined => plainReasons.get(req);
 
 const add = (m: Record<string, string>, k: string, v: bigint) => {
   const n = BigInt(m[k] ?? "0") + v;

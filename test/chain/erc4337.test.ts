@@ -480,7 +480,8 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     expect(spy.signatures).toBe(0);
     // the suggested ceiling: the preview's code passes the real call with the same flag (gas may move in between)
     const { offer, result } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": d.suggestedMaxPrefund });
-    expect(offer.say).toContain(`fee ceiling ${d.suggestedMaxPrefund} wei`);
+    expect(offer.say).toMatch(/with a fee of at most [0-9.]+ ETH from the profile's gas deposit/); // 2.0.0 D1: coin units, not wei
+    expect(offer.say).not.toMatch(/\bwei\b/);
     expect((result.data as any).status).toBe("success");
     // a code for one ceiling never passes a higher one
     const pre = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9" }).then(() => "ok");
@@ -502,7 +503,8 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     const high = await failure(v.run(testContext(home, spy.signer, { yes: true, args: a }), a));
     expect(high.code).toBe("POLICY_DENIED");
     expect(high.message).toMatch(/fee ceiling 1000000000000000000 wei is above the default 10000000000000000 wei/);
-    expect((high.details as any).approval.say).toContain("fee ceiling 1000000000000000000 wei");
+    expect((high.details as any).approval.say).toContain("with a fee of at most 1 ETH from the profile's gas deposit");
+    expect((high.details as any).approval.say).toContain("its fee could reach 1 ETH, above my usual ceiling of 0.01 ETH");
     expect(spy.signatures).toBe(0);
     // the code works for exactly that call, once
     const reply = (high.details as any).approval.reply as string;
@@ -511,7 +513,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a }), a)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
     // the preview issues a code whose say names the higher ceiling
     const { offer } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": "1 ether" });
-    expect(offer.say).toContain("fee ceiling 1000000000000000000 wei");
+    expect(offer.say).toContain("with a fee of at most 1 ETH from the profile's gas deposit");
     // at or below the default: --yes alone
     for (const mp of ["0.01 ether", "0.005 ether"]) {
       const r = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": mp });
@@ -691,7 +693,8 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     expect(await depositOf(ctx, LOCAL_CHAIN_ID, A.up)).toBe(depBefore - parseEther("0.01"));
     // with the human's approval the third-party withdrawal goes through
     const w2 = await previewThenApprove(home, agent, "account 4337 withdraw", { chain, profile: A.up, amount: "0.01 ether", to: stranger });
-    expect(w2.offer.say).toMatch(/withdraw the profile's EntryPoint deposit to another address/);
+    expect(w2.offer.say).toMatch(/withdraw 0\.01 ETH from my profile's gas deposit to 0x[0-9a-fA-F]{4}…[0-9a-fA-F]{4} on Local test EVM/);
+    expect(w2.offer.say).toMatch(/The money leaves my profile's gas deposit to another address, .*, not back to my profile\./);
     expect(await balance(h, stranger)).toBe(parseEther("0.01"));
 
     // D8 HIGH-1 guard: the signer is part of the digest; a code previewed with one key passes no other key
@@ -756,7 +759,7 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
       expect((dry.data as any).status).toBe("dry-run");
       const { offer, result: r } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "43", data: "0x", bundler: stub.url });
       expect(offer).toMatchObject({ kind: "CONFIG" });
-      expect(offer.say).toContain(`through bundler ${stub.url}/`);
+      expect(offer.say).toContain(`through the bundler ${new URL(stub.url).host} for this one time`);
       expect((r.data as any).confirmation.mode).toBe("bundler");
       expect(await slot(h, recorder, 1)).toBe(43n);
       expect((await ctx.config()).bundlers?.[chain]).toBeUndefined();

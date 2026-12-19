@@ -3,7 +3,7 @@ import { parseArgv } from "../core/args.ts";
 import { allVerbs, coerceArgs, didYouMean, GLOBAL_PARAMS, matchVerb } from "../core/verbs.ts";
 import { createContext, preloadConfig } from "../core/context.ts";
 import { withLock } from "../core/lock.ts";
-import { renderError, renderResult, withIssuedApprovals } from "../core/output.ts";
+import { renderError, renderResult, withExplanation, withFailureSay, withIssuedApprovals } from "../core/output.ts";
 import { UpError, asUpError } from "../core/errors.ts";
 import type { VerbDef } from "../core/types.ts";
 import { VERSION } from "../version.ts";
@@ -70,6 +70,7 @@ export async function runCli(argv: string[]): Promise<number> {
     process.stdout.write(helpFor(verb) + "\n");
     return 0;
   }
+  let failed: ReturnType<typeof createContext> | undefined; // the context of a run that failed, for its plain sentence
   try {
     const raw: Record<string, unknown> = { ...options };
     delete raw.help;
@@ -86,25 +87,25 @@ export async function runCli(argv: string[]): Promise<number> {
     // free text never approves anything (2.0.0): refused before the arguments are read or the verb runs, on every verb
     if (raw.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);
-    const ctx = createContext({
+    const ctx = (failed = createContext({
       flags: { json, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile },
       approval: args.approval, // handed unread to the decision (src/core/approval.ts)
       args,
       log: (msg) => process.stderr.write(`· ${guardOutput(msg, false)}\n`),
-    });
+    }));
     await preloadConfig(ctx);
     const ran = verb.risk === "local" || verb.risk === "read" ? await verb.run(ctx, args) : await withLock(ctx.home, "write", async () => {
           // re-read the config inside the lock: another command may have switched keys meanwhile
           await ctx.refreshConfig?.();
           return verb.run(ctx, args);
         });
-    const result = withIssuedApprovals(ran, ctx.issuedApprovals?.() ?? []);
+    const result = withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
     const out = guardOutput(renderResult(verb.name, result, json), json);
     process.stdout.write(out + "\n");
     flushAfterOutput(out);
     return 0;
   } catch (e) {
-    const err = asUpError(e);
+    const err = await withFailureSay(failed, asUpError(e));
     const out = guardOutput(renderError(verb.name, err, json), json);
     process.stdout.write(out + "\n");
     flushAfterOutput(out);

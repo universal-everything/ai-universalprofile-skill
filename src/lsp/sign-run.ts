@@ -1,5 +1,6 @@
 // The signing flow of sign message / sign typed-data (verbs-sign.ts declares the verbs), and the sign-in rule of
 // sign message (SKILL-11). A lazy chunk of the bundle (lib/sign.mjs).
+import { loadExplain } from "../explain/load.ts";
 import { getAddress, hashMessage, hashTypedData, isHex, type Address, type Hex, type TypedDataDefinition } from "viem";
 import { UpError } from "../core/errors.ts";
 import type { VerbContext } from "../core/types.ts";
@@ -150,7 +151,13 @@ export async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "
   const verifyingContract = td && (td.domain as any)?.verifyingContract ? getAddress((td.domain as any).verifyingContract) : undefined;
   // SKILL-11: without a code only a sign-in (EIP-4361) message allowed by policy.signing.siweDomains
   const notSignIn = kind === "message" ? await signMessageRule(ctx.home, message!, chainId) : undefined;
+  // what the signature lets someone else do (who, how much, until when): shown as `explain` and in the code's sentence
+  const explain = await (await loadExplain()).explainSigning(ctx, {
+    ...(chainId !== undefined ? { chainId } : {}), ...(profile ? { profile } : {}), signer: signer.address, as,
+    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : (message as { raw: Hex }).raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td!.domain as Record<string, unknown>, primaryType: String(td!.primaryType), message: td!.message as Record<string, unknown> },
+  });
   await ctx.consent({
+    ...(explain ? { explain } : {}),
     verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, profile, signer: signer.address,
     summary: { ...summary, blindHash: blind || undefined, valueMoving: valueMoving || undefined }, value: 0n, target: verifyingContract ?? profile ?? signer.address,
     // the digest binds what is signed (its hash) and how, never the free-form preview

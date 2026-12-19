@@ -159,17 +159,20 @@ describe("support", () => {
 describe("say names what the code approves", () => {
   it("a send names the recipient, the amount, the profile, the chain and the relay window; a bundler override names the bundler", async () => {
     const offer = await issueCode(home, send({ relayValidity: 600, summary: { totalValueFormatted: "0.000000000000000012 LYX" } }));
-    expect(offer.say).toMatch(/send 12 wei to 0x0000…00b2/i);
-    expect(offer.say).toContain("total 0.000000000000000012 LYX");
-    expect(offer.say).toMatch(/as profile 0x0000…00a1/i);
-    expect(offer.say).toContain("relay window 600 s");
-    expect(offer.say).toContain("on chain 42");
+    // 2.0.0 D1 (UX review M1): the sentence is for a human: coin units, the network's name, a short address
+    expect(offer.say).toMatch(/^I'd like to send less than 0\.000001 LYX from my profile to 0x0000…00b2 on LUKSO/);
+    expect(offer.say).toContain("as a signed call that stays valid for 10 minutes");
+    expect(offer.say).not.toMatch(/\bwei\b|chain 42|\[exec send\]/);
     expect(offer.say).toContain(offer.reply);
-    const call = await issueCode(home, send({ calls: [{ to: OTHER, value: 0n, data: "0xa9059cbb00", operation: 0 }] }));
-    expect(call.say).toMatch(/call function 0xa9059cbb on 0x0000…00c3/i);
+    const big = await issueCode(home, send({ calls: [{ to: TO, value: 5n * 10n ** 18n, data: "0x", operation: 0 }] }));
+    expect(big.say).toMatch(/^I'd like to send 5 LYX from my profile to 0x0000…00b2 on LUKSO\./);
+    // a call the skill cannot read is said to be unreadable; its selector is not shown
+    const call = await issueCode(home, send({ signer: undefined, calls: [{ to: OTHER, value: 0n, data: "0xa9059cbc00", operation: 0 }] }));
+    expect(call.say).toMatch(/call a function I can't read on 0x0000…00c3 on LUKSO/i);
+    expect(call.say).not.toContain("0xa9059cbc");
     const cfg = await issueCode(home, send({ kind: "CONFIG", summary: { bundlerOverride: { bundler: "https://bundler.example/" } } }));
-    expect(cfg.say).toMatch(/^This changes which relayer, network endpoint or profile I trust and act for\./);
-    expect(cfg.say).toContain("through bundler https://bundler.example/");
+    expect(cfg.say).toMatch(/^This changes which relayer, network connection or profile I trust and act for\./);
+    expect(cfg.say).toContain("through the bundler bundler.example for this one time");
     expect(cfg.reply).toMatch(/^CONFIG /);
   });
 });
@@ -187,9 +190,13 @@ describe("verb arguments in the digest", () => {
 });
 
 describe("say carries the decoded call", () => {
-  it("a token move names the decoded call (description) next to the raw call", async () => {
-    const offer = await issueCode(home, send({ verb: "token transfer", calls: [{ to: OTHER, value: 0n, data: "0x760d9bba00", operation: 0 }], summary: { description: "LSP7 transfer of 5 PT to 0x00000000000000000000000000000000000000b2" } }));
-    expect(offer.say).toMatch(/^I want to LSP7 transfer of 5 PT to 0x0+b2: call function 0x760d9bba on 0x0000…00c3/i);
+  it("a token move is read from the call the code is bound to (never from the verb's own description)", async () => {
+    const { encodeFunctionData, parseAbi } = await import("viem");
+    const data = encodeFunctionData({ abi: parseAbi(["function transfer(address from, address to, uint256 amount, bool force, bytes data)"]), functionName: "transfer", args: [PROFILE, TO, 5n, true, "0x"] });
+    const offer = await issueCode(home, send({ verb: "token transfer", calls: [{ to: OTHER, value: 0n, data, operation: 0 }], signer: undefined, summary: { description: "LSP7 transfer of 999 PT to someone else" } }));
+    // decimals are not known offline: base units, said as such, never guessed
+    expect(offer.say).toMatch(/^I'd like to send 5 base units of the token at 0x0000…00C3 from my profile to 0x0000…00b2 on LUKSO\./);
+    expect(offer.say).not.toContain("999");
   });
 });
 
@@ -239,7 +246,8 @@ describe("design-review fixes (D8)", () => {
     expect(() => relayWindow(-5n)).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
     expect(() => digestOf(send({ relayValidity: -1 }))).toThrow(expect.objectContaining({ code: "BAD_ARGS" }));
     expect(decodeValidityTimestamps(encodeValidityTimestamps(1797634000n, 0n)).unlimited).toBe(true);
-    expect((await issueCode(home, send({ relayValidity: 1797634000n }))).say).toContain("relay window 1797634000 s");
+    expect((await issueCode(home, send({ relayValidity: 1797634000n }))).say).toContain("as a signed call that stays valid for 20806 days");
+    expect((await issueCode(home, send({ relayValidity: "unlimited" }))).say).toContain("as a signed call that never runs out");
   });
 
   it("HIGH-2: policy and code decisions are recorded through policy-eval (one count each) and carry an idempotent release", async () => {
@@ -267,7 +275,7 @@ describe("design-review fixes (D8)", () => {
   });
 
   it("MEDIUM-1: the fee ceiling is in say", async () => {
-    expect((await issueCode(home, send({ feeCeiling: 10n ** 16n }))).say).toContain(`fee ceiling ${10n ** 16n} wei`);
+    expect((await issueCode(home, send({ feeCeiling: 10n ** 16n }))).say).toContain("with a fee of at most 0.01 LYX from the profile's gas deposit");
   });
 
   it("MEDIUM-1 gap (re-check): a fee ceiling above the 0.01 native default needs the human's code; at or below it --yes acts alone", async () => {
@@ -279,10 +287,11 @@ describe("design-review fixes (D8)", () => {
     expect(e).toMatchObject({ code: "POLICY_DENIED" });
     expect(e.message).toContain(`fee ceiling ${10n ** 18n} wei is above the default ${10n ** 16n} wei`);
     const offer = e.details.approval;
-    expect(offer.say).toContain(`fee ceiling ${10n ** 18n} wei`);
+    expect(offer.say).toContain("with a fee of at most 1 LYX from the profile's gas deposit");
+    expect(offer.say).toContain("its fee could reach 1 LYX, above my usual ceiling of 0.01 LYX"); // S3: why a code is needed
     // the preview issues the code too, naming the higher ceiling
     const preview = await decideFor(home, { dryRun: true, yes: false }, high);
-    expect(preview.approval?.say).toContain(`fee ceiling ${10n ** 18n} wei`);
+    expect(preview.approval?.say).toContain("with a fee of at most 1 LYX from the profile's gas deposit");
     // the code works for exactly that call: not for a still higher ceiling, once for this one, never twice
     await expect(decideFor(home, { approval: preview.approval!.reply }, userop(2n * 10n ** 18n))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
     expect((await decideFor(home, { approval: preview.approval!.reply }, high)).via).toBe("code");

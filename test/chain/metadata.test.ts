@@ -511,7 +511,7 @@ describe("relay path (gasless for the agent)", () => {
       try {
         const { previewThenApprove } = await import("../support/context.ts");
         const { offer, result } = await previewThenApprove(actx.home, agent, "profile metadata set", { profile: m.profile, name: "Relayed 2", validity: 1200 });
-        expect(offer.say).toContain("relay window 1260 s");
+        expect(offer.say).toContain("as a signed call that stays valid for 21 minutes");
         expect(result.data).toMatchObject({ path: "relay", status: "success" });
       } finally {
         rmSync(j(actx.home, "policy.json"));

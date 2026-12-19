@@ -29,9 +29,14 @@ import { withLock } from "./lock.ts";
 import { releaseKeys } from "./json.ts";
 import { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } from "./secret-guard.ts";
 import { x402Suspension } from "../x402/suspension.ts";
-import { evaluatePolicy, recordAction } from "./policy-eval.ts";
+import { evaluatePolicy, limitReasonOf, recordAction } from "./policy-eval.ts";
 import { generatePassword } from "../backup/password.ts";
 import { VERB_APPROVAL_KINDS } from "./approval-kinds.ts";
+import { createRegistry } from "../chain/registry.ts";
+import { readConfigFile } from "./context.ts";
+import { loadExplain } from "../explain/load.ts";
+import type { Explanation } from "../explain/types.ts";
+import type { LimitReason } from "../explain/say.ts";
 
 /** 30 symbols without look-alikes (no 0 O 1 I L U): six of them are about 7×10^8 codes. */
 export const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -96,12 +101,13 @@ export interface ParsedApproval {
 
 /**
  * Reads --approval / MCP `approval`. Normalises case, spaces and hyphens ("k7m 4qx" → K7M4QX) and an optional
- * kind word in front. Anything that is not a code (free text such as "yes, go ahead") is refused with
- * APPROVAL_CODE_REQUIRED: in 2.0.0 the human's words never approve anything.
+ * kind word in front. What a phone keyboard or a chat adds around a code is dropped (UX review N3): quotes and
+ * backticks around it, a full stop or exclamation mark after it. Anything that is not a code (free text such as
+ * "yes, go ahead") is refused with APPROVAL_CODE_REQUIRED: in 2.0.0 the human's words never approve anything.
  */
 export function parseApproval(input: string | undefined): ParsedApproval | undefined {
   if (input === undefined) return undefined;
-  const raw = String(input).trim();
+  const raw = String(input).trim().replace(/^[`'"“”‘’\s]+|[`'"“”‘’\s.!]+$/g, "");
   if (raw === "") return undefined;
   const m = /^(?:([A-Za-z]+)[\s:]+)?([A-Za-z0-9][A-Za-z0-9\s-]*)$/.exec(raw);
   let word: string | undefined;
@@ -333,65 +339,62 @@ function unseal(s: Sealed, code: string, digest: string): string {
 export const KIND_WORDING: Readonly<Record<ApprovalKind, string>> = {
   action: "",
   LIMIT: "This changes my limits: what I may do on my own without asking you.",
-  LEVEL: "This changes my autonomy level: what I may do on my own without asking you.",
-  CONFIG: "This changes which relayer, network endpoint or profile I trust and act for.",
-  KEYSTORE: "This changes my keys or where they are stored.",
-  EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. This cannot be undone.",
+  LEVEL: "This changes how much I may do on my own without asking you.",
+  CONFIG: "This changes which relayer, network connection or profile I trust and act for.",
+  KEYSTORE: "This changes my keys or where they are kept.",
+  EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. Once made, this copy can't be taken back.",
 };
 
 const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 
-/** One call in plain words, from the digested fields (what the code approves). */
-function describeCall(c: { to: string; value: bigint; data: string }, unit: string): string {
-  const parts: string[] = [];
-  if (c.value > 0n) parts.push(`send ${c.value} wei ${unit}`.trim());
-  if (c.data && c.data !== "0x") parts.push(`call function ${c.data.slice(0, 10)}`);
-  return `${parts.length ? parts.join(" and ") : "call"} ${c.value > 0n && !(c.data && c.data !== "0x") ? "to" : "on"} ${short(c.to)}`;
+/**
+ * What is approved, as a phrase that completes "I'd like to …", from the request alone: the verb's own sentence, else
+ * the confirmation's effect or description, else the target. This is the fallback of the plain sentence built in
+ * the explain chunk (explain/say.ts approvalSay: amounts in coin units, networks by name, the reason); it is used only
+ * when that chunk cannot be loaded, and says less rather than showing raw units.
+ */
+export function describeAction(req: ConsentRequest): string {
+  const s = req.summary ?? {};
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+  const what = str(req.describe) ?? str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
+  return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
+}
+
+/** What the plain sentence is made from, besides the request itself. */
+export interface SayParts {
+  /** Why the limits do not cover it (policy-eval.ts limitReasonOf), put into words by the explain chunk. */
+  reason?: LimitReason;
+  explain?: Explanation;
+  password?: string;
+  /** The generated password replaces one shown with an earlier code for the same backup (UX review S4). */
+  passwordReplaces?: boolean;
+  /** Network names, coin symbols and token units come from here; without it, from the state folder's own registry. */
+  ctx?: Pick<VerbContext, "registry" | "config" | "home"> & Partial<Pick<VerbContext, "rpc">>;
 }
 
 /**
- * The sentence of what is approved, built from the same request the digest binds: the verb's own sentence, else
- * every call (recipient, amount, function), else the confirmation's effect or description, always with the profile,
- * the chain, a relay window and a bundler when they are part of it.
+ * The sentence shown to the human (UX review M1–M3): what, how much, to whom, on which network, why a code is
+ * needed, the most serious danger, and how to answer. Without `reply` it ends "Allow this once?" (the host's box).
+ * The sentence is display only: nothing in it is part of the digest.
  */
-export function describeAction(req: ConsentRequest): string {
-  const where = req.chainId !== undefined ? ` on chain ${req.chainId}` : "";
-  if (req.describe) return `${req.describe}${req.describe.includes("chain") ? "" : where}`;
-  const s = req.summary ?? {};
-  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  let what: string;
-  if (req.calls?.length) {
-    const calls = req.calls.slice(0, 3).map((c) => describeCall(c, "")).join("; ");
-    what = `${req.calls.length > 1 ? `do ${req.calls.length} calls: ` : ""}${calls}${req.calls.length > 3 ? `; and ${req.calls.length - 3} more` : ""}`;
-    // the decoded call the verb built (e.g. "LSP7 transfer of 5 PT to 0x…"), next to the raw calls it was built from
-    const described = str(s.description);
-    if (described) what = `${described}: ${what}`;
-  } else {
-    what = str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.target ? `${req.value && req.value > 0n ? `send ${req.value} wei to` : "act on"} ${short(req.target)}` : `run "${req.verb}"`);
+async function sayFor(home: string, req: ConsentRequest, kind: ApprovalKind, reply: string | undefined, parts: SayParts = {}): Promise<string> {
+  try {
+    const ctx = parts.ctx ?? { home, registry: createRegistry(home), config: () => readConfigFile(home) };
+    const { ctx: _c, ...rest } = parts;
+    return await (await loadExplain()).sayApproval(ctx, { req, kind, kindSentence: KIND_WORDING[kind], ...(reply ? { reply } : {}), ...rest });
+  } catch {
+    const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
+    const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
+    const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
+    return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
   }
-  const total = str(s.totalValueFormatted);
-  const extras = [
-    total && req.calls?.some((c) => c.value > 0n) ? `total ${total}` : undefined,
-    req.profile ? `as profile ${short(req.profile)}` : undefined,
-    req.relayValidity !== undefined ? `relay window ${relayWindow(req.relayValidity) === "unlimited" ? "unlimited" : `${relayWindow(req.relayValidity)} s`}` : undefined,
-    req.feeCeiling !== undefined ? `fee ceiling ${req.feeCeiling} wei` : undefined,
-    typeof (s.bundlerOverride as { bundler?: unknown } | undefined)?.bundler === "string" ? `through bundler ${(s.bundlerOverride as { bundler: string }).bundler}` : undefined,
-  ].filter(Boolean);
-  return `${what}${extras.length ? ` (${extras.join(", ")})` : ""}${where} [${req.verb}]`;
-}
-
-function sayFor(req: ConsentRequest, kind: ApprovalKind, reply: string, password?: string): string {
-  const head = kind === "action" ? `I want to ${describeAction(req)}.` : `${KIND_WORDING[kind]} I want to ${describeAction(req)}.`;
-  const pw = password ? ` The backup password will be ${password} (write it down now; I will not repeat it with the file).` : "";
-  const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
-  return `${head}${why}${pw} If that's OK, reply with \`${reply}\` (valid 5 minutes, only for this).`;
 }
 
 // ---------------------------------------------------------------------------
 // Issue and consume
 // ---------------------------------------------------------------------------
 
-export interface IssueOptions {
+export interface IssueOptions extends Omit<SayParts, "password" | "passwordReplaces"> {
   /** EXPORT: generate the backup password now and show it in `say` (passwordSource "generated"). */
   generatePassword?: boolean;
 }
@@ -409,9 +412,12 @@ export async function issueCode(home: string, req: ConsentRequest, opts: IssueOp
   const now = clock();
   const generate = opts.generatePassword ?? (kind === "EXPORT" && req.passwordSource === "generated");
   const password = generate ? generatePassword() : undefined;
+  // S4: a new code for the same backup makes a new password; the sentence then says that it replaces the earlier one
+  let passwordReplaces = false;
   await withLock(home, "approvals", async () => {
     const { store } = await readStore(home); // a damaged store is reset here (a fresh one is written)
     prune(store, now);
+    passwordReplaces = !!password && (store.entries.some((x) => x.digest === digest) || store.past.some((x) => x.digest === digest && x.reason !== "used"));
     for (const e of store.entries.filter((x) => x.digest === digest)) store.past.push({ digest, salt: e.salt, codeHash: e.codeHash, reason: "replaced-by-newer", at: now });
     store.entries = store.entries.filter((x) => x.digest !== digest);
     while (store.entries.length >= MAX_PENDING) {
@@ -422,7 +428,8 @@ export async function issueCode(home: string, req: ConsentRequest, opts: IssueOp
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const offer: ApprovalOffer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say: sayFor(req, kind, reply, password), ...(req.handling !== undefined ? { handling: req.handling } : {}) };
+  const say = await sayFor(home, req, kind, reply, { ...(opts.reason ? { reason: opts.reason } : {}), ...(opts.explain ? { explain: opts.explain } : {}), ...(opts.ctx ? { ctx: opts.ctx } : {}), ...(password ? { password, passwordReplaces } : {}) });
+  const offer: ApprovalOffer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say, ...(req.handling !== undefined ? { handling: req.handling } : {}) };
   if (password) {
     releaseKeys(offer, "say");
     registerSecretAfterOutput(password); // after the one response that shows it (secret-guard flushAfterOutput)
@@ -548,10 +555,12 @@ export function hostApprovalState(): { enabled: boolean; provider?: string } {
 }
 
 /** Asks the host box, only for kind `action`, only when the human switched it on and a provider exists. */
-export async function askHost(req: ConsentRequest, kind: ApprovalKind): Promise<HostAnswer> {
+export async function askHost(req: ConsentRequest, kind: ApprovalKind, home?: string, parts: SayParts = {}): Promise<HostAnswer> {
   if (kind !== "action" || !host.enabled || !host.provider) return "unavailable";
   try {
-    return await host.provider.confirm({ kind: "action", say: `I want to ${describeAction(req)}.${req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : ""} Allow this once?`, digest: digestOf(req, kind), summary: req.summary });
+    // the same plain sentence as the chat code's (what, how much, to whom, why, the danger), without a code
+    const say = home !== undefined ? await sayFor(home, req, kind, undefined, parts) : `I'd like to ${describeAction(req)}. Allow this once?`;
+    return await host.provider.confirm({ kind: "action", say, digest: digestOf(req, kind), summary: req.summary });
   } catch {
     return "unavailable";
   }
@@ -577,8 +586,10 @@ async function auditDecision(home: string, d: Decision, req: ConsentRequest): Pr
   await ensureDir(home);
   // decision is policy, code or host; never a code, a password or free text (a verb with an audit summary,
   // x402 pay, keeps its resource URL out of the log)
+  // `what`: the action in plain words (the explanation's phrase), so the activity summary can say what was done
   // the decision fields come last, so no summary field can overwrite them
-  const line = toJson({ at: new Date().toISOString(), ...(req.auditSummary ?? req.summary), action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
+  const said = d.explain ? { what: d.explain.what, severity: d.explain.severity } : {};
+  const line = toJson({ at: new Date().toISOString(), ...(req.auditSummary ?? req.summary), ...said, action: req.verb, risk: req.risk, chainId: req.chainId, decision: d.via, kind: d.kind, digest: d.digest }, false) + "\n";
   assertNothingSecretToWrite(line, "the audit log");
   await appendFile(paths.audit(home), line, { mode: 0o600 });
 }
@@ -608,10 +619,17 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   const digest = digestOf(req, kind);
   const human = humanOnly(policy, req, kind);
   const reason = human ?? (await evaluatePolicy(ctx, policy, req));
+  // What it does and what could go wrong (session D1): decoded, simulated read-only, explained in plain words. It
+  // is shown in previews, refusals and results and never changes the decision; a failure to explain blocks nothing.
+  const explain = await explanationOf(ctx, req, kind);
+  const withExplain = explain ? { explain } : {};
+  // why the limits do not cover it, for the sentence (S3); a change of control without allowAdmin has its own words
+  const plain: LimitReason | undefined = human ? (req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : undefined) : limitReasonOf(req);
+  const sayParts = { ctx, ...(plain ? { reason: plain } : {}), ...withExplain };
 
   if (flags.dryRun) {
-    if (!reason) return { via: "preview", kind, digest };
-    return { via: "preview", kind, digest, approval: await issueCode(home, req) };
+    if (!reason) return { via: "preview", kind, digest, ...withExplain };
+    return { via: "preview", kind, digest, ...withExplain, approval: await issueCode(home, req, sayParts) };
   }
   /** Records the allowed action (policy-eval.ts) and attaches its release, then writes the audit line. */
   const allowed = async (d: Decision): Promise<Decision> => {
@@ -619,22 +637,43 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
     await auditDecision(home, d, req);
     return release ? { ...d, release } : d;
   };
-  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest });
+  if (!reason && flags.yes) return allowed({ via: "policy", kind, digest, ...withExplain });
   if (given) {
     const r = await consumeCode(home, req, given);
-    return allowed({ via: "code", kind, digest: r.digest, ...(r.generatedPassword ? { generatedPassword: r.generatedPassword } : {}) });
+    return allowed({ via: "code", kind, digest: r.digest, ...withExplain, ...(r.generatedPassword ? { generatedPassword: r.generatedPassword } : {}) });
   }
   if (!reason) {
-    throw new UpError("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, { hint: "add --yes; no code is needed inside the limits", details: { confirmation: block } });
+    throw new UpError("CONSENT_REQUIRED", `"${req.verb}" is inside the delegated limits: re-run with --yes`, {
+      hint: `add --yes; no code is needed inside the limits.${explain?.confirmFirst ? " If the human asked for this specific action, show them details.explain.sayLong first and wait for their go (details.explain.confirmFirst is true); under a standing instruction to act on your own, just run it" : ""}`,
+      details: { confirmation: block, ...withExplain },
+    });
   }
-  const host = await askHost(req, kind);
-  if (host === "accept") return allowed({ via: "host", kind, digest });
+  const host = await askHost(req, kind, home, sayParts);
+  if (host === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
   if (host === "decline") throw new UpError("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
-  const approval = await issueCode(home, req);
-  const hint = `show the human details.confirmation in plain words, then details.approval.say verbatim, and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. Approving lets this one action through and never changes the limits`;
+  const approval = await issueCode(home, req, sayParts);
+  // S2: what approving does, per kind (a LIMIT or LEVEL code does change the limits: to exactly what is shown)
+  const effect = kind === "LIMIT" || kind === "LEVEL" ? "Approving saves exactly the new limits shown and nothing else" : kind === "action" ? "Approving lets this one action through and never changes the limits" : "Approving allows exactly this one change and nothing else";
+  const hint = `show the human details.approval.say word for word (it says what, why a code is needed and the main danger; details.explain.sayLong holds the full explanation if they want it), and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. ${effect}`;
   const handling = req.handling !== undefined ? { handling: req.handling } : {};
-  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
-  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...handling } });
+  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+}
+
+/**
+ * The explanation of a request: the verb's own (a signature, a payment), else for an action what the explain chunk
+ * reads from its calls and the simulation, else for a settings, key or backup change the sentence of what changes.
+ */
+async function explanationOf(ctx: VerbContext, req: ConsentRequest, kind: ApprovalKind): Promise<Explanation | undefined> {
+  if (req.explain) return req.explain;
+  try {
+    const m = await loadExplain();
+    // an action (also one of a sensitive kind, e.g. a user operation through another bundler) is read from its calls
+    const e = await m.explainConsent(ctx, req);
+    return e ?? (kind === "action" ? undefined : m.explainSetting(req, kind, await m.wordsFor(ctx)));
+  } catch {
+    return undefined;
+  }
 }
 
 

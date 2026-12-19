@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { loadExplain } from "../explain/load.ts";
 import { join } from "node:path";
 import { formatUnits, hashTypedData, parseAbi, type Address, type Hex } from "viem";
 import { confirmed, receiptState, resourceKey, saveAttempt, previousAttempt, settledTransaction, type Attempt } from "./status.ts";
@@ -150,8 +151,13 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
   // Above the limits the code is bound to the quote (price, recipient, account, chain, URL, budget state): the
   // preview (or the refused call) issues it; free text never pays (2.0.0).
+  // what the payment signature lets the seller do (an ERC-3009 transfer authorisation): who, how much, until when
+  const explain = await (await loadExplain()).explainSigning(ctx, {
+    chainId, profile, signer: signer.address, payFor: new URL(url).host,
+    request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } },
+  });
   const consentFor = (summaryShown: Record<string, unknown>, auditSummary?: Record<string, unknown>) => ({
-    verb: "x402 pay", risk: "write" as const, chainId, profile, signer: signer.address, summary: summaryShown, body: { quote }, outside,
+    verb: "x402 pay", risk: "write" as const, chainId, profile, signer: signer.address, summary: summaryShown, body: { quote }, outside, ...(explain ? { explain } : {}),
     describe: `pay ${usd(amount)} USDC from ${profile} to ${offer.payTo} for ${shown.text} on chain ${chainId}`,
     ...(auditSummary ? { auditSummary } : {}),
   });

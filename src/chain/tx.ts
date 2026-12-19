@@ -219,6 +219,7 @@ export async function sendTx(ctx: VerbContext, signer: Signer, req: TxRequest): 
   let receipt: TransactionReceipt;
   try {
     receipt = await waitForReceipt(ctx, req.chainId, hash);
+    ctx.noteReceipt?.(req.chainId, receipt);
   } catch (e) {
     throw new UpError("TX_FAILED", `no receipt yet for ${hash} on chain ${req.chainId}`, {
       hint: `the transaction may still be pending — do NOT resend; check later with: up exec receipt ${hash} --chain ${req.chainId}`,

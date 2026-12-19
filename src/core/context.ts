@@ -118,6 +118,8 @@ export function createContext(opts: ContextOptions): VerbContext {
   const verbArgs = opts.args ? digestArgs(opts.args) : undefined;
   /** Codes issued by --dry-run previews of this run, attached to the result by the CLI / MCP output layer. */
   const issued: ApprovalOffer[] = [];
+  /** Explained decisions and receipts of this run (session D1): the output layer turns them into data.explain. */
+  const explained: NonNullable<ReturnType<NonNullable<VerbContext["explained"]>>> = { decisions: [], receipts: [] };
 
   const ctx: VerbContext = {
     home,
@@ -157,9 +159,12 @@ export function createContext(opts: ContextOptions): VerbContext {
       // the one decision (policy.ts → approval.ts); the --approval value is handed on unread
       const d = await requireConsent(ctx, opts.approval, verbArgs && req.verbArgs === undefined ? { ...req, verbArgs } : req);
       if (d.approval) issued.push(d.approval);
+      if (d.explain) explained.decisions.push({ explain: d.explain, verb: req.verb, digest: d.digest, chainId: req.chainId, via: d.via });
       return d;
     },
     issuedApprovals: () => [...issued],
+    explained: () => explained,
+    noteReceipt: (chainId, receipt) => void explained.receipts.push({ chainId, receipt }),
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
       if (v !== undefined && v !== "") return registry.chain(v).chainId;

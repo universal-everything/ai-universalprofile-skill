@@ -293,7 +293,7 @@ describe("D8 HIGH-1 guard: relayer add binds the chain set it resolved", () => {
       const relayers = JSON.parse(readFileSync(join(home, "config.json"), "utf8")).relayers ?? [];
       expect(relayers.some((x: { name: string }) => x.name === "guard-relayer")).toBe(false);
       const ok = await previewThenApprove(home, undefined, "relayer add", { url: r.url, name: "guard-relayer" });
-      expect(ok.offer.say).toMatch(new RegExp(`on chain\\(s\\) (${A}, ${B}|${B}, ${A})`));
+      expect(ok.offer.say).toMatch(/for (Local test EVM and Second test EVM|Second test EVM and Local test EVM)\./); // 2.0.0 D1: networks by name
       await run(testContext(home, undefined, { approval: "the human approves" }), "relayer remove", { name: "guard-relayer" });
     } finally {
       await r.close();

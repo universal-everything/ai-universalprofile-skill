@@ -205,6 +205,7 @@ export const relayTransport: ExecTransport = {
     } catch (e) {
       return settleAmbiguous(pending, base, confirmation, `relayer ${relayer.name} returned transaction ${hash}, but no receipt appeared on chain ${chainId}`, e, res.taskId);
     }
+    ctx.noteReceipt?.(chainId, receipt);
     const events = decodeReceiptEvents(receipt);
     const match = await matchRelayCall(await ctx.rpc.request<any>(chainId, "eth_getTransactionByHash", [hash]).catch(() => null), pending);
     const verified = events.some((e) => e.event === "PermissionsVerified" && getAddress(e.address) === getAddress(keyManager) && String(e.args.signer).toLowerCase() === signer.address.toLowerCase());
