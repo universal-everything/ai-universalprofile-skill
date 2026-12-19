@@ -105,7 +105,7 @@ describe("SKILL-08: output files are new files outside the state folder", () => 
     writeFileSync(join(home, "config.json"), JSON.stringify({ version: 1, controller: { address: AGENT, backend: "protected-file", createdAt: "2026-12-16T00:00:00.000Z" } }));
     const ctx = testContext(home, undefined, { approval: "yes, back up the key" });
     for (const [what, p, re] of refused()) {
-      const e = await fail(run(ctx, "key backup", { path: p, encrypted: true, "explicit-consent": true }));
+      const e = await fail(run(ctx, "key backup", { path: p }));
       expect(e, what).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(re) });
     }
     expect(readFileSync(join(out, "existing.json"), "utf8")).toBe("keep me");

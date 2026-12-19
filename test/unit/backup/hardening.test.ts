@@ -14,7 +14,7 @@ import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { parseBackup } from "../../../src/backup/lsp30-format.ts";
 import { assertNoKeyIn, scrubPublicText } from "../../../src/backup/restore.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
-import { createTestContext } from "../../support/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { renderResult } from "../../../src/core/output.ts";
@@ -26,7 +26,7 @@ import { readInventory } from "../../../src/signer/inventory.ts";
 import { getBackend, setBackendsForTests } from "../../../src/signer/index.ts";
 import { resetMemoryBackend } from "../../../src/signer/memory.ts";
 import { appReads } from "../../support/app-reader.ts";
-import { fakeManifest, seedHome } from "../../support/backup-fixtures.ts";
+import { fakeManifest, seedHome, legacyPlainExport } from "../../support/backup-fixtures.ts";
 
 const A0 = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as Hex; // public Anvil keys
 const A1 = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d" as Hex;
@@ -46,7 +46,10 @@ async function run(name: string, raw: Record<string, unknown> = {}, flags: { app
   const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const fail = async (p: Promise<unknown>) => ((await p.then(() => undefined, (e) => e)) as UpError);
 /** True when the value holds either test key, in any case, with or without 0x, also when other characters are mixed in. */
@@ -110,9 +113,9 @@ describe("key-shaped metadata in a backup file (finding 1 and 2)", () => {
     return f;
   };
   const exportAs = async (mode: "encrypted" | "unencrypted") => {
-    const r = await run("backup export", mode === "unencrypted" ? { mode, "explicit-consent": true } : {}, { approval: APPROVAL });
+    const r: { data: any; password?: string } = mode === "unencrypted" ? await legacyPlainExport(home) : await run("backup export", {}, { approval: APPROVAL });
     const file = writeTemp("crafted.json", tampered(JSON.parse(readFileSync(r.data.path, "utf8"))));
-    return { file, password: r.data.password as string | undefined };
+    return { file, password: r.password as string | undefined };
   };
 
   it("inspect of an encrypted file shows none of it: date, labels and types are replaced, with a note each", async () => {
@@ -199,7 +202,7 @@ describe("an imported profile can be exported again at once (finding 6)", () => 
     const first = await run("backup export", {}, { approval: APPROVAL });
     const f1 = JSON.parse(readFileSync(first.data.path, "utf8"));
     const h = fresh();
-    await run("backup import", { path: first.data.path, password: first.data.password, offline: true, "all-keys": true }, OFFLINE, h);
+    await run("backup import", { path: first.data.path, password: first.password, offline: true, "all-keys": true }, OFFLINE, h);
     const rec = JSON.parse(readFileSync(paths.profile(h, ma.profile), "utf8"));
     expect(rec.imported.chains).toEqual([{ chainId: 42, provenance: "imported, unverified", controllers: expect.arrayContaining([addr(A0)]) }]);
     expect(rec.deployment.deployments).toEqual({}); // no transaction history is invented
@@ -214,20 +217,20 @@ describe("an imported profile can be exported again at once (finding 6)", () => 
     expect(shape(f2)).toEqual(shape(f1));
     const items = (f: any) => f.LSP23CrossChainDeployment.map((l: any) => [l.profileAddress, l.initialChainID, l.deploymentCalldata]).sort();
     expect(items(f2)).toEqual(items(f1));
-    expect((await decryptSecrets(f2.secrets.data, again.data.password, f2.secrets.iterations)).keys.map((k) => k.address).sort()).toEqual([addr(A0), addr(A1)].sort());
+    expect((await decryptSecrets(f2.secrets.data, again.password!, f2.secrets.iterations)).keys.map((k) => k.address).sort()).toEqual([addr(A0), addr(A1)].sort());
     // and that file imports once more
     const h2 = fresh();
-    const third = await run("backup import", { path: again.data.path, password: again.data.password, offline: true, "all-keys": true }, OFFLINE, h2);
+    const third = await run("backup import", { path: again.data.path, password: again.password, offline: true, "all-keys": true }, OFFLINE, h2);
     expect(third.data.profilesResult.map((p: any) => p.address).sort()).toEqual([ma.profile, mb.profile, JOINED].sort());
   });
 
   it("an imported verification is never downgraded by a later offline import", async () => {
     const first = await run("backup export", {}, { approval: APPROVAL });
     const h = fresh();
-    await run("backup import", { path: first.data.path, password: first.data.password, offline: true, "all-keys": true }, OFFLINE, h);
+    await run("backup import", { path: first.data.path, password: first.password, offline: true, "all-keys": true }, OFFLINE, h);
     const { updateProfileRecord } = await import("../../../src/core/profile-record.ts");
     await updateProfileRecord(h, ma.profile, (latest) => ({ imported: { ...latest.imported, chains: latest.imported.chains.map((c: any) => ({ ...c, provenance: "verified" })) } }));
-    await run("backup import", { path: first.data.path, password: first.data.password, offline: true, "all-keys": true }, OFFLINE, h);
+    await run("backup import", { path: first.data.path, password: first.password, offline: true, "all-keys": true }, OFFLINE, h);
     expect(JSON.parse(readFileSync(paths.profile(h, ma.profile), "utf8")).imported.chains[0].provenance).toBe("verified");
   });
 });
@@ -242,17 +245,17 @@ describe("a profile lists only its own controllers (finding 7)", () => {
     expect(new Set(controllersOf(JOINED))).toEqual(new Set([addr(A0)])); // the key that joined it
     const keyed = f.accounts.find((a: any) => a.address === mb.profile).networks[0].controllers.find((c: any) => c.address === addr(A1));
     expect(keyed).toMatchObject({ type: "Device", privateKeyIndex: expect.any(Number) });
-    expect((await decryptSecrets(f.secrets.data, r.data.password, f.secrets.iterations)).keys.map((k) => k.address).sort()).toEqual([addr(A0), addr(A1)].sort());
+    expect((await decryptSecrets(f.secrets.data, r.password!, f.secrets.iterations)).keys.map((k) => k.address).sort()).toEqual([addr(A0), addr(A1)].sort());
   });
 
   it("restoring one profile restores its key only, with no edit of the file; --all-keys adds the rest", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
     let h = fresh();
-    const one = await run("backup import", { path: r.data.path, password: r.data.password, offline: true, profiles: [mb.profile] }, OFFLINE, h);
+    const one = await run("backup import", { path: r.data.path, password: r.password, offline: true, profiles: [mb.profile] }, OFFLINE, h);
     expect(one.data.keysResult.map((k: any) => k.address)).toEqual([addr(A1)]);
     expect(await getBackend("memory").has(addr(A0))).toBe(false);
     h = fresh();
-    const all = await run("backup import", { path: r.data.path, password: r.data.password, offline: true, profiles: [mb.profile], "all-keys": true }, OFFLINE, h);
+    const all = await run("backup import", { path: r.data.path, password: r.password, offline: true, profiles: [mb.profile], "all-keys": true }, OFFLINE, h);
     expect(all.data.keysResult.map((k: any) => k.address).sort()).toEqual([addr(A0), addr(A1)].sort());
   });
 });
@@ -274,7 +277,7 @@ describe("backup list (finding 9)", () => {
 
 describe("backup inspect (interop finding F2)", () => {
   it("a plain-key file gets no false orphan-deployment note; a real orphan is still flagged", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const i = await run("backup inspect", { path: r.data.path });
     expect(i.data.issues.filter((x: any) => x.code === "orphan-deployment")).toEqual([]);
     expect(i.data.valid).toBe(true);

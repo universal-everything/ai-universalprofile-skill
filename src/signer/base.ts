@@ -67,6 +67,14 @@ export abstract class KeyBackend implements SignerBackend {
     return key;
   }
 
+  /**
+   * The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
+   * EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
+   */
+  async exportForBackup(address: Address): Promise<Hex> {
+    return this.exportPrivateKey(address);
+  }
+
   private async storeVerified(key: Hex, beforeStore?: (address: Address) => Promise<void>): Promise<Address> {
     const address = addressOf(key);
     const id = storageId(address);
@@ -102,6 +110,8 @@ export abstract class KeyBackend implements SignerBackend {
 export interface InternalBackend extends SignerBackend {
   protectionInfo(): ProtectionInfo;
   exportPrivateKey?(address: Address): Promise<Hex>;
+  /** A key for a backup file; a store that never hands its keys out does not implement it. */
+  exportForBackup?(address: Address): Promise<Hex>;
 }
 
 export function probeResult(b: { id: string }, level: ProtectionInfo["level"], available: boolean, reason: string, unattended = available): BackendProbe {

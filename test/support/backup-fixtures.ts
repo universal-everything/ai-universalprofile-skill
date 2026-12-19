@@ -90,3 +90,30 @@ export function editedDeployment(m: DeploymentManifest, edit: (keys: Hex[], valu
   const calldata = encodeFunctionData({ abi: LSP23_ABI, functionName: "deployERC1167Proxies", args: [primary, secondary, module, encodeAbiParameters([{ type: "bytes32[]" }, { type: "bytes[]" }], [k2, v2])] });
   return { calldata, profile: decodeDeployment({ profileAddress: m.profile, factoryAddress: m.plan.factory, deploymentCalldata: calldata }).derivedProfile ?? m.profile };
 }
+
+/**
+ * A plain-text (unencrypted) backup as 1.x wrote it with `backup export --mode unencrypted` (removed in 2.0.0, which
+ * still imports such files): the agent's keys in clear, written to <home>/backups and listed in the backups index.
+ */
+export async function legacyPlainExport(home: string): Promise<{ data: { path: string; mode: "unencrypted"; keys: Address[]; profiles: Address[]; sha256: string; encrypted: false } }> {
+  const { createContext, preloadConfig } = await import("../../src/core/context.ts");
+  const { buildBackup, collectState, fingerprints } = await import("../../src/backup/build.ts");
+  const { serializeBackup } = await import("../../src/backup/lsp30-format.ts");
+  const { appendIndex, resolveDestination, writeBackup } = await import("../../src/backup/store.ts");
+  const { internalBackend } = await import("../../src/signer/index.ts");
+  process.env.UP_HOME = home;
+  const ctx = createContext({ home, flags: { json: true, dryRun: false, yes: false } });
+  await preloadConfig(ctx);
+  const state = await collectState(ctx);
+  const built = buildBackup(ctx, await ctx.config(), state, "unencrypted");
+  const data = [];
+  for (const [index, k] of built.keys.entries()) data.push({ type: "privateKey" as const, index, address: k.address, secret: await internalBackend(k.backend).exportPrivateKey!(k.address) });
+  const text = serializeBackup({ ...built.file, secrets: { encrypted: false, data } });
+  const dest = await resolveDestination(home);
+  const written = await writeBackup(dest, text);
+  const fp = fingerprints(state);
+  const profiles = state.profiles.map((p) => p.address);
+  const keys = built.keys.map((k) => k.address);
+  await appendIndex(home, { at: new Date().toISOString(), file: dest, sha256: written.sha256, mode: "unencrypted", encrypted: false, profiles, keys, chains: built.chains, fingerprint: fp.full, profilesFingerprint: fp.profiles, hintPresent: false, appCompatible: true });
+  return { data: { path: dest, mode: "unencrypted", keys, profiles, sha256: written.sha256, encrypted: false } };
+}

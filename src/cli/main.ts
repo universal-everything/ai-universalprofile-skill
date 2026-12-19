@@ -81,6 +81,8 @@ export async function runCli(argv: string[]): Promise<number> {
       if (p.type === "string[]") raw[p.name] = rest.slice(i);
       else if (rest[i] !== undefined) raw[p.name] = rest[i];
     });
+    // a password is never a process argument (2.0.0, WP4 F9): other users can read it in the process list
+    if (raw.password !== undefined && verb.params.some((p) => p.name === "password")) throw new UpError("BAD_ARGS", "--password <text> is refused on the command line: a process argument is visible to other programs", { hint: "pipe it: --password-stdin (or --password-env NAME where offered); over MCP pass password" });
     // free text never approves anything (2.0.0): refused before the arguments are read or the verb runs, on every verb
     if (raw.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);

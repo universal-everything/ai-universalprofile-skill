@@ -44,6 +44,7 @@ export function testContext(home: string, signer?: Signer, flags: Partial<Flags>
       } catch (e) {
         const offer = e instanceof UpError ? (e.details as { approval?: ApprovalOffer } | undefined)?.approval : undefined;
         if (!offer) throw e;
+        generated = passwordInSay(offer.say) ?? generated;
         const human = createContext({ home, flags: base, approval: offer.reply });
         if (signer) (human as any).signer = async () => signer;
         return human.consent(req);
@@ -51,6 +52,23 @@ export function testContext(home: string, signer?: Signer, flags: Partial<Flags>
     };
   }
   return ctx;
+}
+
+let generated: string | undefined;
+
+/** The backup password an EXPORT confirmation generated and showed in `say` (2.0.0, D5), or undefined. */
+export function passwordInSay(say: string | undefined): string | undefined {
+  return /The backup password will be (\S+) \(write it down/.exec(say ?? "")?.[1];
+}
+
+/**
+ * The password the last EXPORT confirmation of an auto-approving test context showed the human (the result never
+ * carries it); taken once, so a later export without a generated password returns undefined.
+ */
+export function takeGeneratedPassword(): string | undefined {
+  const p = generated;
+  generated = undefined;
+  return p;
 }
 
 /** Runs `fn` expecting a refusal with a one-time code; returns the reply the human would type. */

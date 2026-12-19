@@ -13,7 +13,7 @@ import "../../../src/verbs/index.ts";
 import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { appendIndex } from "../../../src/backup/store.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
-import { createTestContext } from "../../support/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { assertNotKeyMaterialPath, clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -62,7 +62,10 @@ async function run(name: string, raw: Record<string, unknown> = {}) {
   const ctx = createTestContext({ home, flags: { json: true, dryRun: false, yes: false, approval: APPROVAL } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const indexLines = () => readFileSync(join(paths.backups(home), "index.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const customPath = () => join(mkdtempSync(join(tmpdir(), "up-wr-")), "mine.json");
@@ -88,11 +91,12 @@ describe("the writer after publication (finding 7)", () => {
     sim.rm = true;
     const dest = customPath();
     const r = await run("backup export", { path: dest });
-    expect(r.data).toMatchObject({ path: dest, indexed: true, passwordGenerated: true, encrypted: true });
+    expect(r.data).toMatchObject({ path: dest, indexed: true, passwordSource: "generated", encrypted: true });
     expect(r.data.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(r.data.say).toContain(r.data.password);
+    expect(r.data.say).not.toContain(r.password!);
+    expect(JSON.stringify(r.data)).not.toContain(r.password!);
     expect(r.warnings!.join(" ")).toMatch(/temporary copy .* could not be removed \(EBUSY\)/);
-    expect((await decryptSecrets(JSON.parse(readFileSync(dest, "utf8")).secrets.data, r.data.password, JSON.parse(readFileSync(dest, "utf8")).secrets.iterations)).keys.map((k) => k.address)).toEqual([privateKeyToAddress(A0)]);
+    expect((await decryptSecrets(JSON.parse(readFileSync(dest, "utf8")).secrets.data, r.password!, JSON.parse(readFileSync(dest, "utf8")).secrets.iterations)).keys.map((k) => k.address)).toEqual([privateKeyToAddress(A0)]);
     expect(indexLines().some((l) => l.sha256 === r.data.sha256)).toBe(true);
     sim.rm = false;
     for (const f of readdirSync(join(dest, ".."))) if (f.endsWith(".tmp")) rmSync(join(dest, "..", f));

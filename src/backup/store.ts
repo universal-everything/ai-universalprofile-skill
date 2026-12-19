@@ -44,10 +44,11 @@ export interface IndexEntry {
 /**
  * `reserved`: a path about to receive a backup (guarded from other readers from then on);
  * `committed`: the file was written; `cancelled`: it was not (the path is free again). The newest event of a path wins.
+ * `key-backup`: a `key backup` keystore file (2.0.0): its path, SHA-256 and key address; not an LSP-30 backup.
  */
 export interface IndexEvent {
   at: string;
-  event: "asked" | "import" | "reserved" | "committed" | "cancelled";
+  event: "asked" | "import" | "reserved" | "committed" | "cancelled" | "key-backup";
   fingerprint?: string;
   kind?: string;
   file?: string;

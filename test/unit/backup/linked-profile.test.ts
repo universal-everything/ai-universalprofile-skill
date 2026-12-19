@@ -11,7 +11,7 @@ import { getAddress, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
-import { createTestContext } from "../../support/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { chainAddressesOf, linkEvidenceOf, readProfileRecord, updateProfileRecord } from "../../../src/core/profile-record.ts";
 import { clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -51,7 +51,10 @@ async function run(name: string, raw: Record<string, unknown> = {}, flags: { app
   const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const fail = async (p: Promise<unknown>) => ((await p.then(() => undefined, (e) => e)) as UpError);
 const fileOf = (r: { data: { path: string } }) => JSON.parse(readFileSync(r.data.path, "utf8"));
@@ -120,14 +123,14 @@ describe("a linked account exports with its controllers and imports as restorabl
 
     const h = fresh();
     net.code.add(at(42, ma.profile));
-    const online = await run("backup import", { path: r.data.path, password: r.data.password, "all-keys": true }, { approval: APPROVAL }, h);
+    const online = await run("backup import", { path: r.data.path, password: r.password, "all-keys": true }, { approval: APPROVAL }, h);
     const verdicts = Object.fromEntries(online.data.profiles.map((p: any) => [p.address, p.verdict]));
     expect(verdicts[LINKED]).toBe("restorable");
     expect(online.data.skippedProfiles).toEqual([]);
     expect(online.data.profilesResult.map((p: any) => p.address)).toContain(LINKED);
 
     const h2 = fresh();
-    const offline = await run("backup import", { path: r.data.path, password: r.data.password, offline: true }, OFFLINE, h2);
+    const offline = await run("backup import", { path: r.data.path, password: r.password, offline: true }, OFFLINE, h2);
     expect(offline.data.skippedProfiles).toEqual([]);
     expect(offline.data.profiles.find((p: any) => p.address === LINKED)).toMatchObject({ restoring: true });
   });

@@ -532,7 +532,7 @@ up profile url --profile 0xProfile
 
 Make a backup file of the agent's profiles and keys in the Universal Profile mobile app's format (LSP-30), encrypted with a password by default.
 
-Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default): keys locked with the password the human chose (--password, 12+ characters) or, if omitted, a generated one returned once in `data.password`: tell it to the human with the file (`data.say`). Mode public: no keys, no password. Mode unencrypted: keys in plain text; needs --explicit-consent and a human --approval, loud warning. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given. Send `data.path` to the human as a chat attachment; never read it. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.
+Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default) needs the human's EXPORT code; only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (--password-stdin / --password-env on the CLI, password over MCP); the result never has it. Mode public: no keys, no password, no code. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given (recorded in the backups index). Follow `data.handling`; never read the file. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.
 
 - CLI: `up backup export [path] [options]`
 - MCP tool: `up_backup_export` · risk: **secret**
@@ -541,31 +541,28 @@ Covers every profile and every key the agent has (--profiles narrows the profile
 | --- | --- | --- | --- |
 | `--path` | string |  | Where to write the file (must not exist; its folder must exist). Used exactly as given, without the agent prefix. Default: <UP_HOME>/backups/<agent display name> - universal-profiles-backup-YYYY-MM-DD.json. |
 | `--bot-name` | string |  | Your own display name as the human sees it in this chat (e.g. "Alice"): the default file name starts with it. Pass it every time; if omitted, the host's UP_AGENT_NAME is used, else the name has no prefix. A public label only, never a key or password; unsafe characters are removed. |
-| `--mode` | string (encrypted\|public\|unencrypted) |  | encrypted (keys locked with a password, default), public (no keys at all) or unencrypted (keys in plain text; dangerous). Default: `"encrypted"`. |
+| `--mode` | string (encrypted\|public) |  | encrypted (keys locked with a password, default) or public (no keys at all). Default: `"encrypted"`. |
 | `--profiles` | string[] |  | Only these profiles (addresses or aliases). Default: every profile on this machine. The keys are always all of the agent's keys. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
-| `--generate-password` | boolean |  | Generate a strong password (the default for export when no password is given); it is returned in data.password so you can tell the human. |
+| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--hint` | string |  | A hint for the password (up to 255 characters). It is stored unencrypted in the file and must not contain the password. |
-| `--explicit-consent` | boolean |  | Required for --mode unencrypted: the human explicitly wants the keys in a file without a password. Default: `false`. |
-| `--legacy` | boolean |  | LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version, with their approval. Default: `false`. |
+| `--legacy` | boolean |  | LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version; named in their EXPORT confirmation. Default: `false`. |
 | `--refresh` | boolean |  | Also read each profile's current controllers from the networks (best effort, 8 seconds per network). Default: `false`. |
 
 Examples:
 
 ```
-up backup export --bot-name "<your display name>" --approval "<the code from their reply>"
+up backup export --bot-name "<your display name>" --approval "EXPORT <code from their reply>"
 up backup export --mode public --bot-name "<your display name>"
-up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "<the code from their reply>"
-up backup export --legacy --bot-name "<your display name>" --approval "EXPORT <code from their reply>"
+up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "EXPORT <code from their reply>"
 ```
 
 ### backup import
 
 Restore profiles and keys from a backup file (made by this skill or by the Universal Profile app): keys go into a key store, profiles into the local records. Needs the human's approval.
 
-The human sends the file as a chat attachment (the host saves it to a path) and the password in chat. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only if none was set up. Restores the keys of the selected profiles, or all with --all-keys.
+Needs the human's KEYSTORE code. The human sends the file as a chat attachment in your direct chat (the host saves it to a path) and the password in a separate message. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only when this folder has no active key (a fresh restore is one step); otherwise up key activate switches. Restores the keys of the selected profiles, or all with --all-keys.
 
 - CLI: `up backup import <path> [options]`
 - MCP tool: `up_backup_import` · risk: **secret**
@@ -573,9 +570,9 @@ The human sends the file as a chat attachment (the host saves it to a path) and 
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
+| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--profiles` | string[] |  | Only these profiles of the file (addresses). Default: every profile that can be restored. |
 | `--backend` | string |  | Key store for the restored keys (default: what `up init` would choose). |
 | `--all-keys` | boolean |  | Restore every key in the file, not only those of the selected profiles. Default: `false`. |
@@ -584,7 +581,7 @@ The human sends the file as a chat attachment (the host saves it to a path) and 
 Examples:
 
 ```
-up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "<the code from their reply>"
+up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "KEYSTORE <code from their reply>"
 ```
 
 ### backup inspect
@@ -625,9 +622,9 @@ The checks of backup import, changing nothing. Key addresses are derived from th
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
+| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--online` | boolean |  | Also check each profile on its networks (needs network access). Default: `false`. |
 
 ## chains
@@ -1146,13 +1143,13 @@ Generates a new secp256k1 controller key inside the strongest available key stor
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Default: `"auto"`. |
+| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Any other store needs the human's KEYSTORE code. Default: `"auto"`. |
 
 Examples:
 
 ```
 up init
-up init --backend protected-file
+up init --backend protected-file --approval "KEYSTORE <code from their reply>"
 ```
 
 ### key activate
@@ -1185,18 +1182,25 @@ Check every key store on this machine and show which one protects the controller
 
 ### key backup
 
-Write a passphrase-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain) — human-run only.
+Write a password-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain). Needs the human's EXPORT code.
 
-Only encrypted backups exist; the raw key is never exported. Requires --encrypted, --explicit-consent, a human approval, and a passphrase (>= 12 characters) in the UP_BACKUP_PASSPHRASE environment variable, set by the human in their own terminal (never passed as an argument, never typed into chat). The preferred recovery path is a second (human) controller on the profile, not a key export.
+Only encrypted backups exist; the raw key is never shown. Needs the human's EXPORT code, only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (12+ characters: --password-stdin on the CLI, password over MCP); never from an environment variable, never in the result. Follow `data.handling`. Prefer a second (human) controller on the profile for recovery.
 
 - CLI: `up key backup <path> [options]`
 - MCP tool: `up_key_backup` · risk: **secret**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--path` | string | yes | Where to write the keystore JSON (must not exist; parent directory must exist). |
-| `--encrypted` | boolean |  | Required: confirms an encrypted keystore v3 backup. Default: `false`. |
-| `--explicit-consent` | boolean |  | Required: the human explicitly wants a copy of the key to exist outside the key store. Default: `false`. |
+| `--path` | string | yes | Where to write the keystore JSON (must not exist; parent directory must exist). Recorded in the backups index. |
+| `--encrypted` | boolean |  | Always on (accepted for 1.x commands). Default: `true`. |
+| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
+
+Examples:
+
+```
+up key backup ~/agent-key.json --approval "EXPORT <code from their reply>"
+```
 
 ### key new-candidate
 
@@ -1754,9 +1758,9 @@ Show the effective delegated-autonomy policy (version 2; a 1.x file is shown con
 
 ### start
 
-First thing to run: checks this machine, creates the agent's own signing key if needed (local, no approval), and returns `say`, a plain-language message for the human, plus the agent's next steps.
+First thing to run: checks this machine, creates the agent's own signing key if needed (local; no approval for the automatic key store), and returns `say`, a plain-language message for the human, plus the agent's next steps.
 
-Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.
+Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there (free when the host's configuration sets UP_AGENT_HOST; otherwise, and for any --backend but auto, a new key needs the human's KEYSTORE code). Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.
 
 - CLI: `up start [options]`
 - MCP tool: `up_start` · risk: **local**

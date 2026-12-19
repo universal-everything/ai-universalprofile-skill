@@ -42,9 +42,9 @@ afterEach(async () => {
 });
 
 describe("init", () => {
-  it("creates the first key unattended (no consent), shows only address + one protection line", async () => {
+  it("creates the first key unattended with auto (no consent), shows only address + one protection line", async () => {
     const { ctx, consents, getConfig } = fakeContext(home.dir);
-    const r = await run(initVerb, ctx, { backend: "memory" });
+    const r = await run(initVerb, ctx, {});
     const data = r.data as any;
     expect(consents).toEqual([]);
     expect(data.created).toBe(true);
@@ -60,7 +60,7 @@ describe("init", () => {
 
   it("is idempotent: a second init keeps the existing key", async () => {
     const { ctx, getConfig } = fakeContext(home.dir);
-    const first = (await run(initVerb, ctx, { backend: "memory" })).data as any;
+    const first = (await run(initVerb, ctx, {})).data as any;
     const again = await run(initVerb, ctx, { backend: "protected-file" });
     expect((again.data as any).created).toBe(false);
     expect((again.data as any).address).toBe(first.address);
@@ -71,10 +71,10 @@ describe("init", () => {
 
   it("has no --force: the agent's key is permanent and is never replaced", async () => {
     const { ctx, getConfig } = fakeContext(home.dir, { approval: "yes, replace the agent key" });
-    const first = (await run(initVerb, ctx, { backend: "memory" })).data as any;
+    const first = (await run(initVerb, ctx, {})).data as any;
     expect(initVerb.params.map((p) => p.name)).not.toContain("force");
     expect(() => coerceArgs(initVerb, { backend: "memory", force: true })).toThrow(/unknown option --force/);
-    const again = await run(initVerb, ctx, { backend: "memory" });
+    const again = await run(initVerb, ctx, {});
     expect((again.data as any).created).toBe(false);
     expect(getConfig().controller!.address).toBe(first.address);
     expect(getConfig().previousControllers).toBeUndefined();
@@ -82,9 +82,9 @@ describe("init", () => {
 
   it("a key missing from its store is reported plainly; init never offers to replace it", async () => {
     const { ctx, getConfig } = fakeContext(home.dir);
-    const first = (await run(initVerb, ctx, { backend: "memory" })).data as any;
+    const first = (await run(initVerb, ctx, {})).data as any;
     resetMemoryBackend(); // the key is gone from the (in-memory) store
-    const r = await run(initVerb, ctx, { backend: "memory" });
+    const r = await run(initVerb, ctx, {});
     const w = r.warnings!.join(" ");
     expect((r.data as any).created).toBe(false);
     expect(w).toContain(`${first.address}: the agent's key is missing from memory`);
@@ -102,10 +102,23 @@ describe("init", () => {
     expect(existsSync(join(home.dir, "keys"))).toBe(false);
   });
 
+  it("a store other than auto needs the human's KEYSTORE code (2.0.0, WP4 F5); nothing is created without it", async () => {
+    const denied = fakeContext(home.dir);
+    const e = await catchErr(run(initVerb, denied.ctx, { backend: "protected-file" }));
+    expect(e.code).toBe("CONSENT_REQUIRED");
+    expect(denied.consents[0]).toMatchObject({ verb: "init", risk: "secret", body: { backend: "protected-file" } });
+    expect(denied.getConfig().controller).toBeUndefined();
+    expect(existsSync(join(home.dir, "keys"))).toBe(false);
+    // a VM host the agent declares itself (start --host) is a store choice too
+    const host = fakeContext(home.dir);
+    expect((await catchErr(initVerb.run(host.ctx, { backend: "auto", declaredHost: "vm" }))).code).toBe("CONSENT_REQUIRED");
+    expect(host.consents[0]).toMatchObject({ verb: "init", body: { host: "vm" } });
+  });
+
   it("--backend protected-file writes a 0600 key file and warns (warnings + text) that it is not encrypted", async () => {
-    const { ctx, consents } = fakeContext(home.dir);
+    const { ctx, consents } = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
     const r = await run(initVerb, ctx, { backend: "protected-file" });
-    expect(consents).toEqual([]); // still unattended
+    expect(consents).toHaveLength(1); // the human's KEYSTORE code
     const a = (r.data as any).address as string;
     const f = join(home.dir, "keys", `${a.toLowerCase()}.key`);
     if (process.platform !== "win32") expect((await stat(f)).mode & 0o777).toBe(0o600);
@@ -128,7 +141,7 @@ describe("init", () => {
   it("vm-protected-file (explicit) does not lecture about encryption, but still flags an ephemeral home", async () => {
     const savedHost = process.env.UP_AGENT_HOST;
     try {
-      const { ctx } = fakeContext(home.dir);
+      const { ctx } = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
       const r = await run(initVerb, ctx, { backend: "vm-protected-file" });
       expect(r.warnings ?? []).not.toContain(PROTECTED_FILE_WARNING);
       expect(r.text).not.toMatch(/NOT encrypted/);
@@ -156,7 +169,7 @@ describe("concurrency", () => {
     const { writeFile: wf } = await import("node:fs/promises");
     // Real-context-like contexts: config persisted to <home>/config.json and re-read from disk under the lock.
     const mk = () => {
-      const f = fakeContext(home.dir);
+      const f = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
       const update = f.ctx.updateConfig;
       f.ctx.updateConfig = async (fn) => {
         const c = await update(fn);
@@ -180,7 +193,7 @@ describe("concurrency", () => {
 
   it("concurrent new-candidate runs keep every candidate recorded", async () => {
     const { ctx } = fakeContext(home.dir, { approval: "add keys" });
-    await run(initVerb, ctx, { backend: "memory" });
+    await run(initVerb, ctx, {});
     const results = await Promise.all([1, 2, 3, 4].map(() => run(keyNewCandidateVerb, ctx)));
     const addrs = results.map((r) => (r.data as any).address).sort();
     expect((await readCandidates(home.dir)).map((c) => c.address).sort()).toEqual(addrs);
@@ -188,7 +201,7 @@ describe("concurrency", () => {
 
   it("activate refuses when the controller changed while waiting for approval", async () => {
     const { ctx, getConfig } = fakeContext(home.dir, { approval: "ok" });
-    const first = ((await run(initVerb, ctx, { backend: "memory" })).data as any).address;
+    const first = ((await run(initVerb, ctx, {})).data as any).address;
     const cand = ((await run(keyNewCandidateVerb, ctx)).data as any).address;
     // Simulate another process switching the controller on disk after our read.
     const { writeFile: wf } = await import("node:fs/promises");
@@ -209,14 +222,14 @@ describe("key address / key backend", () => {
   it("key address: NO_SIGNER before init, address after", async () => {
     const { ctx } = fakeContext(home.dir);
     expect((await catchErr(run(keyAddressVerb, ctx))).hint).toBe("run: up init");
-    const { address } = (await run(initVerb, ctx, { backend: "memory" })).data as any;
+    const { address } = (await run(initVerb, ctx, {})).data as any;
     const r = await run(keyAddressVerb, ctx);
     expect(r.data).toMatchObject({ address, backend: "memory", level: "ephemeral" });
   });
 
   it("key backend: probes every backend and marks the active one", async () => {
     const { ctx } = fakeContext(home.dir);
-    await run(initVerb, ctx, { backend: "memory" });
+    await run(initVerb, ctx, {});
     const r = await run(keyBackendVerb, ctx);
     const d = r.data as any;
     expect(d.backends).toHaveLength(9);
@@ -228,7 +241,7 @@ describe("key address / key backend", () => {
 
   it("key address lists every other key the agent keeps (additional and previous keys)", async () => {
     const { ctx, getConfig } = fakeContext(home.dir, { approval: "ok" });
-    const { address: first } = (await run(initVerb, ctx, { backend: "memory" })).data as any;
+    const { address: first } = (await run(initVerb, ctx, {})).data as any;
     const cand = ((await run(keyNewCandidateVerb, ctx)).data as any).address;
     let r = await run(keyAddressVerb, ctx);
     expect((r.data as any).otherKeys).toEqual([{ address: cand, backend: "memory", kind: "additional" }]);
@@ -242,8 +255,9 @@ describe("key address / key backend", () => {
 
 describe("key new-candidate / key activate", () => {
   it("new-candidate needs consent (secret) and creates nothing without it", async () => {
-    const { ctx, consents } = fakeContext(home.dir);
-    await run(initVerb, ctx, { backend: "protected-file" });
+    const init = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
+    await run(initVerb, init.ctx, { backend: "protected-file" });
+    const { ctx, consents } = fakeContext(home.dir, {}, init.getConfig());
     const e = await catchErr(run(keyNewCandidateVerb, ctx));
     expect(e.code).toBe("CONSENT_REQUIRED");
     expect(consents.at(-1)).toMatchObject({ verb: "key new-candidate", risk: "secret" });
@@ -254,7 +268,7 @@ describe("key new-candidate / key activate", () => {
 
   it("creates an additional key, activation needs consent, then switches and keeps the previous key", async () => {
     const plain = fakeContext(home.dir);
-    const { address: first } = (await run(initVerb, plain.ctx, { backend: "memory" })).data as any;
+    const { address: first } = (await run(initVerb, plain.ctx, {})).data as any;
     const cand = (await run(keyNewCandidateVerb, fakeContext(home.dir, { approval: "add a key" }, plain.getConfig()).ctx)).data as any;
     expect(cand.active).toBe(false);
     expect(plain.getConfig().controller!.address).toBe(first);
@@ -289,7 +303,7 @@ describe("key new-candidate / key activate", () => {
 
   it("refuses keys that are not in the store", async () => {
     const { ctx } = fakeContext(home.dir, { approval: "ok" });
-    await run(initVerb, ctx, { backend: "memory" });
+    await run(initVerb, ctx, {});
     const e = await catchErr(run(keyActivateVerb, ctx, { address: "0x0000000000000000000000000000000000000bad" }));
     expect(e.code).toBe("NO_SIGNER");
     expect((await catchErr(run(keyActivateVerb, ctx, { address: "nope" }))).code).toBe("BAD_ARGS");
@@ -307,41 +321,40 @@ describe("key backup", () => {
   const outDir = mkdtempSync(join(tmpdir(), "up-keybackup-out-"));
 
   async function withController(flags = {}) {
-    const f = fakeContext(home.dir, flags);
-    const { address } = (await run(initVerb, f.ctx, { backend: "protected-file" })).data as any;
+    const init = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
+    const { address } = (await run(initVerb, init.ctx, { backend: "protected-file" })).data as any;
+    const f = fakeContext(home.dir, flags, init.getConfig());
     return { ...f, address: address as string };
   }
 
-  it("requires --encrypted, --explicit-consent and the env passphrase (never argv)", async () => {
-    const { ctx } = await withController({ approval: "back it up" });
+  it("2.0.0: no consent flag, no environment passphrase; a supplied one needs 12+ characters (never argv on the CLI)", async () => {
+    const { ctx } = await withController({ approval: "EXPORT ABC-DEF" });
     const path = join(outDir, `backup-${Math.random().toString(16).slice(2)}.json`);
-    expect((await catchErr(run(keyBackupVerb, ctx, { path }))).message).toMatch(/only encrypted/);
-    expect((await catchErr(run(keyBackupVerb, ctx, { path, encrypted: true }))).message).toMatch(/explicit-consent/);
-    const noPass = await catchErr(run(keyBackupVerb, ctx, { path, encrypted: true, "explicit-consent": true }));
-    expect(noPass.code).toBe("BAD_ARGS");
-    expect(noPass.hint).toMatch(/own terminal/);
-    expect(noPass.hint).toMatch(/read -rs UP_BACKUP_PASSPHRASE/);
-    process.env.UP_BACKUP_PASSPHRASE = "short";
-    const short = await catchErr(run(keyBackupVerb, ctx, { path, encrypted: true, "explicit-consent": true }));
+    expect((await catchErr(run(keyBackupVerb, ctx, { path, encrypted: false }))).message).toMatch(/only encrypted/);
+    expect(() => coerceArgs(keyBackupVerb, { path, "explicit-consent": true })).toThrow(/removed in 2\.0\.0/);
+    expect(() => coerceArgs(keyBackupVerb, { path, "password-env": "UP_BACKUP_PASSPHRASE" })).toThrow(/removed in 2\.0\.0/);
+    const short = await catchErr(run(keyBackupVerb, ctx, { path, password: "short-pass" }));
     expect(short.message).toMatch(/at least 12/);
-    expect(errorText(short)).not.toContain("short\"");
-    expect(() => coerceArgs(keyBackupVerb, { path, encrypted: true, "explicit-consent": true, passphrase: "x" })).toThrow(/unknown option/);
+    expect(errorText(short)).not.toContain("short-pass");
+    expect(() => coerceArgs(keyBackupVerb, { path, passphrase: "x" })).toThrow(/unknown option/);
     expect(existsSync(path)).toBe(false);
   });
 
-  it("needs consent; with approval writes a verified 0600 keystore v3 and consumes the env var", async () => {
+  it("needs consent (EXPORT); with the code writes a verified 0600 keystore v3 with the human's passphrase, never echoed", async () => {
     const denied = await withController();
     const path = join(outDir, `backup-${Math.random().toString(16).slice(2)}.json`);
-    process.env.UP_BACKUP_PASSPHRASE = PASS;
-    const e = await catchErr(run(keyBackupVerb, denied.ctx, { path, encrypted: true, "explicit-consent": true }));
+    process.env.UP_BACKUP_PASSPHRASE = "ignored-environment-passphrase";
+    const e = await catchErr(run(keyBackupVerb, denied.ctx, { path, password: PASS }));
     expect(e.code).toBe("CONSENT_REQUIRED");
+    expect(denied.consents[0]).toMatchObject({ verb: "key backup", risk: "secret", passwordSource: "supplied" });
     expect(existsSync(path)).toBe(false);
 
-    const ok = fakeContext(home.dir, { approval: "yes, write an encrypted backup" }, denied.getConfig());
-    const r = await run(keyBackupVerb, ok.ctx, { path, encrypted: true, "explicit-consent": true });
+    const ok = fakeContext(home.dir, { approval: "EXPORT ABC-DEF" }, denied.getConfig());
+    const r = await run(keyBackupVerb, ok.ctx, { path, password: PASS });
     expect(ok.consents[0]).toMatchObject({ verb: "key backup", risk: "secret" });
-    expect(process.env.UP_BACKUP_PASSPHRASE).toBeUndefined();
+    expect(process.env.UP_BACKUP_PASSPHRASE).toBe("ignored-environment-passphrase"); // never read
     expect((r.data as any).verified).toBe(true);
+    expect((r.data as any).handling.file.never).toContain("upload");
     if (process.platform !== "win32") expect((await stat(path)).mode & 0o777).toBe(0o600);
     const json = await readFile(path, "utf8");
     const key = await decryptKeystoreV3(json, PASS);
@@ -352,16 +365,14 @@ describe("key backup", () => {
     expect(JSON.parse(json).crypto.kdfparams).toMatchObject({ n: 262144, r: 8, p: 1 });
 
     // never overwrites
-    process.env.UP_BACKUP_PASSPHRASE = PASS;
-    expect((await catchErr(run(keyBackupVerb, ok.ctx, { path, encrypted: true, "explicit-consent": true }))).message).toMatch(/already exists/);
+    expect((await catchErr(run(keyBackupVerb, ok.ctx, { path, password: PASS }))).message).toMatch(/already exists/);
   });
 
   it("dry-run writes nothing", async () => {
     const base = await withController();
     const { ctx } = fakeContext(home.dir, { dryRun: true }, base.getConfig());
-    process.env.UP_BACKUP_PASSPHRASE = PASS;
     const path = join(outDir, "dry.json");
-    const r = await run(keyBackupVerb, ctx, { path, encrypted: true, "explicit-consent": true });
+    const r = await run(keyBackupVerb, ctx, { path });
     expect((r.data as any).dryRun).toBe(true);
     expect(existsSync(path)).toBe(false);
   });

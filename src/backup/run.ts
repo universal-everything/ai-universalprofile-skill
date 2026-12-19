@@ -5,7 +5,6 @@ import { basename } from "node:path";
 import type { Address } from "viem";
 import { UpError } from "../core/errors.ts";
 import { paths } from "../core/home.ts";
-import { releaseKeys } from "../core/json.ts";
 import { readProfileRecord } from "../core/profile-record.ts";
 import { assertNoKeyMaterial } from "../core/public-record.ts";
 import { safeFileText } from "../core/safe-text.ts";
@@ -14,6 +13,7 @@ import { chooseBackend, internalBackend } from "../signer/index.ts";
 import { buildBackup, collectState, fingerprints, type BuiltBackup } from "./build.ts";
 import { DEFAULT_ITERATIONS, ENCRYPTION_TYPE, LEGACY_ITERATIONS, encryptSecrets, kdfDescription, type SecretKey } from "./lsp30-crypto.ts";
 import { MAX_BACKUP_BYTES, parseBackup, serializeBackup, type BackupFile, type BackupMode, type BackupSecrets } from "./lsp30-format.ts";
+import { BACKUP_HANDLING, HANDLING_NEXT } from "./handling.ts";
 import { checkHint, choosePassword } from "./password.ts";
 import {
   analyseAccounts,
@@ -50,10 +50,11 @@ function plural(n: number, one: string, many: string): string {
 }
 
 function hasPasswordArgs(a: Record<string, any>): boolean {
-  return a.password !== undefined || a["password-env"] !== undefined || a["password-stdin"] === true || a["generate-password"] === true;
+  return a.password !== undefined || a["password-env"] !== undefined || a["password-stdin"] === true;
 }
 
-const DELIVERY = "Attach the file at data.path to your reply with your chat's attachment mechanism (OpenClaw: the message tool, action send, media = that path). Never read, print, cat, open, copy or upload the file's contents yourself.";
+export { BACKUP_HANDLING } from "./handling.ts";
+export { runKeyBackup } from "./key-backup.ts";
 
 /** What an encrypted file's stated count means for the apps, for the agent (data.compatibility) and the confirmation. */
 const COMPATIBILITY = {
@@ -95,7 +96,7 @@ async function verifyRoundTrip(text: string, built: BuiltBackup, keys: SecretKey
 }
 
 export async function runExport(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
-  const mode = a.mode as BackupMode;
+  const mode = a.mode as "encrypted" | "public"; // 2.0.0: no unencrypted mode (removed, BAD_ARGS with a hint)
   const legacy = a.legacy === true;
   if (mode !== "encrypted" && (hasPasswordArgs(a) || a.hint)) throw new UpError("BAD_ARGS", `a password or hint only applies to an encrypted backup (this one is ${mode})`);
   if (mode !== "encrypted" && legacy) throw new UpError("BAD_ARGS", `--legacy only applies to an encrypted backup (this one is ${mode})`);
@@ -103,9 +104,9 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
   const iterations = mode === "encrypted" ? (legacy ? LEGACY_ITERATIONS : DEFAULT_ITERATIONS) : undefined;
   const kdf = iterations !== undefined ? kdfDescription(iterations) : undefined;
   const compatibility = iterations !== undefined ? (legacy ? COMPATIBILITY.legacy : COMPATIBILITY.default) : undefined;
-  if (mode === "unencrypted" && a["explicit-consent"] !== true) {
-    throw new UpError("BAD_ARGS", "an unencrypted backup needs --explicit-consent: it puts the keys in a file anyone can use", { hint: "recommend the encrypted backup; only if the human insists, add --explicit-consent and their --approval" });
-  }
+  // the human's own password (an allowed source, checked now) or, by default, one generated in the EXPORT confirmation (D5)
+  const supplied = mode === "encrypted" ? await choosePassword("backup export", a) : undefined;
+  if (supplied) checkHint(a.hint, supplied.password);
   // the public text of the file (destination, hint, account names) is checked before anything is asked, audited or stored
   assertNoKeyMaterial("the backup destination or hint", { path: a.path, hint: a.hint, botName: a["bot-name"] });
   const label = agentLabel(a["bot-name"]);
@@ -125,57 +126,67 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
   if (!state.profiles.length) warnings.push("the agent has no deployed profile yet: the file holds only its keys");
   if (mode !== "public" && built.appIncompatible.length) warnings.push(...built.appIncompatible.map((w) => `the app may reject this file: ${w}`));
   if (mode === "public" && built.file.LSP23CrossChainDeployment.length) warnings.push("the Universal Profile app cannot import a public file that has deployment data (it needs a key)");
-  if (mode === "unencrypted") warnings.push("UNENCRYPTED: this file holds the private keys in plain text. Anyone with a copy controls those keys and what they control. Delete it after use; if it was ever sent through a chat or e-mail, treat the keys as exposed and move the funds");
   if (legacy) warnings.push(LEGACY_WARNING);
 
+  // every key-carrying export needs the human's EXPORT code, also when a human admin controls the profile (D3)
+  let generatedPassword: string | undefined;
   if (mode !== "public") {
     const summary = {
-      effect: mode === "encrypted" ? "write a backup file with the agent's keys locked by a password" : "write a backup file with the agent's keys in PLAIN TEXT",
+      effect: "write a backup file with the agent's keys locked by a password",
       destination: dest,
       profiles,
       chains: built.chains.map((c) => `${chainName(ctx, c)} (${c})`),
       keyAddresses: built.keys.map((k) => k.address),
       keyCount: built.keys.length,
-      format: mode === "encrypted" ? `LSP-30 version 2, ${legacy ? "LEGACY lock: " : ""}${kdf}` : "LSP-30 version 2, keys not encrypted",
+      format: `LSP-30 version 2, ${legacy ? "LEGACY lock: " : ""}${kdf}`,
       ...(compatibility ? { compatibility } : {}),
-      password: mode === "encrypted" ? (hasPasswordArgs(a) && a["generate-password"] !== true ? "chosen by the human" : "generated (returned to the agent to tell the human)") : "none",
-      note: mode === "encrypted" ? "anyone with the file AND the password controls these keys" : "anyone with the file controls these keys",
+      password: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
+      note: "anyone with the file AND the password controls these keys",
       warnings,
     };
     assertNoKeyMaterial("the export confirmation", summary); // it is shown, and written to the audit log
-    // bound: what the file will hold (keys, profiles, chains), its lock and where it goes (a given path resolved; the
-    // default name is time-stamped, so only "the backups folder" is bound for it)
+    // bound: what the file will hold (keys, profiles, chains), its lock, where it goes (a given path resolved; the
+    // default name is time-stamped, so only "the backups folder" is bound for it) and where the password comes from
     const lower = (xs: readonly string[]) => xs.map((x) => x.toLowerCase());
-    await ctx.consent({ verb: "backup export", risk: "secret", summary, body: { mode, legacy, dest: a.path?.trim() ? dest : "backups folder (default name)", profiles: lower(profiles), keys: lower(built.keys.map((k) => k.address)), chains: built.chains } });
+    const decision = await ctx.consent({
+      verb: "backup export",
+      risk: "secret",
+      summary,
+      body: { mode, legacy, dest: a.path?.trim() ? dest : "backups folder (default name)", profiles: lower(profiles), keys: lower(built.keys.map((k) => k.address)), chains: built.chains },
+      passwordSource: supplied ? "supplied" : "generated",
+      handling: BACKUP_HANDLING,
+    });
+    generatedPassword = decision.generatedPassword;
   }
   if (ctx.flags.dryRun) {
-    return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...(iterations !== undefined ? { iterations, legacy, kdf } : {}), appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
+    return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...(iterations !== undefined ? { iterations, legacy, kdf, handling: BACKUP_HANDLING } : {}), appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
   }
 
-  const choice = mode === "encrypted" ? await choosePassword(a, true) : undefined;
-  const hint = choice ? checkHint(a.hint, choice.password) : undefined;
-  warnings.push(...(choice?.warnings ?? []));
+  // the password: the human's, or the one generated in the confirmation they approved (it comes only from the code)
+  const password = mode === "encrypted" ? (supplied?.password ?? generatedPassword) : undefined;
+  if (mode === "encrypted" && !password) throw new UpError("INTERNAL", "the approved export has no password; nothing was written", { hint: "run the same command again without --approval to get a new EXPORT code" });
+  const hint = password ? checkHint(a.hint, password) : undefined;
 
-  // the keys are read only now, inside this process; exportPrivateKey registers each with the output guard
+  // the keys are read only now, inside this process, through the backup seam; each is registered with the output guard
   const secretKeys: SecretKey[] = [];
   for (const k of built.keys) {
     const backend = internalBackend(k.backend);
-    if (!backend.exportPrivateKey) throw new UpError("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
-    secretKeys.push({ address: k.address, privateKey: await backend.exportPrivateKey(k.address) });
+    if (!backend.exportForBackup) throw new UpError("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
+    secretKeys.push({ address: k.address, privateKey: await backend.exportForBackup(k.address) });
   }
   const secrets: BackupSecrets =
     mode === "encrypted"
-      ? { encrypted: true, ...(hint ? { passwordHint: hint } : {}), encryptionType: ENCRYPTION_TYPE, iterations: iterations!, data: await encryptSecrets(secretKeys, choice!.password, iterations!) }
-      : { encrypted: false, data: mode === "unencrypted" ? secretKeys.map((k, index) => ({ type: "privateKey" as const, index, address: k.address, secret: k.privateKey })) : [] };
+      ? { encrypted: true, ...(hint ? { passwordHint: hint } : {}), encryptionType: ENCRYPTION_TYPE, iterations: iterations!, data: await encryptSecrets(secretKeys, password!, iterations!) }
+      : { encrypted: false, data: [] };
   const file: BackupFile = { ...built.file, secrets };
   const text = serializeBackup(file);
-  await verifyRoundTrip(text, built, secretKeys, choice?.password, iterations);
+  await verifyRoundTrip(text, built, secretKeys, password, iterations);
 
   // the keys are registered now: the public text is checked once more against them
   assertNoKeyMaterial("an account name, alias, hint or the destination of the backup", { file: built.file, hint, path: dest });
 
   // the path is reserved in the index BEFORE the file exists, so the file is guarded from other readers from its first
-  // byte on (also a custom path) and a full or unwritable index stops the export while nothing is stranded yet
+  // byte on (also in a folder the human named) and a full or unwritable index stops the export while nothing is stranded yet
   await appendIndex(ctx.home, { at: new Date().toISOString(), event: "reserved", file: dest }).catch(() => {
     throw new UpError("INTERNAL", "the backups index cannot be written, so no backup was made; nothing was written", { hint: `check that ${paths.backups(ctx.home)} is writable and not full` });
   });
@@ -194,8 +205,7 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
   if (written.warning) warnings.push(written.warning);
   ctx.log(`${mode} backup written: ${dest}`);
   const fp = fingerprints(state);
-  // from here on the file exists (and for an encrypted one the password may exist only in this result): a failure to
-  // index it is reported as a warning, never thrown
+  // from here on the file exists: a failure to index it is reported as a warning, never thrown
   let indexed = true;
   await appendIndex(ctx.home, {
     at: new Date().toISOString(),
@@ -222,14 +232,11 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
   const restoreWhere = legacy
     ? "You can restore it in the Universal Profile app or with me. Its lock is weaker than my usual one, so keep the file especially safe."
     : "You can restore it with me. The Universal Profile app opens it only in versions that support its stronger lock; if yours can't, ask me for an app-compatible copy.";
+  // the password is never in this result (D5): the generated one was shown in the confirmation, the chosen one the human has
   const say =
-    mode === "encrypted" && choice?.generated
-      ? `Here is the backup of ${what}${made}. Its password is: ${choice.password}\nKeep the file and the password in different safe places (a password manager is ideal). ${restoreWhere}`
-      : mode === "encrypted"
-        ? `Here is the backup of ${what}${made}. It is locked with the password you chose; without it the file cannot be opened. Keep the file and the password in different places. ${restoreWhere}`
-        : mode === "unencrypted"
-          ? `Here is the backup of ${what}, WITHOUT a password. Anyone who gets this file controls my keys and what they control: treat it like a recovery phrase, don't forward it, and delete it after use.`
-          : `Here is a copy of the details of ${what}: no keys and no password are in it, so nobody can take control with it. It helps me set ${what === "my keys" ? "up" : "it up"} again, but it cannot restore control on its own${built.appIncompatible.length ? " and the Universal Profile app can't open it" : ""}.`;
+    mode === "encrypted"
+      ? `Here is the backup of ${what}${made}. It is locked with ${supplied ? "the password you chose" : "the password I showed you before you approved it"}; I don't send the password with the file. Keep the file and the password in different safe places (a password manager is ideal). ${restoreWhere}`
+      : `Here is a copy of the details of ${what}: no keys and no password are in it, so nobody can take control with it. It helps me set ${what === "my keys" ? "up" : "it up"} again, but it cannot restore control on its own${built.appIncompatible.length ? " and the Universal Profile app can't open it" : ""}.`;
   const data: Record<string, unknown> = {
     mode,
     path: dest,
@@ -241,20 +248,17 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
     keyCount: built.keys.length,
     chains: built.chains,
     appCompatible,
-    ...(iterations !== undefined ? { iterations, legacy, kdf, compatibility } : {}),
+    ...(iterations !== undefined ? { iterations, legacy, kdf, compatibility, passwordSource: supplied ? "supplied" : "generated", handling: BACKUP_HANDLING } : {}),
     hintPresent: Boolean(hint),
     indexed,
-    ...(choice?.generated ? { password: choice.password, passwordGenerated: true } : {}),
     say,
     next: [
-      DELIVERY,
-      mode === "encrypted" && choice?.generated ? "Tell the human data.say (it has the password) with the attachment, and do not repeat the password elsewhere." : "Tell the human data.say with the attachment.",
+      ...(mode === "encrypted" ? HANDLING_NEXT : ["Attach the file at data.path with your chat's attachment mechanism if the human wants it; never read or print it."]),
+      "Tell the human data.say with the file.",
       "Do not delete or read backup files. The human decides what to keep.",
-      ...(mode === "encrypted" && !legacy ? ["Only if the human needs to restore it in a Universal Profile app or extension version that cannot open it (it says the password is wrong): offer a copy made with up backup export --legacy, which has a weaker lock, and make it only with their approval."] : []),
-      ...(mode === "unencrypted" ? ["Deliver the file only because the human explicitly asked, after hearing the warning in data.say."] : []),
+      ...(mode === "encrypted" && !legacy ? ["Only if the human needs to restore it in a Universal Profile app or extension version that cannot open it (it says the password is wrong): offer a copy made with up backup export --legacy, which has a weaker lock, and make it only with their EXPORT code."] : []),
     ],
   };
-  if (choice?.generated) releaseKeys(data, "password");
   return {
     data,
     text: [say, "", `File: ${dest}`, `sha256: ${written.sha256}`, `Contents: ${plural(profiles.length, "profile", "profiles")}, ${plural(built.keys.length, "key", "keys")}${kdf ? `; ${legacy ? "LEGACY lock, " : ""}${kdf}` : ""}`].join("\n"),
@@ -306,7 +310,7 @@ export async function runList(ctx: VerbContext, a: Record<string, any>): Promise
   const text = rows.length
     ? [`${plural(rows.length, "backup", "backups")} made here. ${current ? "The newest backup with keys covers the current keys and profiles." : newestWithKeys ? "The keys or profiles changed since the newest backup with keys." : "No backup with keys yet."}`, ...rows.map((r) => `- ${r.at.slice(0, 10)} ${r.mode}${r.exists ? "" : " (file gone)"}: ${r.file}`)].join("\n")
     : "No backup has been made on this machine yet.";
-  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...(ask ? { next: ["Ask the human once, in your own words, using data.ask.say. If they agree: ask them for a password they will remember (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), or offer to make one up for them; then up backup export --password <theirs> --approval \"<the code from their reply>\" (without --password one is generated). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask."] } : {}) }, text, warnings };
+  return { data: { backups: rows, current, publicCurrent, keys: state.keys.map((k) => k.address), profiles: state.profiles.map((p) => p.address), plaintextBackups: plaintext, ask, ...(ask ? { next: ["Ask the human once, in your own words, using data.ask.say. Only in your direct chat with the owner. If they agree: run up backup export --bot-name \"<your display name>\"; its refusal carries the EXPORT code and a generated password in details.approval.say: show it verbatim and re-run with --approval \"<the code from their reply>\" (their own password instead: --password-stdin on the CLI, password over MCP). If they decline: run up backup list --mark-asked and do not ask again until this returns a new data.ask."] } : {}) }, text, warnings };
 }
 
 export async function runInspect(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
@@ -374,7 +378,7 @@ export async function runInspect(ctx: VerbContext, a: Record<string, any>): Prom
 
 export async function runVerify(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
   const f = await readBackupFile(a.path);
-  const pw = await choosePassword(a, false);
+  const pw = await choosePassword("backup verify", a);
   const opened = await openBackup(f.text, pw?.password);
   const cfg = await ctx.config();
   const known = await localKeyStores(ctx, cfg);
@@ -408,7 +412,7 @@ export async function runImport(ctx: VerbContext, a: Record<string, any>): Promi
   const offline = a.offline === true;
   // --offline is part of the KEYSTORE confirmation (and so of the code's digest); no keyword gate
   const f = await readBackupFile(a.path);
-  const pw = await choosePassword(a, false);
+  const pw = await choosePassword("backup import", a);
   const opened = await openBackup(f.text, pw?.password);
   // everything that is shown, audited or stored must be free of the keys that were just opened
   assertNoKeyIn("the file path", f.file);
@@ -501,7 +505,8 @@ export async function runImport(ctx: VerbContext, a: Record<string, any>): Promi
   const say =
     `I restored ${plural(chosen.length, "account", "accounts")} and ${plural(restoredKeys.length, "key", "keys")} from your backup${keyResults.length > restoredKeys.length ? ` (${keyResults.length - restoredKeys.length} ${keyResults.length - restoredKeys.length === 1 ? "was" : "were"} already here)` : ""}.` +
     (skipped.length ? ` ${plural(skipped.length, "account", "accounts")} in the file could not be restored, because nothing shows the backup's keys control ${skipped.length === 1 ? "it" : "them"}.` : "") +
-    (restoredKeys.length && !configResult.activeSet ? " The restored keys are kept safe but I keep signing with my current key until you tell me to switch." : "");
+    (restoredKeys.length && !configResult.activeSet ? " The restored keys are kept safe but I keep signing with my current key until you tell me to switch." : "") +
+    (restoredKeys.length ? " Whoever made the file knows these keys too." : "");
   const data = {
     ...plan,
     restored: true,

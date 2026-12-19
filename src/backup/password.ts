@@ -1,15 +1,18 @@
-// Where the backup password comes from. Owner decision (design section 9): the backup password may
-// pass through the chat, because the file is useless without it and in cloud agent VMs the chat is
-// the only channel. So there is no terminal requirement, and the password is NOT registered with the
-// output guard (the generated one is returned to the agent on purpose, in `data.password`).
-// Private keys stay registered and never appear in any output.
+// Where a backup password comes from (2.0.0, WP4 F9 and D5). One function for every verb, with an allowed-sources
+// list per verb:
+//   backup export   generated in the EXPORT confirmation (default); --password-stdin, --password-env (CLI); password (MCP)
+//   key backup      generated in the EXPORT confirmation (default); --password-stdin (CLI); password (MCP)
+//   backup import / backup verify   --password-stdin, --password-env (CLI); password (MCP): the file's password, never generated
+// `--password <text>` is never a process argument: the CLI refuses it (src/cli/main.ts); over MCP it is a field.
+// The generated password is made and shown by the approval core (core/approval.ts, "Generated password"): once,
+// in approval.say of the EXPORT confirmation, never in a result. A password the human supplies is registered with
+// the output guard, so no output repeats it either.
 //
-// Sources, exactly one: --password <text>, --password-env <NAME>, --password-stdin, or (export
-// only) a generated password. Owner decision (2026-10-10): people must be able to remember their
-// password, or the encryption is pointless, so a human-chosen password needs only 6 characters, but
-// with at least one lowercase letter, one uppercase letter, one digit and one symbol.
+// Owner decision (2026-10-10): people must be able to remember their password, or the encryption is pointless, so
+// a human-chosen backup password needs only 6 characters, but with a lowercase and an uppercase letter, a digit and a symbol.
 import { randomInt } from "node:crypto";
 import { UpError } from "../core/errors.ts";
+import { registerSecret } from "../core/secret-guard.ts";
 
 /** 56 symbols without the look-alikes 0 O 1 l I: 20 symbols are about 116 bits. */
 export const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
@@ -54,24 +57,32 @@ export interface PasswordArgs {
   password?: string;
   "password-env"?: string;
   "password-stdin"?: boolean;
-  "generate-password"?: boolean;
 }
+
+export type PasswordVerb = "backup export" | "key backup" | "backup import" | "backup verify";
 
 export interface PasswordChoice {
   password: string;
-  source: "argument" | "env" | "stdin" | "generated";
-  generated: boolean;
-  warnings: string[];
+  source: "argument" | "env" | "stdin";
 }
 
+/** The sources each verb accepts besides the confirmation-generated one (F9 table). */
+const SOURCES: Record<PasswordVerb, readonly PasswordChoice["source"][]> = {
+  "backup export": ["argument", "env", "stdin"],
+  "key backup": ["argument", "stdin"],
+  "backup import": ["argument", "env", "stdin"],
+  "backup verify": ["argument", "env", "stdin"],
+};
+
 export const PASSWORD_PARAMS = [
-  { name: "password", type: "string" as const, description: "The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated." },
-  { name: "password-env", type: "string" as const, description: "Name of an environment variable that holds the backup password (read once, then removed from this process)." },
-  { name: "password-stdin", type: "boolean" as const, description: "Read the backup password from standard input (CLI only; not available over MCP)." },
+  { name: "password", type: "string" as const, description: "MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin." },
+  { name: "password-env", type: "string" as const, description: "CLI: name of an environment variable holding the password (read once, then removed)." },
+  { name: "password-stdin", type: "boolean" as const, description: "CLI: read the password from standard input." },
 ];
 
+const viaMcp = () => process.env.UP_MCP_SERVER === "1";
+
 async function readStdin(): Promise<string> {
-  if (process.env.UP_MCP_SERVER === "1") throw new UpError("BAD_ARGS", "--password-stdin is not available over MCP (standard input carries the protocol)", { hint: "pass --password or --password-env" });
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of process.stdin) {
@@ -83,37 +94,29 @@ async function readStdin(): Promise<string> {
 }
 
 /**
- * The password for this run, or undefined when none was given and none is wanted (`forExport`
- * false: opening a file needs the human's password, there is nothing to generate).
+ * The password the human supplied for this run through one of the verb's allowed sources, or undefined when none
+ * was given: then `backup export` and `key backup` use the one generated in the EXPORT confirmation, and opening a
+ * file asks for its password. A supplied password is registered with the output guard (never repeated in any output).
  */
-export async function choosePassword(args: PasswordArgs, forExport: boolean): Promise<PasswordChoice | undefined> {
-  const given = [args.password !== undefined, args["password-env"] !== undefined, args["password-stdin"] === true, args["generate-password"] === true].filter(Boolean).length;
-  if (given > 1) throw new UpError("BAD_ARGS", "give only one of --password, --password-env, --password-stdin, --generate-password");
-  if (args["generate-password"] === true && !forExport) throw new UpError("BAD_ARGS", "--generate-password only applies when making a backup");
-
+export async function choosePassword(verb: PasswordVerb, args: PasswordArgs): Promise<PasswordChoice | undefined> {
+  const given = [args.password !== undefined, args["password-env"] !== undefined, args["password-stdin"] === true].filter(Boolean).length;
+  if (given > 1) throw new UpError("BAD_ARGS", "give only one of --password-stdin, --password-env (CLI) or password (MCP)");
+  if (!given) return undefined;
+  const source: PasswordChoice["source"] = args.password !== undefined ? "argument" : args["password-env"] !== undefined ? "env" : "stdin";
+  if (!SOURCES[verb].includes(source)) throw new UpError("BAD_ARGS", `${verb} does not take a password from ${source === "env" ? "an environment variable" : source}`, { hint: verb === "key backup" ? "omit it to have one generated and shown in the EXPORT confirmation, or pipe the human's own with --password-stdin (CLI) or pass password (MCP)" : "use --password-stdin (CLI) or password (MCP)" });
+  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP (standard input carries the protocol)`, { hint: "pass password" });
   let password: string;
-  let source: PasswordChoice["source"];
-  if (args.password !== undefined) {
-    password = args.password;
-    source = "argument";
-  } else if (args["password-env"] !== undefined) {
-    const name = args["password-env"];
+  if (source === "argument") password = args.password!;
+  else if (source === "env") {
+    const name = args["password-env"]!;
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new UpError("BAD_ARGS", "--password-env must be the name of an environment variable");
     const v = process.env[name];
     if (!v) throw new UpError("BAD_ARGS", `the environment variable ${name} is not set or empty`);
     delete process.env[name]; // never inherited by anything spawned later
     password = v;
-    source = "env";
-  } else if (args["password-stdin"] === true) {
-    password = await readStdin();
-    source = "stdin";
-  } else if (forExport) {
-    return { password: generatePassword(), source: "generated", generated: true, warnings: [] };
-  } else return undefined;
-
+  } else password = await readStdin();
   if (!password) throw new UpError("BAD_ARGS", "the password is empty");
-  const warnings: string[] = [];
-  if (forExport) {
+  if (verb === "backup export") {
     const missing = passwordProblems(password);
     if (missing.length) {
       throw new UpError("BAD_ARGS", `the backup password needs ${missing.join(", ")}`, {
@@ -121,7 +124,8 @@ export async function choosePassword(args: PasswordArgs, forExport: boolean): Pr
       });
     }
   }
-  return { password, source, generated: false, warnings };
+  registerSecret(password);
+  return { password, source };
 }
 
 /** A hint is public text stored in the file: at most 255 characters and never the password itself. */

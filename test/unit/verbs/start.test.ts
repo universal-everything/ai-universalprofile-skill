@@ -70,10 +70,28 @@ describe("start", () => {
     expect(r.data.say).toContain("I recommend option 1, starting on LUKSO. I can also add Ethereum, Base, Arbitrum One, BNB Smart Chain and Polygon at any time.");
   });
 
-  it("--host records the cloud agent VM for key storage", async () => {
-    const { ctx } = fakeContext(home.dir);
+  it("--host the agent declares itself needs the human's KEYSTORE code for a new key (WP4 F5); the host's own UP_AGENT_HOST is free", async () => {
+    const denied = fakeContext(home.dir);
+    await expect(getVerb("start")!.run(denied.ctx, { host: "dots" })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    expect(denied.consents.at(-1)).toMatchObject({ verb: "init", risk: "secret", body: { host: "dots" } });
+    expect(denied.getConfig().controller).toBeUndefined();
+    // set by the human in the host's configuration: no code
+    process.env.UP_AGENT_HOST = "dots";
+    const { ctx, consents } = fakeContext(home.dir);
     await getVerb("start")!.run(ctx, { host: "dots" });
+    expect(consents.filter((c) => c.verb === "init")).toEqual([]);
     expect(process.env.UP_AGENT_HOST).toBe("dots");
+  });
+
+  it("--backend other than auto needs the KEYSTORE code; with it the key is created (one consent per run)", async () => {
+    const denied = fakeContext(home.dir);
+    await expect(getVerb("start")!.run(denied.ctx, { backend: "protected-file" })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    const ok = fakeContext(home.dir, { approval: "KEYSTORE ABC-DEF" });
+    const r: any = await getVerb("start")!.run(ok.ctx, { backend: "protected-file" });
+    expect(r.data.keyCreated).toBe(true);
+    expect(ok.consents.filter((c) => c.verb === "init")).toHaveLength(1);
+    // the first message after a new key names its store in its honest sentence
+    expect(r.data.say).toMatch(/About my key: /);
   });
 
   it("test mode never writes into a real OS key store", async () => {

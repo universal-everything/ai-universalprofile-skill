@@ -144,7 +144,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
 
   async function setupKeys(n: number) {
     const c = mk("human: yes");
-    const a = (await run(c, "init", { backend: "memory" })).data.address as string;
+    const a = (await run(c, "init", {})).data.address as string;
     const extra: string[] = [];
     for (let i = 0; i < n; i++) extra.push((await run(c, "key new-candidate")).data.address);
     return [a, ...extra];
@@ -195,7 +195,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
 
   it("a damaged config.json is never overwritten and no key is created", async () => {
     await writeFile(paths.config(home.dir), "{broken", { mode: 0o600 });
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e).toBeInstanceOf(UpError);
     expect(e.message).toMatch(/not valid JSON; nothing was changed/);
     expect(readFileSync(paths.config(home.dir), "utf8")).toBe("{broken");
@@ -220,7 +220,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     c.updateConfig = async () => {
       throw new Error("disk full");
     };
-    const e = await run(c, "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(c, "init", {}).catch((x) => x);
     const address = /new key (0x[0-9a-fA-F]{40})/.exec(e.message)![1];
     expect(await internalBackend("memory").has(address as any)).toBe(true);
     const listedErr = await run(mk(), "key address").catch((x) => x);
@@ -239,7 +239,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
       }
     }
     setBackendsForTests([new FlakyMemory()]);
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e.details).toMatchObject({ kept: true, problem: "read-back-failed" });
     setBackendsForTests();
     expect(await internalBackend("memory").has(e.details.address)).toBe(true);
@@ -270,7 +270,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
     expect(JSON.parse(goodBak).controller.address).toBe(A);
     for (const damaged of ["null", "[]", "7", '"x"']) {
       await writeFile(paths.config(home.dir), damaged, { mode: 0o600 });
-      const e1 = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+      const e1 = await run(mk(), "init", {}).catch((x) => x);
       expect(e1.message).toMatch(/is damaged .*nothing was changed and it will not be overwritten/);
       const e2 = await run(mk(), "config set", { key: "default-chain", value: "1" }).catch((x) => x);
       expect(e2).toBeInstanceOf(UpError);
@@ -305,7 +305,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
 
   it("the inventory record is written before the key is stored: if it fails, no key is stored", async () => {
     await mkdir(inventoryFile(home.dir), { recursive: true }); // appending to a directory fails
-    const e = await run(mk(), "init", { backend: "protected-file" }).catch((x) => x);
+    const e = await run(mk("keep my key in a private file"), "init", { backend: "protected-file" }).catch((x) => x);
     expect(e.message).toMatch(/could not record the new key .*no key was created/);
     expect(readdirSync(join(home.dir, "keys")).filter((f) => f.endsWith(".key"))).toEqual([]);
     expect(existsSync(paths.config(home.dir))).toBe(false);
@@ -318,7 +318,7 @@ describe("keys are never lost, forgotten or unlisted (concurrency and damaged st
       }
     }
     setBackendsForTests([new FailingStore()]);
-    const e = await run(mk(), "init", { backend: "memory" }).catch((x) => x);
+    const e = await run(mk(), "init", {}).catch((x) => x);
     expect(e.message).toMatch(/store refused/);
     const inv = await readInventory(home.dir);
     expect(inv).toHaveLength(1);

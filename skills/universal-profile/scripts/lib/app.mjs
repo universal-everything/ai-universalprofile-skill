@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 80e0815d0231 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 11b31eb97ef0 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -3386,6 +3386,13 @@ var init_base = __esm({
         }
         return key;
       }
+      /**
+       * The one way a key leaves its store for a backup file (`backup export`, `key backup`; both need the human's
+       * EXPORT code first). A later signer service can refuse it here without any verb changing (plan WP4 "Seam").
+       */
+      async exportForBackup(address) {
+        return this.exportPrivateKey(address);
+      }
       async storeVerified(key, beforeStore) {
         const address = addressOf(key);
         const id = storageId(address);
@@ -5704,7 +5711,7 @@ __export(profile_exports, {
   resolveKeyManager: () => resolveKeyManager,
   supportsInterface: () => supportsInterface
 });
-import { getAddress as getAddress14, isAddress as isAddress11, keccak256 as keccak2568, toBytes, zeroAddress } from "./vendor-viem.mjs";
+import { getAddress as getAddress14, isAddress as isAddress11, keccak256 as keccak2567, toBytes, zeroAddress } from "./vendor-viem.mjs";
 import { ERC725 } from "./vendor-erc725.mjs";
 import { LSP3Schema } from "./vendor-erc725.mjs";
 async function resolveKeyManager(ctx, chainId, profile) {
@@ -5881,7 +5888,7 @@ async function readProfileInfo(ctx, chainId, profile, opts = {}) {
   };
 }
 function keyNameHash(name) {
-  return keccak2568(toBytes(name));
+  return keccak2567(toBytes(name));
 }
 var init_profile = __esm({
   "src/lsp/profile.ts"() {
@@ -5896,7 +5903,7 @@ var init_profile = __esm({
 });
 
 // src/relayer/client.ts
-import { encodePacked, getAddress as getAddress15, keccak256 as keccak2569 } from "./vendor-viem.mjs";
+import { encodePacked, getAddress as getAddress15, keccak256 as keccak2568 } from "./vendor-viem.mjs";
 function relayUint(v, field) {
   if (typeof v !== "bigint" || v < 0n || v > MAX_UINT256) {
     throw new UpError("INTERNAL", `relay ${field} must be a uint256 (bigint), got ${typeof v === "bigint" ? v.toString() : typeof v}`, { hint: "nothing was sent to the relayer; this is a bug in the caller", details: { field } });
@@ -5907,7 +5914,7 @@ function joinUrl(base, path) {
   return base.replace(/\/+$/, "") + "/" + path.replace(/^\/+/, "");
 }
 function quotaMessageHash(address, timestamp, chainId) {
-  return chainId === void 0 ? keccak2569(encodePacked(["address", "uint256"], [getAddress15(address), BigInt(timestamp)])) : keccak2569(encodePacked(["address", "uint256", "uint256"], [getAddress15(address), BigInt(timestamp), BigInt(chainId)]));
+  return chainId === void 0 ? keccak2568(encodePacked(["address", "uint256"], [getAddress15(address), BigInt(timestamp)])) : keccak2568(encodePacked(["address", "uint256", "uint256"], [getAddress15(address), BigInt(timestamp), BigInt(chainId)]));
 }
 async function signQuota(signer, subject, timestamp, chainId) {
   const hash = quotaMessageHash(subject, timestamp, chainId);
@@ -6815,7 +6822,7 @@ __export(funding_exports, {
   priceUsd: () => priceUsd,
   starterUsd: () => starterUsd
 });
-import { formatEther as formatEther4, keccak256 as keccak25612, parseEther, toHex as toHex2 } from "./vendor-viem.mjs";
+import { formatEther as formatEther4, keccak256 as keccak25611, parseEther, toHex as toHex2 } from "./vendor-viem.mjs";
 function displaySymbol(symbol) {
   return /ETH$/.test(symbol) && symbol !== "ETH" && !/^W/.test(symbol) ? "ETH" : symbol;
 }
@@ -6880,7 +6887,7 @@ async function deploymentCostWei(ctx, chainId, from) {
     const { getPreset: getPreset2, toBytes32: toBytes322 } = await Promise.resolve().then(() => (init_permissions(), permissions_exports));
     const { LSP: LSP2 } = await Promise.resolve().then(() => (init_registry(), registry_exports));
     const { hasCode: hasCode2 } = await Promise.resolve().then(() => (init_read2(), read_exports2));
-    const salt = keccak25612(toHex2(`funding-estimate-${from}`));
+    const salt = keccak25611(toHex2(`funding-estimate-${from}`));
     const factory = await hasCode2(ctx, chainId, LSP2.LSP23_FACTORY_V2) ? LSP2.LSP23_FACTORY_V2 : LSP2.LSP23_FACTORY;
     const plan = planDeployment2({ salt, controller: from, permissions: toBytes322(getPreset2("agent-owner").permissions), implementationVersion: DEFAULT_IMPL_VERSION2, factory });
     const g = await gasCheck(ctx, from, { chainId, to: plan.factory, data: plan.deployCalldata });
@@ -7040,7 +7047,7 @@ __export(lsp23_exports, {
   verifyManifest: () => verifyManifest,
   writeProfileRecord: () => writeProfileRecord
 });
-import { concat as concat3, decodeEventLog as decodeEventLog3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData11, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25613, pad as pad2, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
+import { concat as concat3, decodeEventLog as decodeEventLog3, encodeAbiParameters as encodeAbiParameters2, encodeFunctionData as encodeFunctionData11, encodePacked as encodePacked3, formatEther as formatEther5, getAddress as getAddress24, getContractAddress, keccak256 as keccak25612, pad as pad2, zeroAddress as zeroAddress5 } from "./vendor-viem.mjs";
 function factoryVersion(factory) {
   return factory.toLowerCase() === LSP.LSP23_FACTORY_V2.toLowerCase() ? "v2" : "v1";
 }
@@ -7136,7 +7143,7 @@ function planDeployment(inputs) {
   };
 }
 function computeERC1167Addresses(factory, primary, secondary, postDeploymentModule, postDeploymentModuleCalldata) {
-  const generatedSalt = keccak25613(
+  const generatedSalt = keccak25612(
     factoryVersion(factory) === "v2" ? encodeAbiParameters2(
       [{ type: "bytes32" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }, { type: "bool" }, { type: "bytes" }, { type: "address" }, { type: "bytes" }],
       [primary.salt, primary.initializationCalldata, secondary.implementationContract, secondary.initializationCalldata, secondary.addPrimaryContractAddress, secondary.extraInitializationParams, postDeploymentModule, postDeploymentModuleCalldata]
@@ -7145,14 +7152,14 @@ function computeERC1167Addresses(factory, primary, secondary, postDeploymentModu
       [primary.salt, secondary.implementationContract, secondary.initializationCalldata, secondary.addPrimaryContractAddress, secondary.extraInitializationParams, postDeploymentModule, postDeploymentModuleCalldata]
     )
   );
-  const profile = getContractAddress({ opcode: "CREATE2", from: factory, salt: generatedSalt, bytecodeHash: keccak25613(erc1167InitCode(primary.implementationContract)) });
-  const keyManager = getContractAddress({ opcode: "CREATE2", from: factory, salt: keccak25613(encodePacked3(["address"], [profile])), bytecodeHash: keccak25613(erc1167InitCode(secondary.implementationContract)) });
+  const profile = getContractAddress({ opcode: "CREATE2", from: factory, salt: generatedSalt, bytecodeHash: keccak25612(erc1167InitCode(primary.implementationContract)) });
+  const keyManager = getContractAddress({ opcode: "CREATE2", from: factory, salt: keccak25612(encodePacked3(["address"], [profile])), bytecodeHash: keccak25612(erc1167InitCode(secondary.implementationContract)) });
   return { profile, keyManager, generatedSalt };
 }
 function candidateSalts(seed, count, offset = 0) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(seed)) throw new UpError("BAD_ARGS", "seed must be 32 bytes hex");
   if (!Number.isInteger(count) || count < 1 || count > 100) throw new UpError("BAD_ARGS", "count must be 1..100");
-  return Array.from({ length: count }, (_, i) => keccak25613(encodePacked3(["bytes32", "uint256"], [seed, BigInt(offset + i)])));
+  return Array.from({ length: count }, (_, i) => keccak25612(encodePacked3(["bytes32", "uint256"], [seed, BigInt(offset + i)])));
 }
 async function computeOnChain(ctx, chainId, plan) {
   const p = { ...plan.primaryContractDeploymentInit, fundingAmount: 0n };
@@ -7251,7 +7258,7 @@ async function checkExistingDeployment(ctx, chainId, m, opts = {}) {
   let event = "committed-by-address";
   let txHash;
   if (version === "v1") {
-    const topic0 = keccak25613(new TextEncoder().encode("DeployedERC1167Proxies(address,address,(bytes32,uint256,address,bytes),(uint256,address,bytes,bool,bytes),address,bytes)"));
+    const topic0 = keccak25612(new TextEncoder().encode("DeployedERC1167Proxies(address,address,(bytes32,uint256,address,bytes),(uint256,address,bytes,bool,bytes),address,bytes)"));
     const knownTx = opts.creationTx ?? m.deployments?.[String(chainId)]?.txHash;
     let logs;
     try {
@@ -7749,7 +7756,7 @@ __export(media_exports, {
   writeMedia: () => writeMedia,
   writeMediaFile: () => writeMediaFile
 });
-import { randomBytes as randomBytes7 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 import { join as join14 } from "node:path";
 function slug(s) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "image";
@@ -7761,7 +7768,7 @@ async function writeMediaFile(home, nameHint, bytes, ext, mimeType, description)
   const dir = paths.media(home);
   await ensureDir(dir, 448);
   const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "");
-  const file2 = join14(dir, `${slug(nameHint)}-${stamp}-${randomBytes7(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
+  const file2 = join14(dir, `${slug(nameHint)}-${stamp}-${randomBytes6(4).toString("hex")}.${ext.replace(/[^a-z0-9]/gi, "").slice(0, 8) || "bin"}`);
   await writeFileAtomic(file2, bytes, 384);
   return { path: file2, mimeType, description };
 }
@@ -7903,7 +7910,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "80e0815d0231" : "source";
+var SOURCE = true ? "11b31eb97ef0" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8455,7 +8462,6 @@ defineVerb({
 // src/signer/verbs.ts
 var verbs_exports2 = {};
 __export(verbs_exports2, {
-  MIN_PASSPHRASE_LENGTH: () => MIN_PASSPHRASE_LENGTH,
   importRecorded: () => importRecorded,
   initVerb: () => initVerb,
   keptKeys: () => keptKeys,
@@ -8470,7 +8476,6 @@ __export(verbs_exports2, {
   withKeyLock: () => withKeyLock,
   writeNewFileExclusive: () => writeNewFileExclusive
 });
-init_secret_guard();
 init_errors();
 init_home();
 init_verbs();
@@ -8478,6 +8483,107 @@ import { open as open3, rm as rm6, stat as stat4 } from "node:fs/promises";
 import { join as join11 } from "node:path";
 import { getAddress as getAddress12, isAddress as isAddress9 } from "./vendor-viem.mjs";
 import { existsSync as existsSync14 } from "node:fs";
+
+// src/backup/password.ts
+var password_exports = {};
+__export(password_exports, {
+  MIN_PASSWORD_LENGTH: () => MIN_PASSWORD_LENGTH,
+  PASSWORD_ALPHABET: () => PASSWORD_ALPHABET,
+  PASSWORD_PARAMS: () => PASSWORD_PARAMS,
+  checkHint: () => checkHint,
+  choosePassword: () => choosePassword,
+  drawPassword: () => drawPassword,
+  generatePassword: () => generatePassword,
+  passwordProblems: () => passwordProblems
+});
+init_errors();
+init_secret_guard();
+import { randomInt } from "node:crypto";
+var PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+var MIN_PASSWORD_LENGTH = 6;
+var MAX_STDIN_BYTES = 4096;
+function passwordProblems(password) {
+  const missing = [];
+  if ([...password].length < MIN_PASSWORD_LENGTH) missing.push(`at least ${MIN_PASSWORD_LENGTH} characters`);
+  if (!new RegExp("\\p{Ll}", "u").test(password)) missing.push("a lowercase letter");
+  if (!new RegExp("\\p{Lu}", "u").test(password)) missing.push("an uppercase letter");
+  if (!new RegExp("\\p{Nd}", "u").test(password)) missing.push("a number");
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) missing.push("a symbol (like ! ? # - _ .)");
+  return missing;
+}
+function generatePassword() {
+  for (; ; ) {
+    const pw = drawPassword();
+    if (!passwordProblems(pw).length) return pw;
+  }
+}
+function drawPassword() {
+  const groups = [];
+  for (let g = 0; g < 4; g++) {
+    let part = "";
+    for (let i = 0; i < 5; i++) part += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)];
+    groups.push(part);
+  }
+  return groups.join("-");
+}
+var SOURCES = {
+  "backup export": ["argument", "env", "stdin"],
+  "key backup": ["argument", "stdin"],
+  "backup import": ["argument", "env", "stdin"],
+  "backup verify": ["argument", "env", "stdin"]
+};
+var PASSWORD_PARAMS = [
+  { name: "password", type: "string", description: "MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin." },
+  { name: "password-env", type: "string", description: "CLI: name of an environment variable holding the password (read once, then removed)." },
+  { name: "password-stdin", type: "boolean", description: "CLI: read the password from standard input." }
+];
+var viaMcp = () => process.env.UP_MCP_SERVER === "1";
+async function readStdin() {
+  const chunks = [];
+  let size4 = 0;
+  for await (const c of process.stdin) {
+    size4 += c.length;
+    if (size4 > MAX_STDIN_BYTES) throw new UpError("BAD_ARGS", "the password on standard input is too long");
+    chunks.push(Buffer.from(c));
+  }
+  return Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+}
+async function choosePassword(verb, args) {
+  const given = [args.password !== void 0, args["password-env"] !== void 0, args["password-stdin"] === true].filter(Boolean).length;
+  if (given > 1) throw new UpError("BAD_ARGS", "give only one of --password-stdin, --password-env (CLI) or password (MCP)");
+  if (!given) return void 0;
+  const source = args.password !== void 0 ? "argument" : args["password-env"] !== void 0 ? "env" : "stdin";
+  if (!SOURCES[verb].includes(source)) throw new UpError("BAD_ARGS", `${verb} does not take a password from ${source === "env" ? "an environment variable" : source}`, { hint: verb === "key backup" ? "omit it to have one generated and shown in the EXPORT confirmation, or pipe the human's own with --password-stdin (CLI) or pass password (MCP)" : "use --password-stdin (CLI) or password (MCP)" });
+  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP (standard input carries the protocol)`, { hint: "pass password" });
+  let password;
+  if (source === "argument") password = args.password;
+  else if (source === "env") {
+    const name = args["password-env"];
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new UpError("BAD_ARGS", "--password-env must be the name of an environment variable");
+    const v = process.env[name];
+    if (!v) throw new UpError("BAD_ARGS", `the environment variable ${name} is not set or empty`);
+    delete process.env[name];
+    password = v;
+  } else password = await readStdin();
+  if (!password) throw new UpError("BAD_ARGS", "the password is empty");
+  if (verb === "backup export") {
+    const missing = passwordProblems(password);
+    if (missing.length) {
+      throw new UpError("BAD_ARGS", `the backup password needs ${missing.join(", ")}`, {
+        hint: `ask the human for a password they will remember, with at least ${MIN_PASSWORD_LENGTH} characters, a lowercase and an uppercase letter, a number and a symbol; or omit it to have one generated`
+      });
+    }
+  }
+  registerSecret(password);
+  return { password, source };
+}
+function checkHint(hint, password) {
+  const h = hint?.trim();
+  if (!h) return void 0;
+  if ([...h].length > 255) throw new UpError("BAD_ARGS", "the password hint is longer than 255 characters");
+  if (h.includes(password) || h.replace(/[-\s]/g, "").includes(password.replace(/[-\s]/g, ""))) throw new UpError("BAD_ARGS", "the password hint contains the password; the hint is stored unencrypted in the file");
+  return h;
+}
 
 // src/core/context.ts
 init_home();
@@ -8833,101 +8939,6 @@ async function readInventory(home) {
 init_base();
 init_signer();
 init_select();
-
-// src/signer/keystore-v3.ts
-init_errors();
-init_local_signer();
-import { createCipheriv, createDecipheriv, pbkdf2, randomBytes as randomBytes5, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
-import { promisify } from "node:util";
-import { bytesToHex, hexToBytes as hexToBytes2, keccak256 as keccak2567 } from "./vendor-viem.mjs";
-var scryptAsync = promisify(scrypt);
-var pbkdf2Async = promisify(pbkdf2);
-var STANDARD_SCRYPT = { n: 262144, r: 8, p: 1 };
-function passwordBytes(passphrase) {
-  if (typeof passphrase !== "string" || passphrase.length === 0) throw new UpError("BAD_ARGS", "an empty passphrase is not allowed");
-  return Buffer.from(passphrase, "utf8");
-}
-async function deriveScrypt(pw, p) {
-  const { n, r, p: par, dklen } = p;
-  if (!Number.isInteger(n) || n < 2 || (n & n - 1) !== 0) throw new UpError("BAD_ARGS", "keystore scrypt n must be a power of two");
-  if (!Number.isInteger(r) || r < 1 || !Number.isInteger(par) || par < 1 || dklen !== 32) throw new UpError("BAD_ARGS", "unsupported keystore scrypt parameters");
-  if (n * r > 2 ** 24 || par > 16 || n * r * par > 2 ** 25) throw new UpError("BAD_ARGS", "keystore scrypt parameters are unreasonably large");
-  if (16 * r < 53 && n >= 2 ** (16 * r)) throw new UpError("NOT_SUPPORTED", `keystore scrypt parameters n=${n}, r=${r} are not supported by this runtime (needs n < 2^(16·r))`);
-  try {
-    return await scryptAsync(pw, Buffer.from(p.salt, "hex"), dklen, { N: n, r, p: par, maxmem: 256 * n * r + 64 * 1024 * 1024 });
-  } catch (e) {
-    throw new UpError("NOT_SUPPORTED", `scrypt failed for keystore parameters n=${n}, r=${r}, p=${par}: ${e instanceof Error ? e.message : "error"}`);
-  }
-}
-function mac(derived, ciphertext) {
-  return keccak2567(new Uint8Array(Buffer.concat([derived.subarray(16, 32), ciphertext])));
-}
-async function encryptKeystoreV3(privateKey, passphrase, opts = {}) {
-  const key = normalizePrivateKey(privateKey);
-  assertValidPrivateKey(key, "key");
-  const salt = Buffer.from(opts.salt ?? randomBytes5(32));
-  const iv = Buffer.from(opts.iv ?? randomBytes5(16));
-  if (iv.length !== 16) throw new UpError("BAD_ARGS", "iv must be 16 bytes");
-  const kdfparams = { dklen: 32, n: opts.n ?? STANDARD_SCRYPT.n, r: opts.r ?? STANDARD_SCRYPT.r, p: opts.p ?? STANDARD_SCRYPT.p, salt: salt.toString("hex") };
-  const derived = await deriveScrypt(passwordBytes(passphrase), kdfparams);
-  const plain = Buffer.from(hexToBytes2(key));
-  const cipher = createCipheriv("aes-128-ctr", derived.subarray(0, 16), iv);
-  const ciphertext = Buffer.concat([cipher.update(plain), cipher.final()]);
-  plain.fill(0);
-  const out = {
-    version: 3,
-    id: opts.uuid ?? randomUUID(),
-    address: addressOf(key).slice(2).toLowerCase(),
-    crypto: {
-      cipher: "aes-128-ctr",
-      cipherparams: { iv: iv.toString("hex") },
-      ciphertext: ciphertext.toString("hex"),
-      kdf: "scrypt",
-      kdfparams,
-      mac: mac(derived, ciphertext).slice(2)
-    }
-  };
-  derived.fill(0);
-  return out;
-}
-async function decryptKeystoreV3(input, passphrase) {
-  let ks;
-  try {
-    ks = typeof input === "string" ? JSON.parse(input) : input;
-  } catch {
-    throw new UpError("BAD_ARGS", "not a JSON keystore");
-  }
-  const c = ks?.crypto ?? ks?.Crypto;
-  if (ks?.version !== 3 || !c) throw new UpError("BAD_ARGS", "not a version 3 keystore");
-  if (c.cipher !== "aes-128-ctr") throw new UpError("BAD_ARGS", `unsupported keystore cipher ${String(c.cipher).slice(0, 32)}`);
-  const pw = passwordBytes(passphrase);
-  let derived;
-  if (c.kdf === "scrypt") derived = await deriveScrypt(pw, c.kdfparams);
-  else if (c.kdf === "pbkdf2") {
-    const kp = c.kdfparams;
-    if (kp.prf !== "hmac-sha256" || kp.dklen !== 32 || !Number.isInteger(kp.c) || kp.c < 1 || kp.c > 1e7) throw new UpError("BAD_ARGS", "unsupported keystore pbkdf2 parameters");
-    derived = await pbkdf2Async(pw, Buffer.from(kp.salt, "hex"), kp.c, 32, "sha256");
-  } else throw new UpError("BAD_ARGS", `unsupported keystore kdf ${String(c.kdf).slice(0, 32)}`);
-  const ciphertext = Buffer.from(c.ciphertext, "hex");
-  const expected = Buffer.from(String(c.mac).replace(/^0x/, ""), "hex");
-  const actual = Buffer.from(hexToBytes2(mac(derived, ciphertext)));
-  if (expected.length !== 32 || !timingSafeEqual(expected, actual)) {
-    derived.fill(0);
-    throw new UpError("BAD_ARGS", "wrong passphrase or corrupted keystore (MAC mismatch)");
-  }
-  const decipher = createDecipheriv("aes-128-ctr", derived.subarray(0, 16), Buffer.from(c.cipherparams.iv, "hex"));
-  const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-  derived.fill(0);
-  const key = bytesToHex(new Uint8Array(plain));
-  plain.fill(0);
-  assertValidPrivateKey(key, "decrypted key");
-  if (ks.address && addressOf(key).slice(2).toLowerCase() !== String(ks.address).replace(/^0x/, "").toLowerCase()) {
-    throw new UpError("BAD_ARGS", "keystore address does not match the decrypted key");
-  }
-  return key;
-}
-
-// src/signer/verbs.ts
 init_home();
 function candidatesFile(home) {
   return join11(paths.keys(home), "candidates.json");
@@ -9083,9 +9094,9 @@ var initVerb = defineVerb({
   description: "Generates a new secp256k1 controller key inside the strongest available key store for this machine (macOS login keychain, systemd-creds, desktop keyring, Windows DPAPI, or a private key file inside a cloud agent VM) and records only its public address in config. The private key is never shown. Safe to run unattended for first-time setup. The key is permanent: if one already exists it is kept and nothing changes (it is never replaced); if it is missing from its store, init says so and points to its backup.",
   risk: "secret",
   params: [
-    { name: "backend", type: "string", description: "Key store to use; 'auto' picks the strongest unattended store for this machine.", default: "auto", enum: BACKEND_CHOICES }
+    { name: "backend", type: "string", description: "Key store to use; 'auto' picks the strongest unattended store for this machine. Any other store needs the human's KEYSTORE code.", default: "auto", enum: BACKEND_CHOICES }
   ],
-  examples: ["up init", "up init --backend protected-file"],
+  examples: ["up init", 'up init --backend protected-file --approval "KEYSTORE <code from their reply>"'],
   async run(ctx, args) {
     const requested = String(args.backend ?? "auto");
     const existing = (await freshConfig(ctx)).controller;
@@ -9103,6 +9114,15 @@ var initVerb = defineVerb({
     const backend = await chooseBackend(requested);
     const protection = internalBackend(backend.id).protectionInfo();
     const custody = custodyWarnings(backend.id, ctx.home);
+    const host = typeof args.declaredHost === "string" ? args.declaredHost : void 0;
+    if (requested !== "auto" || host) {
+      await ctx.consent({
+        verb: "init",
+        risk: "secret",
+        body: { backend: backend.id, ...host ? { host } : {} },
+        summary: { effect: `create the agent's key in the ${backend.id} key store`, keyStore: backend.id, protection: plainProtection(protection), ...host ? { host: `declared by the agent: ${host}` } : {}, ...custody.length ? { warnings: custody } : {} }
+      });
+    }
     if (ctx.flags.dryRun) {
       return {
         data: { dryRun: true, backend: backend.id, protection, custodyWarnings: custody },
@@ -9217,64 +9237,24 @@ var keyBackendVerb = defineVerb({
     };
   }
 });
-var MIN_PASSPHRASE_LENGTH = 12;
-var PASSPHRASE_HINT = 'a human must run this in their own terminal (never via chat): read -rs UP_BACKUP_PASSPHRASE && export UP_BACKUP_PASSPHRASE && up key backup --encrypted --explicit-consent --path <file> --approval "EXPORT <code from their reply>"; unset UP_BACKUP_PASSPHRASE';
+REMOVED_PARAMS["key backup"] = {
+  "explicit-consent": "the human's EXPORT code replaces it: run without it; the refusal shows them the code and a generated password",
+  "password-env": "key backup reads no password from the environment: omit it (generated, shown in the EXPORT confirmation) or use --password-stdin (CLI) / password (MCP)"
+};
 var keyBackupVerb = defineVerb({
   name: "key backup",
   group: "key",
-  summary: "Write a passphrase-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain) — human-run only.",
-  description: `Only encrypted backups exist; the raw key is never exported. Requires --encrypted, --explicit-consent, a human approval, and a passphrase (>= ${MIN_PASSPHRASE_LENGTH} characters) in the UP_BACKUP_PASSPHRASE environment variable, set by the human in their own terminal (never passed as an argument, never typed into chat). The preferred recovery path is a second (human) controller on the profile, not a key export.`,
+  summary: "Write a password-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain). Needs the human's EXPORT code.",
+  description: "Only encrypted backups exist; the raw key is never shown. Needs the human's EXPORT code, only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (12+ characters: --password-stdin on the CLI, password over MCP); never from an environment variable, never in the result. Follow `data.handling`. Prefer a second (human) controller on the profile for recovery.",
   risk: "secret",
   params: [
-    { name: "path", type: "string", description: "Where to write the keystore JSON (must not exist; parent directory must exist).", required: true, positional: 0 },
-    { name: "encrypted", type: "boolean", description: "Required: confirms an encrypted keystore v3 backup.", default: false },
-    { name: "explicit-consent", type: "boolean", description: "Required: the human explicitly wants a copy of the key to exist outside the key store.", default: false }
+    { name: "path", type: "string", description: "Where to write the keystore JSON (must not exist; parent directory must exist). Recorded in the backups index.", required: true, positional: 0 },
+    { name: "encrypted", type: "boolean", description: "Always on (accepted for 1.x commands).", default: true },
+    PASSWORD_PARAMS[0],
+    PASSWORD_PARAMS[2]
   ],
-  async run(ctx, args) {
-    if (args.encrypted !== true) throw new UpError("BAD_ARGS", "only encrypted backups are supported (--encrypted); the raw key is never exported");
-    if (args["explicit-consent"] !== true) throw new UpError("BAD_ARGS", "a key backup needs --explicit-consent from the human", { hint: PASSPHRASE_HINT });
-    const cfgNow = await ctx.config();
-    const c = explicitChain(args) ? controllerFor(cfgNow, ctx.chainId(args.chain)) ?? requireController(cfgNow) : requireController(cfgNow);
-    const raw = typeof args.path === "string" ? args.path.trim() : "";
-    if (!raw) throw new UpError("BAD_ARGS", "--path is required");
-    const file2 = await assertSafeOutputPath(raw, { home: ctx.home, what: "key backup", allowInside: [paths.backups(ctx.home)], allowKeystoreName: true });
-    const passphrase = process.env.UP_BACKUP_PASSPHRASE;
-    registerSecret(passphrase);
-    if (!passphrase) throw new UpError("BAD_ARGS", "no backup passphrase: UP_BACKUP_PASSPHRASE is not set", { hint: PASSPHRASE_HINT });
-    if (passphrase.length < MIN_PASSPHRASE_LENGTH) throw new UpError("BAD_ARGS", `the backup passphrase must have at least ${MIN_PASSPHRASE_LENGTH} characters`, { hint: PASSPHRASE_HINT });
-    const backend = internalBackend(c.backend);
-    if (!backend.exportPrivateKey) throw new UpError("NOT_SUPPORTED", `the ${c.backend} backend cannot produce a backup`);
-    const kdf = { name: "scrypt", ...STANDARD_SCRYPT };
-    await ctx.consent({
-      verb: "key backup",
-      risk: "secret",
-      signer: c.address,
-      body: { key: c.address.toLowerCase(), backend: c.backend, file: file2 },
-      summary: {
-        effect: "write an encrypted copy of the controller key to a file",
-        controller: c.address,
-        backend: c.backend,
-        path: file2,
-        format: `Ethereum keystore v3 (scrypt n=${kdf.n} r=${kdf.r} p=${kdf.p}, aes-128-ctr)`,
-        note: "anyone with this file AND the passphrase controls the key; prefer a second human controller for recovery"
-      }
-    });
-    if (ctx.flags.dryRun) {
-      return { data: { dryRun: true, path: file2, address: c.address, format: "keystore-v3", kdf }, text: `Dry run: an encrypted keystore for ${c.address} would be written to ${file2}.` };
-    }
-    delete process.env.UP_BACKUP_PASSPHRASE;
-    const key = await backend.exportPrivateKey(c.address);
-    const ks = await encryptKeystoreV3(key, passphrase);
-    const check = await decryptKeystoreV3(ks, passphrase);
-    if (check !== key) throw new UpError("INTERNAL", "backup verification failed; nothing was written");
-    const written = await writeNewFileExclusive(file2, JSON.stringify(ks, null, 2) + "\n");
-    ctx.log(`encrypted key backup written: ${file2}`);
-    return {
-      data: { path: file2, address: c.address, format: "keystore-v3", kdf, verified: true },
-      text: `Encrypted backup of ${c.address} written to ${file2} (Ethereum keystore v3). Keep the passphrase somewhere else — the file alone cannot be opened, the file plus passphrase controls the key.`,
-      ...written.warning ? { warnings: [written.warning] } : {}
-    };
-  }
+  examples: ['up key backup ~/agent-key.json --approval "EXPORT <code from their reply>"'],
+  run: (ctx, args) => import("./backup.mjs").then((m) => m.runKeyBackup(ctx, args))
 });
 var keyNewCandidateVerb = defineVerb({
   name: "key new-candidate",
@@ -9474,131 +9454,27 @@ var keyVerbs = [initVerb, keyAddressVerb, keyBackendVerb, keyBackupVerb, keyNewC
 
 // src/backup/verbs.ts
 init_verbs();
-
-// src/backup/password.ts
-var password_exports = {};
-__export(password_exports, {
-  MIN_PASSWORD_LENGTH: () => MIN_PASSWORD_LENGTH,
-  PASSWORD_ALPHABET: () => PASSWORD_ALPHABET,
-  PASSWORD_PARAMS: () => PASSWORD_PARAMS,
-  checkHint: () => checkHint,
-  choosePassword: () => choosePassword,
-  drawPassword: () => drawPassword,
-  generatePassword: () => generatePassword,
-  passwordProblems: () => passwordProblems
-});
-init_errors();
-import { randomInt } from "node:crypto";
-var PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-var MIN_PASSWORD_LENGTH = 6;
-var MAX_STDIN_BYTES = 4096;
-function passwordProblems(password) {
-  const missing = [];
-  if ([...password].length < MIN_PASSWORD_LENGTH) missing.push(`at least ${MIN_PASSWORD_LENGTH} characters`);
-  if (!new RegExp("\\p{Ll}", "u").test(password)) missing.push("a lowercase letter");
-  if (!new RegExp("\\p{Lu}", "u").test(password)) missing.push("an uppercase letter");
-  if (!new RegExp("\\p{Nd}", "u").test(password)) missing.push("a number");
-  if (!/[^\p{L}\p{N}\s]/u.test(password)) missing.push("a symbol (like ! ? # - _ .)");
-  return missing;
-}
-function generatePassword() {
-  for (; ; ) {
-    const pw = drawPassword();
-    if (!passwordProblems(pw).length) return pw;
-  }
-}
-function drawPassword() {
-  const groups = [];
-  for (let g = 0; g < 4; g++) {
-    let part = "";
-    for (let i = 0; i < 5; i++) part += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)];
-    groups.push(part);
-  }
-  return groups.join("-");
-}
-var PASSWORD_PARAMS = [
-  { name: "password", type: "string", description: "The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated." },
-  { name: "password-env", type: "string", description: "Name of an environment variable that holds the backup password (read once, then removed from this process)." },
-  { name: "password-stdin", type: "boolean", description: "Read the backup password from standard input (CLI only; not available over MCP)." }
-];
-async function readStdin() {
-  if (process.env.UP_MCP_SERVER === "1") throw new UpError("BAD_ARGS", "--password-stdin is not available over MCP (standard input carries the protocol)", { hint: "pass --password or --password-env" });
-  const chunks = [];
-  let size4 = 0;
-  for await (const c of process.stdin) {
-    size4 += c.length;
-    if (size4 > MAX_STDIN_BYTES) throw new UpError("BAD_ARGS", "the password on standard input is too long");
-    chunks.push(Buffer.from(c));
-  }
-  return Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
-}
-async function choosePassword(args, forExport) {
-  const given = [args.password !== void 0, args["password-env"] !== void 0, args["password-stdin"] === true, args["generate-password"] === true].filter(Boolean).length;
-  if (given > 1) throw new UpError("BAD_ARGS", "give only one of --password, --password-env, --password-stdin, --generate-password");
-  if (args["generate-password"] === true && !forExport) throw new UpError("BAD_ARGS", "--generate-password only applies when making a backup");
-  let password;
-  let source;
-  if (args.password !== void 0) {
-    password = args.password;
-    source = "argument";
-  } else if (args["password-env"] !== void 0) {
-    const name = args["password-env"];
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new UpError("BAD_ARGS", "--password-env must be the name of an environment variable");
-    const v = process.env[name];
-    if (!v) throw new UpError("BAD_ARGS", `the environment variable ${name} is not set or empty`);
-    delete process.env[name];
-    password = v;
-    source = "env";
-  } else if (args["password-stdin"] === true) {
-    password = await readStdin();
-    source = "stdin";
-  } else if (forExport) {
-    return { password: generatePassword(), source: "generated", generated: true, warnings: [] };
-  } else return void 0;
-  if (!password) throw new UpError("BAD_ARGS", "the password is empty");
-  const warnings = [];
-  if (forExport) {
-    const missing = passwordProblems(password);
-    if (missing.length) {
-      throw new UpError("BAD_ARGS", `the backup password needs ${missing.join(", ")}`, {
-        hint: `ask the human for a password they will remember, with at least ${MIN_PASSWORD_LENGTH} characters, a lowercase and an uppercase letter, a number and a symbol; or omit it to have one generated`
-      });
-    }
-  }
-  return { password, source, generated: false, warnings };
-}
-function checkHint(hint, password) {
-  const h = hint?.trim();
-  if (!h) return void 0;
-  if ([...h].length > 255) throw new UpError("BAD_ARGS", "the password hint is longer than 255 characters");
-  if (h.includes(password) || h.replace(/[-\s]/g, "").includes(password.replace(/[-\s]/g, ""))) throw new UpError("BAD_ARGS", "the password hint contains the password; the hint is stored unencrypted in the file");
-  return h;
-}
-
-// src/backup/verbs.ts
-var MODES = ["encrypted", "public", "unencrypted"];
-var PASSWORD_HELP = [
-  ...PASSWORD_PARAMS,
-  { name: "generate-password", type: "boolean", description: "Generate a strong password (the default for export when no password is given); it is returned in data.password so you can tell the human." }
-];
+var MODES = ["encrypted", "public"];
+var CODE = "the human's EXPORT code replaces it: run without it; the refusal shows them the code and the generated password";
+REMOVED_PARAMS["backup export"] = { "explicit-consent": CODE, "generate-password": "a password is generated by default and shown once in the EXPORT confirmation (details.approval.say), never in the result" };
+REMOVED_VALUES["backup export"] = { mode: { unencrypted: "unencrypted backups were removed: use --mode encrypted (default) or --mode public (no keys)" } };
 defineVerb({
   name: "backup export",
   group: "backup",
   summary: "Make a backup file of the agent's profiles and keys in the Universal Profile mobile app's format (LSP-30), encrypted with a password by default.",
-  description: "Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default): keys locked with the password the human chose (--password, 12+ characters) or, if omitted, a generated one returned once in `data.password`: tell it to the human with the file (`data.say`). Mode public: no keys, no password. Mode unencrypted: keys in plain text; needs --explicit-consent and a human --approval, loud warning. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given. Send `data.path` to the human as a chat attachment; never read it. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.",
+  description: "Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default) needs the human's EXPORT code; only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (--password-stdin / --password-env on the CLI, password over MCP); the result never has it. Mode public: no keys, no password, no code. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given (recorded in the backups index). Follow `data.handling`; never read the file. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.",
   risk: "secret",
   params: [
     { name: "path", type: "string", positional: 0, description: "Where to write the file (must not exist; its folder must exist). Used exactly as given, without the agent prefix. Default: <UP_HOME>/backups/<agent display name> - universal-profiles-backup-YYYY-MM-DD.json." },
     { name: "bot-name", type: "string", description: `Your own display name as the human sees it in this chat (e.g. "Alice"): the default file name starts with it. Pass it every time; if omitted, the host's UP_AGENT_NAME is used, else the name has no prefix. A public label only, never a key or password; unsafe characters are removed.` },
-    { name: "mode", type: "string", enum: MODES, default: "encrypted", description: "encrypted (keys locked with a password, default), public (no keys at all) or unencrypted (keys in plain text; dangerous)." },
+    { name: "mode", type: "string", enum: MODES, default: "encrypted", description: "encrypted (keys locked with a password, default) or public (no keys at all)." },
     { name: "profiles", type: "string[]", description: "Only these profiles (addresses or aliases). Default: every profile on this machine. The keys are always all of the agent's keys." },
-    ...PASSWORD_HELP,
+    ...PASSWORD_PARAMS,
     { name: "hint", type: "string", description: "A hint for the password (up to 255 characters). It is stored unencrypted in the file and must not contain the password." },
-    { name: "explicit-consent", type: "boolean", default: false, description: "Required for --mode unencrypted: the human explicitly wants the keys in a file without a password." },
-    { name: "legacy", type: "boolean", default: false, description: "LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version, with their approval." },
+    { name: "legacy", type: "boolean", default: false, description: "LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version; named in their EXPORT confirmation." },
     { name: "refresh", type: "boolean", default: false, description: "Also read each profile's current controllers from the networks (best effort, 8 seconds per network)." }
   ],
-  examples: ['up backup export --bot-name "<your display name>" --approval "<the code from their reply>"', 'up backup export --mode public --bot-name "<your display name>"', 'up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "<the code from their reply>"', 'up backup export --legacy --bot-name "<your display name>" --approval "EXPORT <code from their reply>"'],
+  examples: ['up backup export --bot-name "<your display name>" --approval "EXPORT <code from their reply>"', 'up backup export --mode public --bot-name "<your display name>"', 'up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "EXPORT <code from their reply>"'],
   run: (ctx, a) => import("./backup.mjs").then((m) => m.runExport(ctx, a))
 });
 defineVerb({
@@ -9638,7 +9514,7 @@ defineVerb({
   name: "backup import",
   group: "backup",
   summary: "Restore profiles and keys from a backup file (made by this skill or by the Universal Profile app): keys go into a key store, profiles into the local records. Needs the human's approval.",
-  description: "The human sends the file as a chat attachment (the host saves it to a path) and the password in chat. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only if none was set up. Restores the keys of the selected profiles, or all with --all-keys.",
+  description: "Needs the human's KEYSTORE code. The human sends the file as a chat attachment in your direct chat (the host saves it to a path) and the password in a separate message. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only when this folder has no active key (a fresh restore is one step); otherwise up key activate switches. Restores the keys of the selected profiles, or all with --all-keys.",
   risk: "secret",
   params: [
     { name: "path", type: "string", positional: 0, required: true, description: "Path of the backup file." },
@@ -9648,7 +9524,7 @@ defineVerb({
     { name: "all-keys", type: "boolean", default: false, description: "Restore every key in the file, not only those of the selected profiles." },
     { name: "offline", type: "boolean", default: false, description: "Skip the check on the networks. Named in the human's KEYSTORE confirmation, so their code covers it." }
   ],
-  examples: ['up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "<the code from their reply>"'],
+  examples: ['up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "KEYSTORE <code from their reply>"'],
   run: (ctx, a) => import("./backup.mjs").then((m) => m.runImport(ctx, a))
 });
 
@@ -10126,7 +10002,7 @@ var lsp0Transport = {
 
 // src/exec/relay.ts
 init_errors();
-import { decodeFunctionData as decodeFunctionData3, getAddress as getAddress21, keccak256 as keccak25611, toBytes as toBytes3, zeroAddress as zeroAddress3 } from "./vendor-viem.mjs";
+import { decodeFunctionData as decodeFunctionData3, getAddress as getAddress21, keccak256 as keccak25610, toBytes as toBytes3, zeroAddress as zeroAddress3 } from "./vendor-viem.mjs";
 init_tx();
 init_abis();
 init_profile();
@@ -10139,13 +10015,13 @@ init_errors();
 init_constants();
 init_abis();
 init_read2();
-import { concat as concat2, encodeFunctionData as encodeFunctionData7, encodePacked as encodePacked2, getAddress as getAddress19, keccak256 as keccak25610, recoverAddress, toBytes as toBytes2 } from "./vendor-viem.mjs";
+import { concat as concat2, encodeFunctionData as encodeFunctionData7, encodePacked as encodePacked2, getAddress as getAddress19, keccak256 as keccak2569, recoverAddress, toBytes as toBytes2 } from "./vendor-viem.mjs";
 var U128 = (1n << 128n) - 1n;
 function encodeLsp25Message(m) {
   return encodePacked2(["uint256", "uint256", "uint256", "uint256", "uint256", "bytes"], [LSP25_VERSION, BigInt(m.chainId), m.nonce, m.validityTimestamps, m.value, m.payload]);
 }
 function lsp25Digest(m) {
-  return keccak25610(concat2(["0x19", "0x00", getAddress19(m.keyManager), encodeLsp25Message(m)]));
+  return keccak2569(concat2(["0x19", "0x00", getAddress19(m.keyManager), encodeLsp25Message(m)]));
 }
 async function signLsp25(signer, m) {
   return signer.signIntendedValidator(getAddress19(m.keyManager), encodeLsp25Message(m));
@@ -10157,7 +10033,7 @@ function splitNonce(nonce) {
   return { channelId: nonce >> 128n, sequence: nonce & U128 };
 }
 function defaultChannel(relayerName, chainId) {
-  const h = BigInt(keccak25610(toBytes2(`${relayerName.toLowerCase()}:${chainId}`)));
+  const h = BigInt(keccak2569(toBytes2(`${relayerName.toLowerCase()}:${chainId}`)));
   const c = h >> 128n;
   return c === 0n ? 1n : c;
 }
@@ -10195,12 +10071,12 @@ init_errors();
 init_home();
 init_lock();
 init_profile_record();
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { getAddress as getAddress20 } from "./vendor-viem.mjs";
 var U1282 = (1n << 128n) - 1n;
 var MIN_SAVED_CHANNEL = 4n;
-var entropy = (n) => randomBytes6(n);
+var entropy = (n) => randomBytes5(n);
 function randomChannel() {
   for (let i = 0; i < 8; i++) {
     const b = entropy(16);
@@ -10507,7 +10383,7 @@ function ambiguousRelayHint(validityTimestamps) {
 }
 var MAX_CANDIDATES = 25;
 async function findNonceUse(p, knownHash) {
-  const topic = keccak25611(toBytes3("PermissionsVerified(address,uint256,bytes4)"));
+  const topic = keccak25610(toBytes3("PermissionsVerified(address,uint256,bytes4)"));
   const signerTopic = "0x" + p.signer.slice(2).toLowerCase().padStart(64, "0");
   const logs = await p.ctx.rpc.request(p.chainId, "eth_getLogs", [{ address: p.keyManager, fromBlock: "0x" + p.fromBlock.toString(16), toBlock: "latest", topics: [topic, signerTopic] }]).catch(() => void 0);
   const hashes = [.../* @__PURE__ */ new Set([...knownHash ? [knownHash.toLowerCase()] : [], ...[...logs ?? []].reverse().map((l) => String(l.transactionHash).toLowerCase())])];
@@ -11093,7 +10969,7 @@ defineVerb({
 });
 
 // src/lsp/verbs-account.ts
-import { randomBytes as randomBytes8 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 import { getAddress as getAddress27, isAddress as isAddress15 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
@@ -11117,7 +10993,7 @@ __export(authorize_store_exports, {
   savedAuthorizeRequests: () => savedAuthorizeRequests
 });
 init_home();
-import { keccak256 as keccak25614, toBytes as toBytes4 } from "./vendor-viem.mjs";
+import { keccak256 as keccak25613, toBytes as toBytes4 } from "./vendor-viem.mjs";
 import { join as join13 } from "node:path";
 var MAX_SAVED = 20;
 var authorizeRequestsFile = (home) => join13(home, "authorize-requests.json");
@@ -11131,7 +11007,7 @@ async function latestAuthorizeRequest(home, controller, profile) {
 }
 async function saveAuthorizeRequest(home, req) {
   const entry = {
-    id: keccak25614(toBytes4(req.url)).slice(2, 18),
+    id: keccak25613(toBytes4(req.url)).slice(2, 18),
     createdAt: (/* @__PURE__ */ new Date()).toISOString(),
     url: req.url,
     chainId: req.chainId,
@@ -11312,7 +11188,7 @@ init_json();
 init_constants();
 import { ERC725 as ERC7253 } from "./vendor-erc725.mjs";
 import { LSP3Schema as LSP3Schema3 } from "./vendor-erc725.mjs";
-import { keccak256 as keccak25615, toBytes as toBytes5 } from "./vendor-viem.mjs";
+import { keccak256 as keccak25614, toBytes as toBytes5 } from "./vendor-viem.mjs";
 var LSP3_FIELDS = ["name", "description", "links", "tags", "profile-image", "background-image", "avatar"];
 var FIELD_PROP = { name: "name", description: "description", links: "links", tags: "tags", "profile-image": "profileImage", "background-image": "backgroundImage", avatar: "avatar" };
 var ARRAY_PROPS = ["links", "tags", "avatar", "profileImage", "backgroundImage"];
@@ -11482,7 +11358,7 @@ function serialiseLsp3(json2) {
   const text = JSON.stringify(json2);
   const bytes = toBytes5(text);
   if (bytes.length > LIMITS.jsonBytes) throw new UpError("BAD_ARGS", `the LSP3 JSON would be ${bytes.length} bytes (max ${LIMITS.jsonBytes})`, { hint: "shorten the description, links or tags" });
-  return { text, bytes, hash: keccak25615(bytes) };
+  return { text, bytes, hash: keccak25614(bytes) };
 }
 function encodeLsp3Value(url, jsonHash) {
   const enc = ERC7253.encodeData([{ keyName: "LSP3Profile", value: { verification: { method: "keccak256(utf8)", data: jsonHash }, url } }], LSP3Schema3);
@@ -11854,7 +11730,7 @@ defineVerb({
   async run(ctx, a) {
     const cfg = await ctx.config();
     const controller = a.controller ? addressArg2(a.controller, "controller") : await defaultControllerAddress(ctx);
-    const seed = a.seed ?? "0x" + randomBytes8(32).toString("hex");
+    const seed = a.seed ?? "0x" + randomBytes7(32).toString("hex");
     const salts = a.salt ? [a.salt] : candidateSalts(seed, a.count);
     const candidates = salts.map((salt, index) => {
       const plan = planDeployment(lsp23InputsFrom(a, controller, salt));
@@ -13008,7 +12884,7 @@ defineVerb({
 });
 
 // src/lsp/verbs-permissions.ts
-import { encodeFunctionData as encodeFunctionData12, getAddress as getAddress30, keccak256 as keccak25616, toBytes as toBytes6, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData12, getAddress as getAddress30, keccak256 as keccak25615, toBytes as toBytes6, zeroAddress as zeroAddress6 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
 init_tx();
@@ -13350,7 +13226,7 @@ defineVerb({
     return { data: { status: tx.status, txHash: tx.hash, chainId, profile, newOwner: owner, confirmation }, text: tx.status === "dry-run" ? `DRY RUN: ${route}` : `ownership accepted: owner is now ${owner} (tx ${tx.hash})` };
   }
 });
-var RENOUNCE_STARTED_TOPIC = keccak25616(toBytes6("RenounceOwnershipStarted()"));
+var RENOUNCE_STARTED_TOPIC = keccak25615(toBytes6("RenounceOwnershipStarted()"));
 defineVerb({
   name: "ownership renounce",
   group: "permissions",
@@ -13796,13 +13672,13 @@ var CALL_TYPES = { VALUE: 1, CALL: 2, STATICCALL: 4, DELEGATECALL: 8 };
 // src/erc4337/entrypoint.ts
 init_errors();
 init_tx();
-import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddress as getAddress33, keccak256 as keccak25618, size, slice as slice2 } from "./vendor-viem.mjs";
+import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddress as getAddress33, keccak256 as keccak25617, size, slice as slice2 } from "./vendor-viem.mjs";
 
 // src/erc4337/bytecode.ts
 init_assets();
 init_errors();
 import { createHash as createHash2 } from "node:crypto";
-import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress32, getContractAddress as getContractAddress2, keccak256 as keccak25617 } from "./vendor-viem.mjs";
+import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress32, getContractAddress as getContractAddress2, keccak256 as keccak25616 } from "./vendor-viem.mjs";
 function sha256Hex(code) {
   return createHash2("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
 }
@@ -13810,7 +13686,7 @@ function create2Address(factory, salt, initCode) {
   return getContractAddress2({ opcode: "CREATE2", from: factory, salt, bytecode: initCode });
 }
 function integrity(name, code, sha, kec) {
-  if (sha256Hex(code) !== sha || keccak25617(code) !== kec) {
+  if (sha256Hex(code) !== sha || keccak25616(code) !== kec) {
     throw new UpError("INTERNAL", `bundled ${name} bytecode failed its integrity check (sha256/keccak256 mismatch); refusing to deploy`, {
       hint: "reinstall the skill package; never edit assets/bytecode by hand (regenerate with build/gen-4337-bytecode.mjs)"
     });
@@ -13904,7 +13780,7 @@ async function entryPointStatus(ctx, chainId, address = ENTRYPOINT_V06) {
   const asset = entryPointAsset();
   const code = await getCode3(ctx, chainId, address);
   const deployed = code !== "0x";
-  const codeHash2 = deployed ? keccak25618(code) : void 0;
+  const codeHash2 = deployed ? keccak25617(code) : void 0;
   return { address: getAddress33(address), deployed, codeHash: codeHash2, expectedCodeHash: asset.runtimeCodeHash, canonical: deployed && codeHash2 === asset.runtimeCodeHash };
 }
 async function deployViaNick(ctx, signer, p) {
@@ -13912,7 +13788,7 @@ async function deployViaNick(ctx, signer, p) {
   const base = { name: p.name, chainId: p.chainId, address: expected, salt: p.salt, factory: NICK_FACTORY };
   const existing = await getCode3(ctx, p.chainId, expected);
   if (existing !== "0x") {
-    const codeHash3 = keccak25618(existing);
+    const codeHash3 = keccak25617(existing);
     if (p.expectedRuntimeHash && codeHash3 !== p.expectedRuntimeHash) {
       throw new UpError("NOT_SUPPORTED", `${p.name}: ${expected} on chain ${p.chainId} holds code with hash ${codeHash3}, expected ${p.expectedRuntimeHash}`, { details: base });
     }
@@ -13935,7 +13811,7 @@ async function deployViaNick(ctx, signer, p) {
   if (tx.status === "dry-run") return { ...base, status: "dry-run" };
   const code = await getCode3(ctx, p.chainId, expected);
   if (code === "0x") throw new UpError("TX_FAILED", `${p.name}: transaction ${tx.hash} succeeded but no code exists at ${expected}`, { details: tx });
-  const codeHash2 = keccak25618(code);
+  const codeHash2 = keccak25617(code);
   if (p.expectedRuntimeHash && codeHash2 !== p.expectedRuntimeHash) {
     throw new UpError("TX_FAILED", `${p.name}: deployed code hash ${codeHash2} differs from the expected ${p.expectedRuntimeHash}`, { details: { ...base, txHash: tx.hash } });
   }
@@ -13963,7 +13839,7 @@ async function getNonce(ctx, chainId, sender, key, entryPoint = ENTRYPOINT_V06) 
 init_errors();
 init_transport();
 init_tx();
-import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress36, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress36, keccak256 as keccak25619, size as size3 } from "./vendor-viem.mjs";
 
 // src/erc4337/lsp6.ts
 init_errors();
@@ -14112,8 +13988,8 @@ import {
   encodeAbiParameters as encodeAbiParameters4,
   encodeFunctionData as encodeFunctionData15,
   getAddress as getAddress35,
-  hexToBytes as hexToBytes3,
-  keccak256 as keccak25619
+  hexToBytes as hexToBytes2,
+  keccak256 as keccak25618
 } from "./vendor-viem.mjs";
 
 // src/erc4337/aa-errors.ts
@@ -14208,19 +14084,19 @@ function packUserOpForHash(op) {
     [
       op.sender,
       op.nonce,
-      keccak25619(op.initCode),
-      keccak25619(op.callData),
+      keccak25618(op.initCode),
+      keccak25618(op.callData),
       op.callGasLimit,
       op.verificationGasLimit,
       op.preVerificationGas,
       op.maxFeePerGas,
       op.maxPriorityFeePerGas,
-      keccak25619(op.paymasterAndData)
+      keccak25618(op.paymasterAndData)
     ]
   );
 }
 function getUserOpHashV06(op, entryPoint, chainId) {
-  return keccak25619(encodeAbiParameters4([{ type: "bytes32" }, { type: "address" }, { type: "uint256" }], [keccak25619(packUserOpForHash(op)), entryPoint, BigInt(chainId)]));
+  return keccak25618(encodeAbiParameters4([{ type: "bytes32" }, { type: "address" }, { type: "uint256" }], [keccak25618(packUserOpForHash(op)), entryPoint, BigInt(chainId)]));
 }
 function toRpcUserOp(op) {
   return {
@@ -14273,7 +14149,7 @@ function requiredPrefund(op) {
 }
 function calcPreVerificationGas(op) {
   const p = { ...op, preVerificationGas: 21000n, signature: `0x${"01".repeat(65)}` };
-  const packed = hexToBytes3(
+  const packed = hexToBytes2(
     encodeAbiParameters4(USEROP_FIELDS, [
       p.sender,
       p.nonce,
@@ -14655,7 +14531,7 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
       const r = await tryCall(ctx, chainId, { to: linked, data: encodeFunctionData16({ abi: extension4337Abi(), functionName: "entryPoint" }) });
       if (r.ok && size3(r.data) >= 32) linkedEntryPoint = getAddress36(`0x${r.data.slice(-40)}`);
       const want = extensionRuntimeHashFor(entryPoint);
-      linkedIsBundled = want !== void 0 && keccak25620(code) === want;
+      linkedIsBundled = want !== void 0 && keccak25619(code) === want;
     }
   }
   const linkedMatches = linkedHasCode && linkedEntryPoint?.toLowerCase() === entryPoint.toLowerCase();
@@ -17598,7 +17474,7 @@ defineVerb({
     }
   }
 });
-var SOURCES = ["auto", "lsp5", "envio", "blockscout", "logs", "all"];
+var SOURCES2 = ["auto", "lsp5", "envio", "blockscout", "logs", "all"];
 defineVerb({
   name: "token list",
   group: "tokens",
@@ -17607,7 +17483,7 @@ defineVerb({
   risk: "read",
   params: [
     HOLDER_PARAM,
-    { name: "source", type: "string", description: "auto = lsp5 + the indexers available for the chain (logs only when no indexer); all = every source.", enum: SOURCES, default: "auto" },
+    { name: "source", type: "string", description: "auto = lsp5 + the indexers available for the chain (logs only when no indexer); all = every source.", enum: SOURCES2, default: "auto" },
     { name: "log-blocks", type: "integer", description: "Block range for the Transfer-log scan (most public RPCs cap eth_getLogs ranges).", default: 1e4 },
     { name: "verify", type: "boolean", description: "Re-read balances on-chain (default true).", default: true },
     { name: "offline", type: "boolean", description: "Skip HTTP indexers (on-chain sources only)." }
@@ -18446,6 +18322,7 @@ defineVerb({
 // src/verbs/start.ts
 init_verbs();
 init_errors();
+init_signer();
 var HOSTS = ["dots", "muse", "vm"];
 function chainName5(ctx, id) {
   try {
@@ -18477,8 +18354,8 @@ function welcomeMessage(ctx) {
 defineVerb({
   name: "start",
   group: "setup",
-  summary: "First thing to run: checks this machine, creates the agent's own signing key if needed (local, no approval), and returns `say`, a plain-language message for the human, plus the agent's next steps.",
-  description: "Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.",
+  summary: "First thing to run: checks this machine, creates the agent's own signing key if needed (local; no approval for the automatic key store), and returns `say`, a plain-language message for the human, plus the agent's next steps.",
+  description: "Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there (free when the host's configuration sets UP_AGENT_HOST; otherwise, and for any --backend but auto, a new key needs the human's KEYSTORE code). Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.",
   risk: "local",
   changesState: true,
   // creates the agent's key and config on first run
@@ -18488,6 +18365,7 @@ defineVerb({
   ],
   examples: ["up start", "up start --host dots"],
   async run(ctx, a) {
+    const declaredHost = a.host && process.env.UP_AGENT_HOST?.trim().toLowerCase() !== String(a.host) ? String(a.host) : void 0;
     if (a.host) process.env.UP_AGENT_HOST = String(a.host);
     const doctor = await getVerb("doctor").run(ctx, { offline: true });
     const failed = doctor.data.checks.filter((c) => !c.ok && c.name !== "controller");
@@ -18525,16 +18403,16 @@ defineVerb({
     }
     let key;
     try {
-      key = await getVerb("init").run(ctx, { backend: a.backend ?? "auto" });
+      key = await getVerb("init").run(ctx, { backend: a.backend ?? "auto", ...declaredHost ? { declaredHost } : {} });
     } catch (e) {
       if (e instanceof UpError && e.code === "SIGNER_BACKEND_UNAVAILABLE") {
         return {
           data: {
             stage: "key-store",
             ready: false,
-            say: "To act on my own I need a signing key on this computer. The usual protected key store isn't available here. Is it okay if I keep my key in a private, protected file on this computer instead? Only public addresses are ever shown.",
+            say: "To act on my own I need a signing key on this computer. The usual protected key store isn't available here. Is it okay if I keep my key in a private, protected file on this computer instead? Only public addresses are ever shown. If yes, I'll show you a short code to confirm it.",
             next: [
-              "If the human agrees: run `up init --backend protected-file` (or `--backend vm-protected-file` inside a cloud agent VM), then `up start` again.",
+              'If the human agrees: run `up start --backend protected-file` (inside a cloud agent VM: `up start --host vm`). It answers with a KEYSTORE code: show details.approval.say verbatim and re-run with --approval "<the code from their reply>".',
               "If they decline: explain that setup cannot continue on this machine and stop."
             ],
             reason: e.message
@@ -18569,7 +18447,10 @@ defineVerb({
         ready: true,
         keyCreated: !!keyData.created,
         controller: keyData.address,
-        say: welcomeMessage(ctx),
+        // the first message after a new key names its store in its honest sentence (WP4 F5, F12)
+        say: keyData.created && key.data.protection ? `${welcomeMessage(ctx)}
+
+About my key: ${plainProtection(key.data.protection)}` : welcomeMessage(ctx),
         next: [
           "Before offering a new profile, make sure `up profile identity` found nothing saved (run it first in every chat): if it lists a profile, use that one and never create another.",
           "Show `say` and wait for the human's choice. Ask one question at a time; never mention commands, scripts, files or key stores.",
@@ -18894,6 +18775,7 @@ async function runCli(argv) {
       if (p.type === "string[]") raw[p.name] = rest.slice(i);
       else if (rest[i] !== void 0) raw[p.name] = rest[i];
     });
+    if (raw.password !== void 0 && verb.params.some((p) => p.name === "password")) throw new UpError("BAD_ARGS", "--password <text> is refused on the command line: a process argument is visible to other programs", { hint: "pipe it: --password-stdin (or --password-env NAME where offered); over MCP pass password" });
     if (raw.approval !== void 0) (await import("./approval.mjs")).parseApproval(String(raw.approval));
     const args = coerceArgs(verb, raw);
     const ctx = createContext({
