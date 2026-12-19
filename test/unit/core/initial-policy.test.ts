@@ -30,7 +30,9 @@ describe("initial policy: only init in a brand-new state folder writes it", () =
     }
     await home.cleanup();
   });
-  const ctx = () => createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false } });
+  // `init --backend memory` is a store the agent picks: the human's KEYSTORE code (2.0.0, WP4 F5), issued and used
+  // through the real code path by the test context
+  const ctx = () => createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false, approval: "keep the key in the test store" } });
   const run = async (name: string, raw: Record<string, unknown> = {}): Promise<any> => getVerb(name)!.run(ctx(), coerceArgs(getVerb(name)!, raw));
   const file = () => paths.policy(home.dir);
 
@@ -49,6 +51,13 @@ describe("initial policy: only init in a brand-new state folder writes it", () =
     expect(readFileSync(file(), "utf8")).toBe(text);
   });
 
+  it("a refused KEYSTORE code (a store the agent picks) writes no policy.json and makes no key", async () => {
+    const refused = createTestContext({ home: home.dir, flags: { json: true, dryRun: false, yes: false } });
+    await expect(getVerb("init")!.run(refused, coerceArgs(getVerb("init")!, { backend: "memory" }))).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    expect(existsSync(file())).toBe(false);
+    expect(existsSync(paths.config(home.dir)) && JSON.parse(readFileSync(paths.config(home.dir), "utf8")).controller).toBeFalsy();
+  });
+
   it("an existing Look, Ask me, Budget or custom file is byte-identical after init", async () => {
     for (const level of ["look", "ask-me", "budget", "custom"]) {
       resetMemoryBackend();
@@ -56,7 +65,7 @@ describe("initial policy: only init in a brand-new state folder writes it", () =
       process.env.UP_HOME = h.dir;
       const text = JSON.stringify({ ...INITIAL_POLICY, level, maxTxPerDay: level === "look" || level === "ask-me" ? 0 : 7 }, null, 1) + "\n";
       writeFileSync(paths.policy(h.dir), text);
-      const r = await getVerb("init")!.run(createTestContext({ home: h.dir, flags: { json: true, dryRun: false, yes: false } }), coerceArgs(getVerb("init")!, { backend: "memory" }));
+      const r = await getVerb("init")!.run(createTestContext({ home: h.dir, flags: { json: true, dryRun: false, yes: false, approval: "keep the key in the test store" } }), coerceArgs(getVerb("init")!, { backend: "memory" }));
       expect((r.data as any).created).toBe(true);
       expect((r.data as any).policy).toBeUndefined();
       expect(readFileSync(paths.policy(h.dir), "utf8"), level).toBe(text);
