@@ -371,12 +371,12 @@ export async function runPolicySet(ctx: VerbContext, a: Record<string, any>): Pr
   const kind = loosens.length || suspended ? "LIMIT" : "action";
   const resulting = toJson(next) + "\n";
   // M3: the sentence names every limit that changes, in plain words with the old value (the digest binds the file's hash)
-  const x = await loadExplain();
-  const changes = x.limitChangesInWords(now.policy, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next)));
-  const changed = changes.length ? changes.slice(0, 6).join("; ") + (changes.length > 6 ? `; and ${changes.length - 6} more` : "") : "nothing that changes what I may do";
+  // (without the explain chunk the change still goes on: the sentence then says less, the confirmation holds the limits)
+  const changes = await loadExplain().then(async (x) => x.limitChangesInWords(now.policy, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next)))).catch(() => undefined);
+  const changed = !changes ? "the new limits are in the confirmation" : changes.length ? changes.slice(0, 6).join("; ") + (changes.length > 6 ? `; and ${changes.length - 6} more` : "") : "nothing that changes what I may do";
   await ctx.consent({
     verb: "policy set", risk: "admin", kind,
-    summary: { newPolicy: next, ...(loosens.length ? { loosens } : { onlyTightens: true }), ...(lifts && { liftsX402Suspension: lifts }), changes },
+    summary: { newPolicy: next, ...(loosens.length ? { loosens } : { onlyTightens: true }), ...(lifts && { liftsX402Suspension: lifts }), ...(changes && { changes }) },
     body: { resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256, liftsX402Suspension: !!suspended },
     describe: `${loosens.length ? "change my limits" : "lower my limits"}: ${changed}${lifts ? ". This also lets me pay for web content again; it was stopped because my key showed up in something I paid for, so only approve once that key has been replaced" : ""}`,
   });
@@ -412,12 +412,13 @@ export async function runPolicyPreset(ctx: VerbContext, a: Record<string, any>):
   const now = await current(ctx.home);
   const resulting = toJson(next) + "\n";
   // M3: the level, what it lets me do alone (with the amounts) and its worst case, in one plain sentence
-  const x = await loadExplain();
+  // (without the explain chunk: the level's name and worst case, as the confirmation holds them)
+  const describe = await loadExplain().then(async (x) => x.levelSentence(level, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next)))).catch(() => `switch to ${LEVEL_NAMES[level]}. Worst case if I make a mistake: ${WORST_CASE[level]}`);
   await ctx.consent({
     verb: "policy preset", risk: "admin", kind: "LEVEL",
     summary: { level, levelName: LEVEL_NAMES[level], worstCase: WORST_CASE[level], from: now.policy.level, newPolicy: next },
     body: { level, resultingPolicySha256: sha(resulting), currentPolicySha256: now.fileSha256 },
-    describe: x.levelSentence(level, next, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, next))),
+    describe,
   });
   if (ctx.flags.dryRun) return { data: { dryRun: true, level, worstCase: WORST_CASE[level], policy: next } };
   await savePolicy(ctx.home, next);
@@ -530,15 +531,19 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
   }
   // M7: the answer to "what may you do on your own?" as one ready paragraph; S5: on the human's own profile the
   // level's words are about what they allowed, not "this profile is mine"
-  const x = await loadExplain();
+  // (without the explain chunk the limits are still shown: the paragraph is then the plain level line)
+  const x = await loadExplain().catch(() => undefined);
   let role: "own" | "joined" | "unknown" = "unknown";
   try {
-    const word = await x.profileWord(ctx, await ctx.identity(a.profile));
+    const word = x ? await x.profileWord(ctx, await ctx.identity(a.profile)) : "the";
     role = word === "my" ? "own" : word === "your" ? "joined" : "unknown";
   } catch {}
   if (role === "joined" && policy.level === "own-account") flags.push("the level is Own account, but this profile belongs to the human: offer Ask me (or Budget when they give you money to spend) with up policy preset and their LEVEL code");
   const agentKey = (chain?.agentKey as { permissions?: string[] } | undefined)?.permissions;
-  const say = x.autonomySay(policy, today, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, policy)), role, agentKey?.length ? [x.permissionWords(agentKey)] : undefined);
+  let say = `Autonomy level: ${LEVEL_NAMES[policy.level]}. Worst case: ${WORST_CASE[policy.level]}`;
+  try {
+    if (x) say = x.autonomySay(policy, today, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, policy)), role, agentKey?.length ? [x.permissionWords(agentKey)] : undefined);
+  } catch {}
   const data = {
     say,
     profileRole: role,

@@ -152,10 +152,11 @@ export async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "
   // SKILL-11: without a code only a sign-in (EIP-4361) message allowed by policy.signing.siweDomains
   const notSignIn = kind === "message" ? await signMessageRule(ctx.home, message!, chainId) : undefined;
   // what the signature lets someone else do (who, how much, until when): shown as `explain` and in the code's sentence
-  const explain = await (await loadExplain()).explainSigning(ctx, {
+  // (a missing or broken explain chunk never stops a signature: the request then goes on without the explanation)
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
     ...(chainId !== undefined ? { chainId } : {}), ...(profile ? { profile } : {}), signer: signer.address, as,
-    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : (message as { raw: Hex }).raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td!.domain as Record<string, unknown>, primaryType: String(td!.primaryType), message: td!.message as Record<string, unknown> },
-  });
+    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : (message as { raw: Hex }).raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td!.domain as Record<string, unknown>, primaryType: String(td!.primaryType), message: td!.message as Record<string, unknown>, ...(td!.types ? { types: td!.types as Record<string, readonly { name: string; type: string }[]> } : {}) },
+  })).catch(() => undefined);
   await ctx.consent({
     ...(explain ? { explain } : {}),
     verb: `sign ${kind}`, risk: blind || valueMoving ? "admin" : "write", chainId, profile, signer: signer.address,

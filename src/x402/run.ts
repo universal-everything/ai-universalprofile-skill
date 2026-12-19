@@ -152,10 +152,11 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   // Above the limits the code is bound to the quote (price, recipient, account, chain, URL, budget state): the
   // preview (or the refused call) issues it; free text never pays (2.0.0).
   // what the payment signature lets the seller do (an ERC-3009 transfer authorisation): who, how much, until when
-  const explain = await (await loadExplain()).explainSigning(ctx, {
+  // (a missing or broken explain chunk never stops a payment: it then goes on without the explanation)
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
     chainId, profile, signer: signer.address, payFor: new URL(url).host,
     request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } },
-  });
+  })).catch(() => undefined);
   const consentFor = (summaryShown: Record<string, unknown>, auditSummary?: Record<string, unknown>) => ({
     verb: "x402 pay", risk: "write" as const, chainId, profile, signer: signer.address, summary: summaryShown, body: { quote }, outside, ...(explain ? { explain } : {}),
     describe: `pay ${usd(amount)} USDC from ${profile} to ${offer.payTo} for ${shown.text} on chain ${chainId}`,
