@@ -269,9 +269,10 @@ export function explainSignature(input: SignatureInput): Explanation {
       // any other structure: say that it cannot be read, and show its top-level fields without interpreting them
       severity = "danger";
       const fields = Object.keys(r.message).slice(0, 8).map((k) => safeLabel(k, 24)).filter(Boolean);
-      headline = `Sign "${safeLabel(r.primaryType, 40) ?? "typed data"}"${domainName ? ` for ${domainName}` : ""}`;
-      core = `${done ? "signed" : "sign"} structured data ("${safeLabel(r.primaryType, 40) ?? "unknown"}"${domainName ? ` for ${domainName}` : ""}) as ${as}`;
-      effects.push(`It is addressed to ${domainName ?? "an app that does not name itself"}${addr(r.domain.verifyingContract) ? ` (contract ${who(addr(r.domain.verifyingContract)!, L)})` : ""}${chain !== undefined ? ` on network ${chain === BigInt(L.chainId) ? L.chainName : chain}` : ""}.`);
+      // the app's name is the app's own word, like the type's name: both stand in quotes
+      headline = `Sign "${safeLabel(r.primaryType, 40) ?? "typed data"}"${domainName ? ` for "${domainName}"` : ""}`;
+      core = `${done ? "signed" : "sign"} structured data ("${safeLabel(r.primaryType, 40) ?? "unknown"}"${domainName ? ` for "${domainName}"` : ""}) as ${as}`;
+      effects.push(`It is addressed to ${domainName ? `"${domainName}"` : "an app that does not name itself"}${addr(r.domain.verifyingContract) ? ` (contract ${who(addr(r.domain.verifyingContract)!, L)})` : ""}${chain !== undefined ? ` on network ${chain === BigInt(L.chainId) ? L.chainName : chain}` : ""}.`);
       if (fields.length) effects.push(`Its parts are named: ${fields.join(", ")}.`);
       dangers.push({ id: "X-SIG1", tone: "danger", text: "I can't tell what this signature allows. Signed data like this can authorise orders, swaps or moving assets, without any transaction that you would see first." });
       if (grants) dangers.push({ id: "X-SIG6", tone: "caution", text: "It looks like a spending permission, but parts of it are missing or malformed." });

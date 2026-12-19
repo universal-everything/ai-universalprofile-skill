@@ -50,23 +50,100 @@ export function nativeAmount(wei: bigint | string, lookup: Pick<Lookup, "nativeS
 // ---------------------------------------------------------------------------
 
 const ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
-const KIND_WORD = "(?:LIMIT|LEVEL|CONFIG|KEYSTORE|EXPORT)";
+/** Characters nobody sees (zero-width, direction, tags, fillers, variation selectors): taken out, so they cannot split a code or a word. */
+const INVISIBLE = /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2065\u3164\ufe00-\ufe0f\uffa0\u{e0000}-\u{e01ef}]/gu;
+/** Control characters and line separators: a space. */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+
 /**
- * The shapes of a one-time code (core/approval.ts): "K7M-4QX", "LIMIT K7M-4QX", "LIMIT K7M4QX", "k7m-4qx". Only
- * the code alphabet counts (no 0, 1, I, L, O, U), so "EIP-712", "ERC-721" or "USD-EUR" are never taken for one, and
- * the names of standards ("ERC-725", "ERC-777") are left alone.
+ * How core/approval.ts parseApproval reads a code, repeated here because the two live in different chunks
+ * (test/unit/explain/review-d1-fix2.test.ts fails when they drift): an optional kind word in any case, then letters
+ * and digits of the code alphabet in groups split by spaces and hyphens, six in all, in any case.
  */
-const C = "[2-9A-HJKMNP-TV-Z]";
-const c = "[2-9A-HJKMNP-TV-Za-hjkmnp-tv-z]";
-const CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?(?!ERC-)${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)(?![Ee][Rr][Cc]-)${c}{3}-${c}{3}\\b`, "g");
+export const CODE_READING = { alphabet: "23456789ABCDEFGHJKMNPQRSTVWXYZ", length: 6, kinds: ["LIMIT", "LEVEL", "CONFIG", "KEYSTORE", "EXPORT"] } as const;
+const isKindWord = (g: string) => (CODE_READING.kinds as readonly string[]).includes(g.toUpperCase());
+/** parseApproval's own normaliser: no spaces or hyphens, upper case; then six characters of the alphabet. */
+const readsAsCode = (written: string) => {
+  const code = written.replace(/[\s-]+/g, "").toUpperCase();
+  return code.length === CODE_READING.length && [...code].every((ch) => CODE_READING.alphabet.includes(ch));
+};
+/** The names of standards whose letters and digits are all code characters ("ERC-725", "SHA-256", "erc725"); "EIP-712" or "LSP-7" hold others. */
+const STANDARD_NAME = /^(?:ERC|SHA|AES|RFC)[\s-]?\d{3}$/i;
 const CODE_REMOVED = "(code-like text removed)";
-const looksLikeCode = (s: string) => new RegExp(CODE_LIKE.source).test(s);
+
+/**
+ * Whether something parseApproval reads as a code is also shaped like one. Six code characters are very often
+ * ordinary text ("the red", "limit and the", "32-byte", "V2 that", "keystore pbkdf2"), and that stays:
+ *  - behind a kind word in capitals (LIMIT, as the skill writes it) everything counts; behind one in lower or mixed
+ *    case (an ordinary word: "limit", "config") every grouping counts, except plain words (letters only, not all
+ *    in capitals: "config re-read") and one word with its number ("keystore pbkdf2");
+ *  - without a kind word, only the ways a code is shown or typed count: two groups of three ("K7M-4QX", "k7m 4qx",
+ *    "K7M--4QX", "ERC-4QX") where a group mixes letters and digits, or which are joined by hyphens and hold a
+ *    digit or are all in capitals ("ABC-DEF", "abc-234"); and six characters in one piece that mix letters and
+ *    digits ("k7m4qx"), unless it is one word with its number ("sha256", "base64", "5ether").
+ */
+function codeShaped(groups: string[], seps: string[], kind: string | undefined): boolean {
+  const joined = groups.join("");
+  const hyphens = seps.length > 0 && seps.every((s) => s.includes("-"));
+  const capitals = !/[a-z]/.test(joined);
+  const wordWithNumber = groups.length === 1 && /^(?:[A-Za-z]+\d+|\d+[a-z]+)$/.test(joined);
+  if (kind !== undefined) return kind === kind.toUpperCase() || (/\d/.test(joined) ? !wordWithNumber : capitals);
+  const mixed = groups.some((g) => /[A-Za-z]/.test(g) && /\d/.test(g));
+  if (groups.length === 1) return mixed && !wordWithNumber;
+  if (groups.length !== 2 || groups[0].length !== 3) return false;
+  return mixed || (hyphens && (capitals || /\d/.test(joined)));
+}
+
+/** Where code-shaped text stands in a cleaned line (start and end offsets), a kind word in front included. */
+function codeSpans(t: string): [number, number][] {
+  const groups = [...t.matchAll(/[A-Za-z0-9]+/g)].map((m) => ({ text: m[0], start: m.index, end: m.index + m[0].length }));
+  const between = (i: number) => t.slice(groups[i].end, groups[i + 1].start);
+  /** The last of the groups from `i` on that parseApproval would read as one code (six code characters in all). */
+  const codeFrom = (i: number): number | undefined => {
+    let n = 0;
+    for (let j = i; j < groups.length; j++) {
+      if (j > i && !/^[\s-]+$/.test(between(j - 1))) return undefined;
+      n += groups[j].text.length;
+      if (n >= CODE_READING.length) return n === CODE_READING.length && readsAsCode(t.slice(groups[i].start, groups[j].end)) ? j : undefined;
+    }
+    return undefined;
+  };
+  const shaped = (i: number, j: number, kind?: string) => codeShaped(groups.slice(i, j + 1).map((g) => g.text), groups.slice(i, j).map((_g, k) => between(i + k)), kind);
+  const spans: [number, number][] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const kind = i + 1 < groups.length && isKindWord(groups[i].text) && /^[\s:]+$/.test(between(i)) ? groups[i].text : undefined;
+    const behind = kind === undefined ? undefined : codeFrom(i + 1);
+    if (behind !== undefined && shaped(i + 1, behind, kind)) {
+      spans.push([groups[i].start, groups[behind].end]);
+      i = behind;
+      continue;
+    }
+    const last = codeFrom(i);
+    if (last === undefined) continue;
+    // the name of a standard is skipped as a whole, so its number does not start a code with the next word ("AES-256-GCM")
+    const standard = STANDARD_NAME.test(t.slice(groups[i].start, groups[last].end));
+    if (!standard && !shaped(i, last)) continue;
+    if (!standard) spans.push([groups[i].start, groups[last].end]);
+    i = last;
+  }
+  return spans;
+}
+const looksLikeCode = (s: string) => codeSpans(s).length > 0;
+function removeCodes(t: string): string {
+  let out = "";
+  let at = 0;
+  for (const [start, end] of codeSpans(t)) {
+    out += t.slice(at, start) + CODE_REMOVED;
+    at = end;
+  }
+  return out + t.slice(at);
+}
 
 /** One line of plain text: no control, invisible or direction characters, no escape sequences, nothing code-shaped. */
 export function stripUnsafe(s: string, max = 400): string {
-  // a hostile string can be megabytes long: only its start is ever looked at
-  const t = String(s).slice(0, Math.max(max * 4, 2048)).replace(ESCAPES, " ").replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim().replace(CODE_LIKE, CODE_REMOVED);
+  // a hostile string can be megabytes long: only its start is ever looked at. Invisible characters are taken out
+  // (not turned into spaces) before anything is matched, so a code split by them is still found.
+  const t = removeCodes(String(s).slice(0, Math.max(max * 4, 2048)).replace(ESCAPES, " ").replace(INVISIBLE, "").replace(CONTROL, " ").replace(/\s+/g, " ").trim());
   return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t;
 }
 
@@ -78,7 +155,8 @@ export function untrusted(s: string | undefined, max = 200): string {
 /** Untrusted token text for a sentence: printable, short, never something that looks like an address, a URL or a code. */
 export function safeLabel(s: string | undefined, max = 24): string | undefined {
   if (!s) return undefined;
-  const t = s.replace(/[^\p{L}\p{N} ._+\-$€£¥]/gu, "").replace(/\s+/g, " ").trim().slice(0, max).trim();
+  // (some invisible fillers count as letters: they go first, so they cannot split a code)
+  const t = s.replace(INVISIBLE, "").replace(/[^\p{L}\p{N} ._+\-$€£¥]/gu, "").replace(/\s+/g, " ").trim().slice(0, max).trim();
   if (!t || /^0x[0-9a-fA-F]{6,}/.test(t) || /https?:|www\./i.test(s) || looksLikeCode(t)) return undefined;
   return t;
 }

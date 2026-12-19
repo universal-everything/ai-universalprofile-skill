@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 6319e606914c (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint fc78f5c7dfc6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s15, $s18, $s24, $s45 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -701,10 +701,10 @@ var KIND_WORDING = {
   EXPORT: "This makes a copy of my keys. Whoever has the file and its password controls my profile. Once made, this copy can't be taken back."
 };
 var short = (a) => /^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
+var plainText = (v) => typeof v === "string" && v.trim() ? v.trim().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").replace(/["“”„‟«»`´]/g, "'").slice(0, 300) : void 0;
 function describeAction(req) {
   const s = req.summary ?? {};
-  const str = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
-  const plain = (v) => str(v)?.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").slice(0, 300);
+  const plain = plainText;
   const what = plain(req.describe) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
   return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
@@ -716,7 +716,8 @@ async function sayFor(home, req, kind, reply, parts = {}) {
   } catch {
     const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
     const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
-    const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
+    const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter(Boolean);
+    const why = reasons.length ? ` (${reasons.join("; ")})` : "";
     return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
   }
 }

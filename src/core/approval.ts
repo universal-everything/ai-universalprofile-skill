@@ -347,6 +347,13 @@ export const KIND_WORDING: Readonly<Record<ApprovalKind, string>> = {
 };
 
 const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+/**
+ * Text of a request for the fallback sentence below, which has no cleaner of its own: control and invisible
+ * characters are dropped, quote marks and backticks become a plain apostrophe (the only backticks of the sentence
+ * are around the reply), and the text is cut.
+ */
+const plainText = (v: unknown): string | undefined =>
+  typeof v === "string" && v.trim() ? v.trim().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").replace(/["“”„‟«»`´]/g, "'").slice(0, 300) : undefined;
 
 /**
  * What is approved, as a phrase that completes "I'd like to …", from the request alone: the verb's own sentence, else
@@ -356,9 +363,7 @@ const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}�
  */
 export function describeAction(req: ConsentRequest): string {
   const s = req.summary ?? {};
-  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  // (this fallback has no cleaner of its own: control and invisible characters are dropped and the text is cut)
-  const plain = (v: unknown) => str(v)?.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").slice(0, 300);
+  const plain = plainText;
   const what = plain(req.describe) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
   return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
@@ -388,7 +393,8 @@ async function sayFor(home: string, req: ConsentRequest, kind: ApprovalKind, rep
   } catch {
     const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
     const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
-    const why = req.needsHuman || req.outside ? ` (${[req.needsHuman, req.outside].filter(Boolean).join("; ")})` : "";
+    const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter(Boolean);
+    const why = reasons.length ? ` (${reasons.join("; ")})` : "";
     return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
   }
 }

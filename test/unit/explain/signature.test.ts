@@ -111,7 +111,7 @@ describe("typed data that moves or grants tokens", () => {
 describe("typed data the skill cannot read", () => {
   it("is a danger: it says it cannot tell what the signature allows and shows only the names of its parts", () => {
     const e = typed("OrderComponents", { offerer: PROFILE, zone: SELLER, offer: [], consideration: [], salt: "1" }, { name: "Seaport", chainId: 8453, verifyingContract: SELLER });
-    expect(e).toMatchObject({ severity: "danger", headline: 'Sign "OrderComponents" for Seaport', confirmFirst: true, confirmReason: "I can't tell what this signature allows" });
+    expect(e).toMatchObject({ severity: "danger", headline: 'Sign "OrderComponents" for "Seaport"', confirmFirst: true, confirmReason: "I can't tell what this signature allows" });
     expect(e.dangers[0].text).toBe("I can't tell what this signature allows. Signed data like this can authorise orders, swaps or moving assets, without any transaction that you would see first.");
     expect(e.effects[1]).toBe("Its parts are named: offerer, zone, offer, consideration, salt.");
   });

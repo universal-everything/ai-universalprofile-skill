@@ -6,7 +6,7 @@
 // The sentence is never part of what a code is bound to: the digest (approval.ts digestOf) is unchanged.
 import type { ApprovalKind, ConsentRequest } from "../core/types.ts";
 import type { DelegationPolicy, Level } from "../core/policy.ts";
-import { approx, duration, formatUnits, joinAnd, plural, safeHost, safeLabel, shortAddress, stripUnsafe, tokenAmount, untrusted } from "./format.ts";
+import { approx, duration, formatUnits, joinAnd, plural, safeHost, safeLabel, shortAddress, tokenAmount, untrusted } from "./format.ts";
 import type { Explanation, Lookup, TokenFacts } from "./types.ts";
 
 /** Why the limits do not cover an action, as policy-eval.ts found it (structured, so it can be said in plain words). */
@@ -76,11 +76,40 @@ export function whyInWords(r: LimitReason, w: Words): string {
   }
 }
 
-/** A verb's own reason (`needsHuman`, `outside`) for a sentence: networks by name, no flags. The digest keeps the original. */
+const UNSHOWN_SITE = "a website whose name I can't show safely";
+const TYPED_DATA_REASON = ") can authorise actions off-chain: ";
+
+/**
+ * The signing verbs (lsp/sign-run.ts) put names from what is signed into their reason and description: a type's
+ * name, an app's name, a website's. Those sentences are bound to the code as they are, so the names are taken out
+ * of them here: a website's name is shown only as a plain host name, a type's name cleaned and in quotes, and an
+ * app's name not at all (the explanation of the signature names it). None of them can end the sentence or add one.
+ */
+function isolateNames(text: string): string {
+  // "<type>" typed data (<app>) can authorise actions off-chain: …
+  const typed = text.lastIndexOf(TYPED_DATA_REASON);
+  if (text.startsWith('"') && typed > 0) return `this structured data${text.slice(typed + 1)}`;
+  // sign "<type>" typed data (hash 0x…) as profile
+  const described = text.lastIndexOf('" typed data (hash 0x');
+  if (text.startsWith('sign "') && described > 0) return `sign "${safeLabel(text.slice(6, described), 40) ?? "unknown"}${text.slice(described)}`;
+  // a website's name, with the full stop, comma or semicolon that follows it in the sentence
+  const site = (name: string) => {
+    const end = /[;,.]*$/.exec(name)![0];
+    return `${safeHost(name.slice(0, name.length - end.length)) ?? UNSHOWN_SITE}${end}`;
+  };
+  return text
+    .replace(/^sign-in for (\S+)(?= which is not in policy\.signing\.siweDomains: )/, (_m, d: string) => `sign-in for ${site(d)}`)
+    .replace(/^the sign-in message's URI host \(([^]*)\) is not its domain (\S+)/, (_m, h: string, d: string) => `the sign-in message's URI host (${safeHost(h) ?? "one I can't show safely"}) is not its domain ${site(d)}`);
+}
+
+/**
+ * A verb's own reason (`needsHuman`, `outside`) for a sentence: networks by name, no flags. It can quote what the
+ * action carries, so it is cleaned and cut like any text from outside, and no quote mark or backtick of it reaches
+ * the sentence (the only backticks there are around the reply). The digest keeps the original.
+ */
 export function plainReason(text: string, w: Words): string {
   if (/removes the LAST controller/.test(text)) return "this removes the last controller that can change permissions or ownership: nobody could change controllers again, so nobody could ever repair or recover the profile's access";
-  // a reason can quote what the action carries (a typed-data name, a description, a file name): it is cleaned and cut
-  return stripUnsafe(text, 400)
+  return untrusted(isolateNames(String(text)), 400)
     .replace(/\bon chain (\d+)\b/g, (_m, id: string) => `on ${w.chain(id)}`)
     .replace(/\bchain (\d+)\b/g, (_m, id: string) => w.chain(id))
     .replace(/\s*\((?:drop it|use|run|pass)[^)]*\)/g, "")
