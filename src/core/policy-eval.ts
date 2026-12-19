@@ -93,8 +93,10 @@ const NEST_ABI = parseAbi([
   "function executeBatch(uint256[],address[],uint256[],bytes[])",
   "function execute(bytes)", // LSP6 Key Manager
   "function executeBatch(uint256[],bytes[])",
+  "function batchCalls(bytes[])", // LSP0 / LSP9 / LSP7 / LSP8: each payload is a call of the contract to itself
 ]);
 const NEST = Object.fromEntries(NEST_ABI.map((f) => [toFunctionSelector(f).toLowerCase(), f.inputs.length])) as Record<string, number>;
+const BATCH_CALLS = toFunctionSelector("function batchCalls(bytes[])").toLowerCase();
 const RELAY_SELECTORS = new Set(["function executeRelayCall(bytes,uint256,uint256,bytes)", "function executeRelayCallBatch(bytes[],uint256[],uint256[],uint256[],bytes[])"].map((s) => toFunctionSelector(s).toLowerCase()));
 
 /** The calls one call makes on: undefined when it nests nothing, else its inner calls or why they cannot be checked. */
@@ -109,11 +111,14 @@ function innerCalls(c: ConsentCall): { calls: ConsentCall[] } | { reason: string
     return { reason: `function ${sel} looks like execute but its calls could not be decoded` };
   }
   const a = d.args as unknown as any[];
-  if (a.length === 4 && !Array.isArray(a[0])) return { calls: [{ operation: Number(a[0]), to: a[1], value: BigInt(a[2]), data: a[3] }] };
+  // a DELEGATECALL runs foreign code in the caller's storage: nothing after it can be checked (fail closed)
+  const checkedOps = (calls: ConsentCall[]) => (calls.some((x) => x.operation === 4) ? { reason: "a nested DELEGATECALL is not checked on its own" } : { calls });
+  if (sel === BATCH_CALLS) return { calls: (a[0] as Hex[]).map((data) => ({ to: c.to, value: 0n, data })) };
+  if (a.length === 4 && !Array.isArray(a[0])) return checkedOps([{ operation: Number(a[0]), to: a[1], value: BigInt(a[2]), data: a[3] }]);
   if (a.length === 4) {
     const [ops, tos, values, datas] = a as [bigint[], Hex[], bigint[], Hex[]];
     if (ops.length !== tos.length || tos.length !== values.length || values.length !== datas.length) return { reason: "executeBatch with lists of different lengths" };
-    return { calls: ops.map((op, i) => ({ operation: Number(op), to: tos[i] as any, value: BigInt(values[i]), data: datas[i] })) };
+    return checkedOps(ops.map((op, i) => ({ operation: Number(op), to: tos[i] as any, value: BigInt(values[i]), data: datas[i] })));
   }
   // a Key Manager's execute(bytes) / executeBatch(uint256[],bytes[]): each payload must itself be an ERC725X execute
   const payloads: Hex[] = a.length === 1 ? [a[0]] : a[1];
@@ -140,6 +145,20 @@ export function expandCalls(calls: ConsentCall[], depth = 0): { calls: ConsentCa
     if (r.reason) return { calls: out, reason: r.reason };
   }
   return { calls: out };
+}
+
+/**
+ * The native value a list of calls sends in one transaction: per call the larger of its own value and what its nested
+ * calls send (a pass-through through a vault counts once; nested calls that send more than they receive count in full).
+ */
+function nativeOf(calls: ConsentCall[], depth = 0): bigint {
+  let total = 0n;
+  for (const c of calls) {
+    const inner = depth < MAX_NESTING ? innerCalls(c) : undefined;
+    const nested = inner && "calls" in inner ? nativeOf(inner.calls, depth + 1) : 0n;
+    total += c.value > nested ? c.value : nested;
+  }
+  return total;
 }
 
 // ---------------------------------------------------------------------------
@@ -214,8 +233,15 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
     const v = policyAllows(policy, { ...req, calls: undefined, outside: undefined, target: c.to, selector: selectorOf(c.data), value: c.value });
     if (!v.ok) why(`call to ${c.to}: ${v.reason}`);
   }
-  // native value: the calls when there are any (top-level and nested), else the request's own value
-  usage.native = req.calls?.length ? expanded.calls.reduce((t, c) => t + c.value, 0n) : (req.value ?? 0n);
+  // native value of the whole transaction: the larger of the request's own value and what its calls send (nested ones
+  // included), so a value moved only by nested calls or only by the request (an EntryPoint withdrawal) is counted and
+  // checked against the per-transaction cap as one amount
+  const callsNative = nativeOf(req.calls ?? []);
+  usage.native = (req.value ?? 0n) > callsNative ? (req.value ?? 0n) : callsNative;
+  if (usage.native > 0n) {
+    const cap = perChain(policy.maxValuePerTx, req.chainId ?? "*");
+    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`);
+  }
   const chainId = req.chainId;
   // the selector rules (amounts, value-moving functions) for writes and admin actions alike (1.x checked value-moving
   // selectors for every risk class); the RPC probe of unknown functions on token contracts for writes only
@@ -225,8 +251,9 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
     const checked = req.calls?.length ? expanded.calls : req.target && req.selector ? [{ to: req.target, value: req.value ?? 0n, data: req.selector }] : [];
     for (const c of checked) {
       const sel = selectorOf(c.data);
-      // an execute/executeBatch only carries the calls checked on their own (expandCalls)
-      if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel) || sel in NEST) continue;
+      // an execute/executeBatch only carries the calls checked on their own (expandCalls); a contract's own batchCalls
+      // is checked as well (on a token without an "unlimited" budget it needs a code, like any other wrapper)
+      if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel) || (sel in NEST && sel !== BATCH_CALLS)) continue;
       const rule = RULE_BY_SELECTOR.get(sel);
       const budget = budgetFor(policy, chainId, c.to);
       // "unlimited" without a per-transaction amount: any call to that token passes (1.x allowTokenMoves)
@@ -246,11 +273,18 @@ async function analyse(ctx: VerbContext, policy: DelegationPolicy, req: ConsentR
         if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`);
         else if (!a) why(unknown!);
         else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`);
-        else if (budget.perTx !== undefined && BigInt(a.amount) > BigInt(budget.perTx)) why(`token ${c.to}: ${a.amount} is above its per-transaction budget (${budget.perTx})`);
+        else if (budget.perTx !== undefined && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`);
         else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`);
         continue;
       }
       if (delegated(policy, chainId, c.to)) continue;
+      // a token the human named in tokenBudgets with a finite limit: a call whose amount cannot be counted needs a code
+      // (no RPC probe needed: the human said it is a token)
+      const named = [`*:${c.to.toLowerCase()}`, `${chainId}:${c.to.toLowerCase()}`];
+      if (budget && Object.keys(policy.tokenBudgets).some((k) => named.includes(k.toLowerCase()))) {
+        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`);
+        continue;
+      }
       if (VALUE_MOVING_SELECTORS.has(sel)) {
         why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
         continue;

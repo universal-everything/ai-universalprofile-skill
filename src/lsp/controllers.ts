@@ -229,6 +229,7 @@ export function recommend(controller: Address, profile: Address | undefined, opt
     ...(entries.length ? entries.map((e) => `  - ${describeAllowedCall(e)}`) : ["  - none"]),
     "Allowed data keys:",
     ...(keys.length ? keys.map((k) => `  - ${k}`) : ["  - none (the agent cannot write profile data)"]),
+    ...preset.notes,
     "Enter these in the relayer dashboard or your wallet/extension (Universal Profile → controllers → add controller). Afterwards the agent verifies on-chain.",
   ];
   return {

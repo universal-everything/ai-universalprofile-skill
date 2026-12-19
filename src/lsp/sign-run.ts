@@ -100,6 +100,13 @@ export async function signFlow(ctx: VerbContext, a: Record<string, any>, kind: "
   }
   let chainId: number | undefined = domainChain ?? explicit;
   if (as === "profile") chainId = ctx.chainId(chainId); // validates the chain; falls back to the default chain
+  else if (chainId === undefined) {
+    // the controller key without --chain: the default chain's key signs (ctx.signer), so the sign-in rule and
+    // policy.chains check that chain; without a default chain the sign-in rule asks for a code (signMessageRule)
+    try {
+      chainId = ctx.chainId();
+    } catch {}
+  }
   const signer = await ctx.signer(chainId);
   let profile: Address | undefined;
   const warnings = td ? typedDataWarnings(td) : [];
@@ -223,9 +230,11 @@ export async function signMessageRule(home: string, message: string | { raw: Hex
   const domains = policy.signing.siweDomains.map((d) => d.toLowerCase());
   const need = "only well-formed sign-in (EIP-4361) messages for the domains in policy.signing.siweDomains are signed without the human's code";
   if (!siwe) return `this is not a sign-in (EIP-4361) message: ${need}`;
+  // fail closed without a signing chain (no --chain and no default chain): neither policy.chains nor the message's chain can be checked
+  if (chainId === undefined && !(domains.includes("*") && policy.chains.includes("*"))) return "no signing chain (pass --chain or set a default chain), so the sign-in message's chain and policy.chains cannot be checked";
   if (domains.includes("*")) return undefined;
   if (!domains.includes(siwe.domain)) return `sign-in for ${siwe.domain}, which is not in policy.signing.siweDomains: ${need}`;
-  if (chainId !== undefined && siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
+  if (siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
   let host = "";
   try {
     host = new URL(siwe.uri).host.toLowerCase();

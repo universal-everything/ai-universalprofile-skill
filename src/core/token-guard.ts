@@ -110,9 +110,13 @@ export async function isErc721(ctx: VerbContext, chainId: number, target: Addres
   return Boolean(r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n);
 }
 
-/** A token whose budget is "unlimited" (the 1.x allowTokenMoves/tokenTargets): any state-changing call to it passes the guard. */
+/**
+ * A token whose budget is "unlimited" without a per-transaction amount (the 1.x allowTokenMoves/tokenTargets): any
+ * state-changing call to it passes the guard. With any finite limit a call whose amount cannot be counted needs a code.
+ */
 export function delegated(policy: DelegationPolicy, chainId: number, target: Address): boolean {
-  return budgetFor(policy, chainId, target)?.perDay === "unlimited";
+  const b = budgetFor(policy, chainId, target);
+  return b?.perDay === "unlimited" && b.perTx === undefined;
 }
 
 /** Throws POLICY_DENIED if an autonomous (--yes) write would touch a token outside the delegation. */

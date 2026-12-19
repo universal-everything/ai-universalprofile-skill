@@ -1,6 +1,6 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 75bc0759bcfa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s11, $s14, $s17, $s18, $s19, $s22, $s23, $s24, $s25, $s28, $s29, $s30, $s31, $s36, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -14,9 +14,9 @@ const { controllerFor, localControllers } = $s36;
 const { qrMatrix, qrPng } = $s19;
 const { writeMedia } = $s18;
 const { blockiePng } = $s17;
-const { describeAllowedCall: describeAllowedCall2 } = $s22;
+const { describeAllowedCall: describeAllowedCall2, isWildcardAddress, normaliseAllowedCall: normaliseAllowedCall2 } = $s22;
 const { decodePermissions: decodePermissions2, explainPermissions, TOKEN_INTERFACE_IDS: TOKEN_INTERFACE_IDS2 } = $s28;
-const { ADMIN_PERMISSIONS } = $s25;
+const { ADMIN_PERMISSIONS, CALLTYPE: CALLTYPE2 } = $s25;
 const { readControllerPermissions, resolveKeyManager } = $s29;
 const { hasCode } = $s30;
 const { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } = $s24;
@@ -392,6 +392,11 @@ function humanAsks(req) {
   return asks;
 }
 var NOT_GRANTED = [...LINK_REFUSED_PERMISSIONS];
+var LEVEL_WORST_CASE = {
+  look: "Nothing can be moved or signed.",
+  social: "Unwanted follows or a changed profile picture.",
+  "ask-me": "Whatever the ticked contracts allow, if the agent goes around the skill."
+};
 function levelLink(a) {
   const level = a.level;
   if (level === void 0) return { capabilities: a.for, allowTargets: a["allow-targets"] };
@@ -406,8 +411,16 @@ function levelLink(a) {
   if (level === "social") return { capabilities: ["social", "profile"], allowTargets: [] };
   if (level !== "ask-me") throw new UpError2("BAD_ARGS", `unknown level "${level}" (look, social, ask-me, budget, own-account)`);
   const caps = a.for ?? [];
-  if (caps.includes("tokens") || caps.includes("nfts") || (a.elevated ?? []).some((e) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
-    throw new UpError2("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
+  const wide = (Array.isArray(a["allow-targets"]) ? a["allow-targets"] : []).some((t) => {
+    try {
+      const c = normaliseAllowedCall2(t);
+      return isWildcardAddress(c.address) && (c.callTypes & (CALLTYPE2.CALL | CALLTYPE2.VALUE)) !== 0;
+    } catch {
+      return false;
+    }
+  });
+  if (wide || caps.some((c) => /^(tokens|nfts)$/i.test(String(c).trim())) || (a.elevated ?? []).some((e) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
+    throw new UpError2("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts, a wildcard address with CALL or VALUE in --allow-targets) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
   }
   return { capabilities: caps, allowTargets: a["allow-targets"] };
 }
@@ -490,6 +503,7 @@ async function runAuthorizeLink(ctx, a) {
     data: releaseKeys({
       status: "link-ready",
       granted: false,
+      ...a.level !== void 0 && { level: a.level, worstCase: LEVEL_WORST_CASE[a.level] },
       url: req.url,
       link: req.url,
       chainId: req.chainId,
@@ -530,7 +544,8 @@ async function runAuthorizeLink(ctx, a) {
       req.url,
       `Requests: ${req.permissions.names.join(", ")}${req.elevated.length ? ` (elevated, unticked on the page: ${req.elevated.join(", ")})` : ""}`,
       ...req.allowedCalls.described.length ? ["Allowed calls:", ...req.allowedCalls.described.map((d) => `  - ${d}`)] : [],
-      ...req.allowedDataKeys.keys.length ? [`Allowed data keys: ${req.allowedDataKeys.keys.join(", ")}`] : []
+      ...req.allowedDataKeys.keys.length ? [`Allowed data keys: ${req.allowedDataKeys.keys.join(", ")}`] : [],
+      ...a.level !== void 0 ? [`Level ${a.level}. Worst case: ${LEVEL_WORST_CASE[a.level]}`] : []
     ].join("\n"),
     media,
     warnings: warnings.length ? warnings : void 0

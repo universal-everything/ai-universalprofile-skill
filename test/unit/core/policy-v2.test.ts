@@ -96,7 +96,10 @@ describe("policy v2: token budgets, nested calls, per-day amounts (policy-eval)"
     const home = tmp();
     const ctx = ctxFor(home);
     expect(await evaluatePolicy(ctx, policyFromFile({ ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [TOKEN] }), req([{ to: TOKEN, data: lsp7Transfer(10n ** 30n) }]))).toBeUndefined();
-    expect(await evaluatePolicy(ctx, policyFromFile({ ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [TOKEN] }), req([{ to: TOKEN, data: toFunctionSelector("function batchCalls(bytes[])") as Hex }]))).toBeUndefined();
+    const batchCalls = encodeFunctionData({ abi: parseAbi(["function batchCalls(bytes[])"]), args: [[lsp7Transfer(10n ** 30n), toFunctionSelector("function mint(address,uint256,bool,bytes)") as Hex]] });
+    expect(await evaluatePolicy(ctx, policyFromFile({ ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [TOKEN] }), req([{ to: TOKEN, data: batchCalls }]))).toBeUndefined();
+    // a batchCalls whose payloads cannot be decoded fails closed
+    expect(await evaluatePolicy(ctx, policyFromFile({ ...DEFAULT_POLICY, allowTokenMoves: true, tokenTargets: [TOKEN] }), req([{ to: TOKEN, data: toFunctionSelector("function batchCalls(bytes[])") as Hex }]))).toMatch(/could not be decoded/);
     expect(await evaluatePolicy(ctx, policyFromFile(DEFAULT_POLICY), req([{ to: TOKEN, data: lsp7Transfer(1n) }]))).toMatch(/no budget/);
     const p = v2({ tokenBudgets: { [`*:${TOKEN}`]: { perTx: "6", perDay: "10" } } });
     expect(await evaluatePolicy(ctx, p, req([{ to: TOKEN, data: lsp7Transfer(7n) }]))).toMatch(/per-transaction budget/);

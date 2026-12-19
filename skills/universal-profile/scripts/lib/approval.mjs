@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 75bc0759bcfa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -124,7 +124,8 @@ async function isErc721(ctx, chainId, target) {
   return Boolean(r && r.length >= 66 && BigInt(r.slice(0, 66)) === 1n);
 }
 function delegated(policy, chainId, target) {
-  return budgetFor(policy, chainId, target)?.perDay === "unlimited";
+  const b = budgetFor(policy, chainId, target);
+  return b?.perDay === "unlimited" && b.perTx === void 0;
 }
 async function guardTokenMoves(ctx, policy, req) {
   if (req.chainId === void 0) return;
@@ -202,9 +203,12 @@ var NEST_ABI = parseAbi2([
   "function executeBatch(uint256[],address[],uint256[],bytes[])",
   "function execute(bytes)",
   // LSP6 Key Manager
-  "function executeBatch(uint256[],bytes[])"
+  "function executeBatch(uint256[],bytes[])",
+  "function batchCalls(bytes[])"
+  // LSP0 / LSP9 / LSP7 / LSP8: each payload is a call of the contract to itself
 ]);
 var NEST = Object.fromEntries(NEST_ABI.map((f) => [toFunctionSelector2(f).toLowerCase(), f.inputs.length]));
+var BATCH_CALLS = toFunctionSelector2("function batchCalls(bytes[])").toLowerCase();
 var RELAY_SELECTORS = new Set(["function executeRelayCall(bytes,uint256,uint256,bytes)", "function executeRelayCallBatch(bytes[],uint256[],uint256[],uint256[],bytes[])"].map((s) => toFunctionSelector2(s).toLowerCase()));
 function innerCalls(c) {
   const sel = selectorOf(c.data);
@@ -217,11 +221,13 @@ function innerCalls(c) {
     return { reason: `function ${sel} looks like execute but its calls could not be decoded` };
   }
   const a = d.args;
-  if (a.length === 4 && !Array.isArray(a[0])) return { calls: [{ operation: Number(a[0]), to: a[1], value: BigInt(a[2]), data: a[3] }] };
+  const checkedOps = (calls) => calls.some((x) => x.operation === 4) ? { reason: "a nested DELEGATECALL is not checked on its own" } : { calls };
+  if (sel === BATCH_CALLS) return { calls: a[0].map((data) => ({ to: c.to, value: 0n, data })) };
+  if (a.length === 4 && !Array.isArray(a[0])) return checkedOps([{ operation: Number(a[0]), to: a[1], value: BigInt(a[2]), data: a[3] }]);
   if (a.length === 4) {
     const [ops, tos, values, datas] = a;
     if (ops.length !== tos.length || tos.length !== values.length || values.length !== datas.length) return { reason: "executeBatch with lists of different lengths" };
-    return { calls: ops.map((op, i) => ({ operation: Number(op), to: tos[i], value: BigInt(values[i]), data: datas[i] })) };
+    return checkedOps(ops.map((op, i) => ({ operation: Number(op), to: tos[i], value: BigInt(values[i]), data: datas[i] })));
   }
   const payloads = a.length === 1 ? [a[0]] : a[1];
   const out = [];
@@ -245,6 +251,15 @@ function expandCalls(calls, depth = 0) {
     if (r.reason) return { calls: out, reason: r.reason };
   }
   return { calls: out };
+}
+function nativeOf(calls, depth = 0) {
+  let total = 0n;
+  for (const c of calls) {
+    const inner = depth < MAX_NESTING ? innerCalls(c) : void 0;
+    const nested = inner && "calls" in inner ? nativeOf(inner.calls, depth + 1) : 0n;
+    total += c.value > nested ? c.value : nested;
+  }
+  return total;
 }
 var sum = (xs) => xs.reduce((t, x) => t + BigInt(x), 0n);
 var AMOUNT_RULES = [
@@ -300,14 +315,19 @@ async function analyse(ctx, policy, req) {
     const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c.to, selector: selectorOf(c.data), value: c.value });
     if (!v.ok) why(`call to ${c.to}: ${v.reason}`);
   }
-  usage.native = req.calls?.length ? expanded.calls.reduce((t, c) => t + c.value, 0n) : req.value ?? 0n;
+  const callsNative = nativeOf(req.calls ?? []);
+  usage.native = (req.value ?? 0n) > callsNative ? req.value ?? 0n : callsNative;
+  if (usage.native > 0n) {
+    const cap = perChain(policy.maxValuePerTx, req.chainId ?? "*");
+    if (usage.native > cap) why(`the transaction sends ${usage.native} wei in total, above policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}`);
+  }
   const chainId = req.chainId;
   if ((req.risk === "write" || req.risk === "admin") && chainId !== void 0) {
     const spend = await readSpend(ctx.home);
     const checked = req.calls?.length ? expanded.calls : req.target && req.selector ? [{ to: req.target, value: req.value ?? 0n, data: req.selector }] : [];
     for (const c of checked) {
       const sel = selectorOf(c.data);
-      if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel) || sel in NEST) continue;
+      if (sel === "0x" || TOKEN_SAFE_SELECTORS.has(sel) || sel in NEST && sel !== BATCH_CALLS) continue;
       const rule = RULE_BY_SELECTOR.get(sel);
       const budget = budgetFor2(policy, chainId, c.to);
       if (budget?.perDay === "unlimited" && budget.perTx === void 0) continue;
@@ -326,11 +346,16 @@ async function analyse(ctx, policy, req) {
         if (!budget) why(`token ${c.to}: function ${sel} moves assets or grants spending rights and policy.tokenBudgets has no budget for this token`);
         else if (!a) why(unknown);
         else if (a.grant && BigInt(a.amount) >= UNLIMITED_GRANT && budget.perDay !== "unlimited") why(`token ${c.to}: an unlimited approval or operator grant needs the human's code (its budget is not "unlimited")`);
-        else if (budget.perTx !== void 0 && BigInt(a.amount) > BigInt(budget.perTx)) why(`token ${c.to}: ${a.amount} is above its per-transaction budget (${budget.perTx})`);
+        else if (budget.perTx !== void 0 && total > BigInt(budget.perTx)) why(`token ${c.to}: ${total} in this transaction is above its per-transaction budget (${budget.perTx})`);
         else if (budget.perDay !== "unlimited" && BigInt(spend.tokens[key] ?? "0") + total > BigInt(budget.perDay)) why(`token ${c.to}: ${a.amount} would bring today's total to ${BigInt(spend.tokens[key] ?? "0") + total}, above its daily budget (${budget.perDay}) on chain ${chainId}`);
         continue;
       }
       if (delegated(policy, chainId, c.to)) continue;
+      const named = [`*:${c.to.toLowerCase()}`, `${chainId}:${c.to.toLowerCase()}`];
+      if (budget && Object.keys(policy.tokenBudgets).some((k) => named.includes(k.toLowerCase()))) {
+        why(`function ${sel} on token ${c.to} cannot be counted against its budget in policy.tokenBudgets (only an "unlimited" budget without perTx covers it)`);
+        continue;
+      }
       if (VALUE_MOVING_SELECTORS.has(sel)) {
         why(`function ${sel} on ${c.to} moves assets or grants spending rights that cannot be counted against a budget (only an "unlimited" token budget covers it)`);
         continue;

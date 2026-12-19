@@ -23,6 +23,7 @@ import { tryRead, getBalance, hasCode } from "../lsp/read.ts";
 import { readControllerPermissions, readControllers } from "../lsp/profile.ts";
 import { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } from "../lsp/constants.ts";
 import { getPreset, type Preset } from "../lsp/permissions.ts";
+import { isWildcardAddress, normaliseAllowedCall } from "../lsp/allowed.ts";
 import type { RecommendationOptions } from "../lsp/controllers.ts";
 import { controllerFor } from "../signer/select.ts";
 
@@ -36,7 +37,11 @@ export const LOOK_CEILINGS: DelegationPolicy = { ...INITIAL_POLICY, level: "look
 const UINT = /^(0|[1-9][0-9]{0,77})$/;
 const isObj = (v: unknown): v is Record<string, any> => typeof v === "object" && v !== null && !Array.isArray(v);
 const list = (v: unknown, item: (x: unknown) => boolean) => Array.isArray(v) && v.every(item);
-const amounts = (v: unknown, extra?: string) => isObj(v) && Object.values(v).every((x) => typeof x === "string" && (UINT.test(x) || x === extra));
+/** Map keys: a chain id or "*"; token budgets "<chainId|*>:<token address|*>". */
+const CHAIN_KEY = /^(\*|[1-9][0-9]{0,15})$/;
+const TOKEN_KEY = /^(\*|[1-9][0-9]{0,15}):(\*|0x[0-9a-fA-F]{40})$/;
+const units = (v: unknown) => typeof v === "string" && UINT.test(v);
+const amounts = (v: unknown) => isObj(v) && Object.entries(v).every(([k, x]) => CHAIN_KEY.test(k) && units(x));
 const nat = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 
 /** True when p is a well-formed version-2 policy (types and amounts; unknown fields are allowed and ignored). */
@@ -46,7 +51,7 @@ export function isPolicyV2(p: unknown): p is DelegationPolicy {
   return (
     list(p.chains, (c) => c === "*" || nat(c)) && list(p.targets, (t) => typeof t === "string") && list(p.selectors, (s) => typeof s === "string") &&
     amounts(p.maxValuePerTx) && amounts(p.maxValuePerDay) && nat(p.maxTxPerDay) && nat(p.maxRelayValiditySeconds) && typeof p.allowAdmin === "boolean" &&
-    isObj(p.tokenBudgets) && Object.values(p.tokenBudgets).every((b) => isObj(b) && (UINT.test(b.perDay) || b.perDay === "unlimited") && (b.perTx === undefined || UINT.test(b.perTx))) &&
+    isObj(p.tokenBudgets) && Object.entries(p.tokenBudgets).every(([k, b]) => TOKEN_KEY.test(k) && isObj(b) && (units(b.perDay) || b.perDay === "unlimited") && (b.perTx === undefined || units(b.perTx))) &&
     isObj(p.signing) && list(p.signing.siweDomains, (d) => typeof d === "string") && usdc(p.x402MonthlyUSDC) && usdc(p.x402MaxPerPaymentUSDC) &&
     (p.budget === undefined || (isObj(p.budget) && typeof p.budget.sourceProfile === "string" && (p.budget.chains === undefined || list(p.budget.chains, nat))))
   );
@@ -59,33 +64,44 @@ export function isPolicyV2(p: unknown): p is DelegationPolicy {
  * anything else → the Look ceilings.
  */
 export function policyFromFile(raw: unknown): DelegationPolicy {
+  if (isObj(raw) && raw.version === 2) {
+    const p = { ...INITIAL_POLICY, ...raw };
+    return isPolicyV2(p) ? p : LOOK_CEILINGS;
+  }
+  if (raw !== undefined && !(isObj(raw) && (raw.version === undefined || raw.version === 1))) return LOOK_CEILINGS;
+  return convertV1({ ...DEFAULT_POLICY, ...(raw as object) }) ?? LOOK_CEILINGS;
+}
+
+/**
+ * The 1.x conversion of plan 4.1; undefined for an invalid 1.x document (fail closed: the caller gives the Look
+ * ceilings or BAD_ARGS). allowTokenMoves must be a real boolean. Map keys and token targets that are not a chain id,
+ * an address or "*" never matched anything in 1.x and are left out.
+ */
+export function convertV1(v1: Record<string, any>): DelegationPolicy | undefined {
   try {
-    if (isObj(raw) && raw.version === 2) {
-      const p = { ...INITIAL_POLICY, ...raw };
-      return isPolicyV2(p) ? p : LOOK_CEILINGS;
-    }
-    if (raw !== undefined && !(isObj(raw) && (raw.version === undefined || raw.version === 1))) return LOOK_CEILINGS;
-    const v1 = { ...DEFAULT_POLICY, ...(raw as object) };
+    if (typeof v1.allowTokenMoves !== "boolean" || !list(v1.tokenTargets, (t) => typeof t === "string") || !isObj(v1.maxValuePerTx)) return undefined;
     const n = BigInt(v1.maxTxPerDay);
+    const perTx: Record<string, string> = Object.fromEntries(Object.entries(v1.maxValuePerTx).filter(([k]) => CHAIN_KEY.test(k)));
+    const targets = (v1.tokenTargets as string[]).filter((t) => t === "*" || /^0x[0-9a-fA-F]{40}$/.test(t));
     const p: DelegationPolicy = {
       version: 2,
       level: "custom",
       chains: v1.chains,
       targets: v1.targets,
       selectors: v1.selectors,
-      maxValuePerTx: v1.maxValuePerTx,
-      maxValuePerDay: Object.fromEntries(Object.entries(v1.maxValuePerTx).map(([k, v]) => [k, (BigInt(v) * n).toString()])),
+      maxValuePerTx: perTx,
+      maxValuePerDay: Object.fromEntries(Object.entries(perTx).map(([k, v]) => [k, (BigInt(v) * n).toString()])),
       maxTxPerDay: v1.maxTxPerDay,
-      tokenBudgets: v1.allowTokenMoves ? Object.fromEntries(v1.tokenTargets.map((t) => [t === "*" ? "*:*" : `*:${t.toLowerCase()}`, { perDay: "unlimited" }])) : {},
+      tokenBudgets: v1.allowTokenMoves ? Object.fromEntries(targets.map((t) => [t === "*" ? "*:*" : `*:${t.toLowerCase()}`, { perDay: "unlimited" }])) : {},
       signing: { siweDomains: ["*"] },
       maxRelayValiditySeconds: 3600,
       allowAdmin: v1.allowAdmin,
       ...(v1.x402MonthlyUSDC !== undefined && { x402MonthlyUSDC: v1.x402MonthlyUSDC }),
       ...(v1.x402MaxPerPaymentUSDC !== undefined && { x402MaxPerPaymentUSDC: v1.x402MaxPerPaymentUSDC }),
     };
-    return isPolicyV2(p) ? p : LOOK_CEILINGS;
+    return isPolicyV2(p) ? p : undefined;
   } catch {
-    return LOOK_CEILINGS;
+    return undefined;
   }
 }
 
@@ -173,6 +189,20 @@ export function presetPolicy(level: Level, o: PresetOptions = {}): DelegationPol
 export function levelPreset(level: string, opts: RecommendationOptions): Omit<Preset, "name"> & { name: string } {
   const P = PERMISSIONS;
   const reader = getPreset("agent-reader");
+  const ticked = [...(opts.allowedCalls ?? []), ...(opts.allowTargets ?? []).map((t) => ({ ...t, callTypes: t.callTypes ?? ["CALL", "VALUE"] }))];
+  if ((level === "look" || level === "social") && (ticked.length || opts.allowedDataKeys?.length)) throw bad(`level ${level} is a fixed preset: leave out --allowed-calls, --allow-targets and --allowed-keys (or use --level ask-me)`);
+  if (level === "ask-me") {
+    // no token-wide CALL: a wildcard address with CALL or VALUE is any contract or any recipient
+    const wide = ticked.some((t) => {
+      try {
+        const c = normaliseAllowedCall(t as any);
+        return isWildcardAddress(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0;
+      } catch {
+        return false; // recommend refuses it with its own message
+      }
+    });
+    if (wide) throw bad("level ask-me asks only for the contracts the human ticks: no wildcard address with CALL or VALUE", "list the exact contracts with --allow-targets");
+  }
   if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
   if (level === "social") {
     const follow = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e"].map((selector) => ({ callTypes: CALLTYPE.CALL, address: lsp26Registry().address, standard: "0xffffffff" as Hex, selector: selector as Hex }));
@@ -193,6 +223,21 @@ export function levelPreset(level: string, opts: RecommendationOptions): Omit<Pr
 // ---------------------------------------------------------------------------
 
 export const V2_FIELDS = new Set(["version", "level", "chains", "targets", "selectors", "maxValuePerTx", "maxValuePerDay", "maxTxPerDay", "tokenBudgets", "signing", "maxRelayValiditySeconds", "allowAdmin", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC", "budget"]);
+const V1_FIELDS = new Set(["version", "chains", "targets", "selectors", "maxValuePerTx", "maxTxPerDay", "allowAdmin", "allowTokenMoves", "tokenTargets", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]);
+const NESTED_FIELDS: Record<string, Set<string>> = { signing: new Set(["siweDomains"]), budget: new Set(["sourceProfile", "chains"]) };
+
+/**
+ * The fields of a policy set document the skill does not know, nested ones included (signing, budget, each token
+ * budget): each counts as loosening (plan WP2: "any unknown field or unclear case counts as loosening", so LIMIT).
+ * A 1.x document knows only the 1.x fields; the conversion ignores anything else.
+ */
+export function unknownFields(input: Record<string, any>, v1: boolean): string[] {
+  const out = Object.keys(input).filter((k) => !(v1 ? V1_FIELDS : V2_FIELDS).has(k));
+  if (v1) return out;
+  for (const [field, known] of Object.entries(NESTED_FIELDS)) if (isObj(input[field])) out.push(...Object.keys(input[field]).filter((k) => !known.has(k)).map((k) => `${field}.${k}`));
+  if (isObj(input.tokenBudgets)) for (const [key, b] of Object.entries(input.tokenBudgets)) if (isObj(b)) out.push(...Object.keys(b).filter((k) => k !== "perDay" && k !== "perTx").map((k) => `tokenBudgets["${key}"].${k}`));
+  return out;
+}
 const lc = (xs: (string | number)[]) => xs.map((x) => String(x).toLowerCase());
 const micro = (v: string | undefined) => {
   const [i, f = ""] = (v ?? "0").split(".");
@@ -224,8 +269,15 @@ export function looseningReasons(before: DelegationPolicy, after: DelegationPoli
   }
   for (const f of ["maxTxPerDay", "maxRelayValiditySeconds"] as const) if (after[f] > before[f]) out.push(`${f} rises from ${before[f]} to ${after[f]}`);
   for (const f of ["x402MaxPerPaymentUSDC", "x402MonthlyUSDC"] as const) if (micro(after[f]) > micro(before[f])) out.push(`${f} rises from ${before[f] ?? "0"} to ${after[f]}`);
-  for (const key of new Set([...Object.keys(before.tokenBudgets), ...Object.keys(after.tokenBudgets)].map((k) => k.toLowerCase()))) {
-    const [chain, token] = key.split(":");
+  // every chain × token pair either file names ("*" included): the effective budget of a pair can change through
+  // another key (removing "*:token" exposes a larger "chain:*"; a new "*:token" overrides a smaller "chain:*")
+  const keys = [...Object.keys(before.tokenBudgets), ...Object.keys(after.tokenBudgets)].map((k) => k.toLowerCase().split(":"));
+  const chainsOf = new Set(["*", ...keys.map((k) => k[0])]);
+  const tokensOf = new Set(["*", ...keys.map((k) => k[1])]);
+  const pairs = [...chainsOf].flatMap((c) => [...tokensOf].map((t) => [c, t] as const));
+  for (const [chain, token] of pairs) {
+    if (chain === undefined || token === undefined) continue;
+    const key = `${chain}:${token}`;
     const b = budgetFor(before, chain, token);
     const a = budgetFor(after, chain, token);
     if (!a) continue;
@@ -300,14 +352,15 @@ export async function runPolicySet(ctx: VerbContext, a: Record<string, any>): Pr
   // a 1.x document (allowTokenMoves / tokenTargets / version 1) is converted as a 1.x file would be; otherwise the given
   // fields replace the current ones and the rest stays as it is
   const v1 = input.version === 1 || "allowTokenMoves" in input || "tokenTargets" in input;
-  const next: DelegationPolicy = v1 ? { ...policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }), level: now.policy.level } : { ...now.policy, ...input, version: 2, level: now.policy.level };
-  if (v1 && !isPolicyV2(policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }))) throw bad("the 1.x policy document is not valid");
+  const converted = v1 ? convertV1({ ...DEFAULT_POLICY, ...input, version: 1 }) : undefined;
+  if (v1 && !converted) throw bad("the 1.x policy document is not valid", "allowTokenMoves is true or false, tokenTargets a list of token addresses or \"*\", amounts decimal wei strings, counts whole numbers");
+  const next: DelegationPolicy = converted ? { ...converted, level: now.policy.level } : { ...now.policy, ...input, version: 2, level: now.policy.level };
   for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
     const v = next[field];
     if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw bad(`${field} must be a non-negative decimal string with at most six fractional digits`);
   }
   if (!isPolicyV2(next)) throw bad("the resulting policy is not valid", "amounts are decimal wei strings, tokenBudgets {\"<chainId|*>:<token|*>\": {\"perDay\": \"<units>|unlimited\", \"perTx\"?: \"<units>\"}}, signing {\"siweDomains\": [...]}, counts are whole numbers");
-  const unknown = v1 ? Object.keys(input).filter((k) => !V2_FIELDS.has(k) && k !== "allowTokenMoves" && k !== "tokenTargets") : Object.keys(input).filter((k) => !V2_FIELDS.has(k));
+  const unknown = unknownFields(input, v1);
   const loosens = looseningReasons(now.policy, next, unknown);
   // A suspended x402 pay (the agent's key appeared in paid content) is lifted only here: every policy set then lifts
   // it, so it needs LIMIT even when it only tightens. The confirmation shows it; it holds no origin or nonce (audit log).
@@ -406,7 +459,15 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
     nativeSpent: used.native,
     tokensSpent: used.tokens,
   };
-  const presetDiff = policy.level === "custom" || policy.level === "budget" || policy.level === "own-account" ? [] : looseningReasons(presetPolicy(policy.level, policy.level === "social" ? { profiles: policy.targets.filter((t) => t !== "*" && isAddress(t)).map((t) => getAddress(t)) } : {}), policy);
+  // the Social baseline is the registry and the active profile only (as policy preset social writes it), so another
+  // contract added to policy.targets is flagged
+  let profiles: Address[] = [];
+  if (policy.level === "social") {
+    try {
+      profiles = [await ctx.profile(a.profile)];
+    } catch {}
+  }
+  const presetDiff = policy.level === "custom" || policy.level === "budget" || policy.level === "own-account" ? [] : looseningReasons(presetPolicy(policy.level, { profiles }), policy);
   const flags: string[] = [...limits.widest, ...presetDiff.map((d) => `ceilings wider than the ${LEVEL_NAMES[policy.level]} preset: ${d}`)];
   // on chain: the agent key's own permission and AllowedCalls (read from its permission key, not the controller list),
   // other admin controllers (from the controller list: index-only, SKILL-18), balances and allowances
@@ -425,10 +486,24 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
           const me = await readControllerPermissions(ctx, chainId, profile, signer.address);
           const value = me.permissions.value;
           chain.agentKey = { address: signer.address, permissions: me.permissions.names, allowedCalls: me.allowedCallsDescribed, allowedDataKeys: me.allowedDataKeys };
-          const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && !/^0x(ff){4}$/i.test(c.standard) && (c.callTypes & 2) !== 0) || (value & (PERMISSIONS.SUPER_CALL | PERMISSIONS.SUPER_TRANSFERVALUE)) !== 0n;
+          const P = PERMISSIONS;
+          // a wildcard address with CALL or VALUE (any standard, the wildcard standard 0xffffffff included: any contract)
+          const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0) || (value & (P.SUPER_CALL | P.SUPER_TRANSFERVALUE)) !== 0n;
           if (tokenWide && policy.level !== "own-account" && policy.level !== "budget") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId} (it can move every token in the profile if it goes around the skill): narrow it with a new link, up permissions authorize-link --level ask-me`);
           if ((value & ADMIN_PERMISSIONS) !== 0n && policy.level !== "own-account" && policy.level !== "custom") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key can change controllers or ownership on chain ${chainId}`);
-          if (policy.level === "look" && (value & PERMISSIONS.SIGN) !== 0n) flags.push("level Look but the agent's key has SIGN");
+          // what the key can do on chain beyond its level (Look: read only; Social: follows and the profile metadata)
+          const beyond = policy.level === "look" ? P.CALL | P.TRANSFERVALUE | P.SETDATA | P.DEPLOY | P.SUPER_SETDATA | P.SIGN
+            : policy.level === "social" ? P.TRANSFERVALUE | P.DEPLOY | P.SUPER_SETDATA | P.SIGN : 0n;
+          const extra = (Object.keys(P) as (keyof typeof P)[]).filter((n) => (beyond & P[n] & value) !== 0n);
+          if (extra.length) flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has ${extra.join(", ")} on chain ${chainId}`);
+          if (policy.level === "social") {
+            let registry = "";
+            try {
+              registry = lsp26Registry().address.toLowerCase();
+            } catch {}
+            const others = me.allowedCalls.filter((c) => (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0 && c.address.toLowerCase() !== registry && !/^0x(ff){20}$/i.test(c.address));
+            if (others.length) flags.push(`level Social but the agent's key may call ${others.map((c) => c.address).join(", ")} on chain ${chainId} (beyond the follower registry)`);
+          }
           const all = await readControllers(ctx, chainId, profile, { limit: 20 }).catch(() => undefined);
           if (all) chain.otherAdmins = { addresses: all.controllers.filter((c) => c.address !== signer.address && (c.permissions.value & ADMIN_PERMISSIONS) !== 0n).map((c) => c.address), note: "from the controller list (AddressPermissions[]) only: a key with permissions that is not listed is not seen (SKILL-18)" };
         }

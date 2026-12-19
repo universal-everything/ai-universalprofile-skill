@@ -8,9 +8,9 @@ import { controllerFor, localControllers } from "../signer/select.ts";
 import { qrMatrix, qrPng } from "../display/qr.ts";
 import { writeMedia } from "../display/media.ts";
 import { blockiePng } from "../display/blockies.ts";
-import { describeAllowedCall, type AllowedCall } from "./allowed.ts";
+import { describeAllowedCall, isWildcardAddress, normaliseAllowedCall, type AllowedCall } from "./allowed.ts";
 import { decodePermissions, explainPermissions, TOKEN_INTERFACE_IDS } from "./permissions.ts";
-import { ADMIN_PERMISSIONS } from "./constants.ts";
+import { ADMIN_PERMISSIONS, CALLTYPE } from "./constants.ts";
 import { readControllerPermissions, resolveKeyManager } from "./profile.ts";
 import { hasCode } from "./read.ts";
 import { authorizeRequestsFile, saveAuthorizeRequest, savedAuthorizeRequests } from "./authorize-store.ts";
@@ -59,6 +59,13 @@ const NOT_GRANTED = [...LINK_REFUSED_PERMISSIONS];
  * Ask me only for what is ticked (--allow-targets, --allowed-keys, --for without tokens/nfts: no token-wide CALL).
  * Budget and Own account ask for nothing on the human's profile.
  */
+/** The worst case of the levels that ask for something on the human's profile (plan WP2 "Levels"). */
+const LEVEL_WORST_CASE: Record<string, string> = {
+  look: "Nothing can be moved or signed.",
+  social: "Unwanted follows or a changed profile picture.",
+  "ask-me": "Whatever the ticked contracts allow, if the agent goes around the skill.",
+};
+
 export function levelLink(a: Record<string, any>): { capabilities?: string[]; allowTargets?: any[] } {
   const level = a.level as string | undefined;
   if (level === undefined) return { capabilities: a.for, allowTargets: a["allow-targets"] };
@@ -73,8 +80,18 @@ export function levelLink(a: Record<string, any>): { capabilities?: string[]; al
   if (level === "social") return { capabilities: ["social", "profile"], allowTargets: [] };
   if (level !== "ask-me") throw new UpError("BAD_ARGS", `unknown level "${level}" (look, social, ask-me, budget, own-account)`);
   const caps: string[] = a.for ?? [];
-  if (caps.includes("tokens") || caps.includes("nfts") || (a.elevated ?? []).some((e: string) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
-    throw new UpError("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
+  // the same normalising as buildAuthorizeRequest (trimmed, any case), and a wildcard address with CALL or VALUE
+  // (any contract or any recipient) is token-wide too
+  const wide = (Array.isArray(a["allow-targets"]) ? a["allow-targets"] : []).some((t: any) => {
+    try {
+      const c = normaliseAllowedCall(t);
+      return isWildcardAddress(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0;
+    } catch {
+      return false; // buildAuthorizeRequest refuses it with its own message
+    }
+  });
+  if (wide || caps.some((c) => /^(tokens|nfts)$/i.test(String(c).trim())) || (a.elevated ?? []).some((e: string) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
+    throw new UpError("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts, a wildcard address with CALL or VALUE in --allow-targets) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
   }
   return { capabilities: caps, allowTargets: a["allow-targets"] };
 }
@@ -166,6 +183,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
     data: releaseKeys({
       status: "link-ready",
       granted: false,
+      ...(a.level !== undefined && { level: a.level, worstCase: LEVEL_WORST_CASE[a.level] }),
       url: req.url,
       link: req.url,
       chainId: req.chainId,
@@ -207,6 +225,7 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
       `Requests: ${req.permissions.names.join(", ")}${req.elevated.length ? ` (elevated, unticked on the page: ${req.elevated.join(", ")})` : ""}`,
       ...(req.allowedCalls.described.length ? ["Allowed calls:", ...req.allowedCalls.described.map((d) => `  - ${d}`)] : []),
       ...(req.allowedDataKeys.keys.length ? [`Allowed data keys: ${req.allowedDataKeys.keys.join(", ")}`] : []),
+      ...(a.level !== undefined ? [`Level ${a.level}. Worst case: ${LEVEL_WORST_CASE[a.level]}`] : []),
     ].join("\n"),
     media,
     warnings: warnings.length ? warnings : undefined,

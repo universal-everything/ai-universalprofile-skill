@@ -1,7 +1,7 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s13, $s20, $s25, $s28, $s29, $s30, $s36, $s38, $s41 } from "./app.mjs";
+// Built from source fingerprint 75bc0759bcfa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s10, $s11, $s13, $s20, $s22, $s25, $s28, $s29, $s30, $s36, $s38, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -30,46 +30,55 @@ const { tryRead, getBalance, hasCode } = $s30;
 const { readControllerPermissions, readControllers } = $s29;
 const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s25;
 const { getPreset } = $s28;
+const { isWildcardAddress, normaliseAllowedCall } = $s22;
 const { controllerFor } = $s36;
 var LOOK_CEILINGS = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
 var UINT = /^(0|[1-9][0-9]{0,77})$/;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var list = (v, item) => Array.isArray(v) && v.every(item);
-var amounts = (v, extra) => isObj(v) && Object.values(v).every((x) => typeof x === "string" && (UINT.test(x) || x === extra));
+var CHAIN_KEY = /^(\*|[1-9][0-9]{0,15})$/;
+var TOKEN_KEY = /^(\*|[1-9][0-9]{0,15}):(\*|0x[0-9a-fA-F]{40})$/;
+var units = (v) => typeof v === "string" && UINT.test(v);
+var amounts = (v) => isObj(v) && Object.entries(v).every(([k, x]) => CHAIN_KEY.test(k) && units(x));
 var nat = (v) => Number.isSafeInteger(v) && v >= 0;
 function isPolicyV2(p) {
   if (!isObj(p) || p.version !== 2 || !LEVELS.concat("custom").includes(p.level)) return false;
   const usdc = (v) => v === void 0 || typeof v === "string" && /^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v);
-  return list(p.chains, (c) => c === "*" || nat(c)) && list(p.targets, (t) => typeof t === "string") && list(p.selectors, (s) => typeof s === "string") && amounts(p.maxValuePerTx) && amounts(p.maxValuePerDay) && nat(p.maxTxPerDay) && nat(p.maxRelayValiditySeconds) && typeof p.allowAdmin === "boolean" && isObj(p.tokenBudgets) && Object.values(p.tokenBudgets).every((b) => isObj(b) && (UINT.test(b.perDay) || b.perDay === "unlimited") && (b.perTx === void 0 || UINT.test(b.perTx))) && isObj(p.signing) && list(p.signing.siweDomains, (d) => typeof d === "string") && usdc(p.x402MonthlyUSDC) && usdc(p.x402MaxPerPaymentUSDC) && (p.budget === void 0 || isObj(p.budget) && typeof p.budget.sourceProfile === "string" && (p.budget.chains === void 0 || list(p.budget.chains, nat)));
+  return list(p.chains, (c) => c === "*" || nat(c)) && list(p.targets, (t) => typeof t === "string") && list(p.selectors, (s) => typeof s === "string") && amounts(p.maxValuePerTx) && amounts(p.maxValuePerDay) && nat(p.maxTxPerDay) && nat(p.maxRelayValiditySeconds) && typeof p.allowAdmin === "boolean" && isObj(p.tokenBudgets) && Object.entries(p.tokenBudgets).every(([k, b]) => TOKEN_KEY.test(k) && isObj(b) && (units(b.perDay) || b.perDay === "unlimited") && (b.perTx === void 0 || units(b.perTx))) && isObj(p.signing) && list(p.signing.siweDomains, (d) => typeof d === "string") && usdc(p.x402MonthlyUSDC) && usdc(p.x402MaxPerPaymentUSDC) && (p.budget === void 0 || isObj(p.budget) && typeof p.budget.sourceProfile === "string" && (p.budget.chains === void 0 || list(p.budget.chains, nat)));
 }
 function policyFromFile(raw) {
+  if (isObj(raw) && raw.version === 2) {
+    const p = { ...INITIAL_POLICY, ...raw };
+    return isPolicyV2(p) ? p : LOOK_CEILINGS;
+  }
+  if (raw !== void 0 && !(isObj(raw) && (raw.version === void 0 || raw.version === 1))) return LOOK_CEILINGS;
+  return convertV1({ ...DEFAULT_POLICY, ...raw }) ?? LOOK_CEILINGS;
+}
+function convertV1(v1) {
   try {
-    if (isObj(raw) && raw.version === 2) {
-      const p2 = { ...INITIAL_POLICY, ...raw };
-      return isPolicyV2(p2) ? p2 : LOOK_CEILINGS;
-    }
-    if (raw !== void 0 && !(isObj(raw) && (raw.version === void 0 || raw.version === 1))) return LOOK_CEILINGS;
-    const v1 = { ...DEFAULT_POLICY, ...raw };
+    if (typeof v1.allowTokenMoves !== "boolean" || !list(v1.tokenTargets, (t) => typeof t === "string") || !isObj(v1.maxValuePerTx)) return void 0;
     const n = BigInt(v1.maxTxPerDay);
+    const perTx = Object.fromEntries(Object.entries(v1.maxValuePerTx).filter(([k]) => CHAIN_KEY.test(k)));
+    const targets = v1.tokenTargets.filter((t) => t === "*" || /^0x[0-9a-fA-F]{40}$/.test(t));
     const p = {
       version: 2,
       level: "custom",
       chains: v1.chains,
       targets: v1.targets,
       selectors: v1.selectors,
-      maxValuePerTx: v1.maxValuePerTx,
-      maxValuePerDay: Object.fromEntries(Object.entries(v1.maxValuePerTx).map(([k, v]) => [k, (BigInt(v) * n).toString()])),
+      maxValuePerTx: perTx,
+      maxValuePerDay: Object.fromEntries(Object.entries(perTx).map(([k, v]) => [k, (BigInt(v) * n).toString()])),
       maxTxPerDay: v1.maxTxPerDay,
-      tokenBudgets: v1.allowTokenMoves ? Object.fromEntries(v1.tokenTargets.map((t) => [t === "*" ? "*:*" : `*:${t.toLowerCase()}`, { perDay: "unlimited" }])) : {},
+      tokenBudgets: v1.allowTokenMoves ? Object.fromEntries(targets.map((t) => [t === "*" ? "*:*" : `*:${t.toLowerCase()}`, { perDay: "unlimited" }])) : {},
       signing: { siweDomains: ["*"] },
       maxRelayValiditySeconds: 3600,
       allowAdmin: v1.allowAdmin,
       ...v1.x402MonthlyUSDC !== void 0 && { x402MonthlyUSDC: v1.x402MonthlyUSDC },
       ...v1.x402MaxPerPaymentUSDC !== void 0 && { x402MaxPerPaymentUSDC: v1.x402MaxPerPaymentUSDC }
     };
-    return isPolicyV2(p) ? p : LOOK_CEILINGS;
+    return isPolicyV2(p) ? p : void 0;
   } catch {
-    return LOOK_CEILINGS;
+    return void 0;
   }
 }
 var LEVEL_NAMES = { look: "Look", social: "Social", "ask-me": "Ask me", budget: "Budget", "own-account": "Own account", custom: "Custom" };
@@ -128,6 +137,19 @@ function presetPolicy(level, o = {}) {
 function levelPreset(level, opts) {
   const P = PERMISSIONS;
   const reader = getPreset("agent-reader");
+  const ticked = [...opts.allowedCalls ?? [], ...(opts.allowTargets ?? []).map((t) => ({ ...t, callTypes: t.callTypes ?? ["CALL", "VALUE"] }))];
+  if ((level === "look" || level === "social") && (ticked.length || opts.allowedDataKeys?.length)) throw bad(`level ${level} is a fixed preset: leave out --allowed-calls, --allow-targets and --allowed-keys (or use --level ask-me)`);
+  if (level === "ask-me") {
+    const wide = ticked.some((t) => {
+      try {
+        const c = normaliseAllowedCall(t);
+        return isWildcardAddress(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0;
+      } catch {
+        return false;
+      }
+    });
+    if (wide) throw bad("level ask-me asks only for the contracts the human ticks: no wildcard address with CALL or VALUE", "list the exact contracts with --allow-targets");
+  }
   if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
   if (level === "social") {
     const follow = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e"].map((selector) => ({ callTypes: CALLTYPE.CALL, address: lsp26Registry().address, standard: "0xffffffff", selector }));
@@ -143,6 +165,17 @@ function levelPreset(level, opts) {
   });
 }
 var V2_FIELDS = /* @__PURE__ */ new Set(["version", "level", "chains", "targets", "selectors", "maxValuePerTx", "maxValuePerDay", "maxTxPerDay", "tokenBudgets", "signing", "maxRelayValiditySeconds", "allowAdmin", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC", "budget"]);
+var V1_FIELDS = /* @__PURE__ */ new Set(["version", "chains", "targets", "selectors", "maxValuePerTx", "maxTxPerDay", "allowAdmin", "allowTokenMoves", "tokenTargets", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]);
+var NESTED_FIELDS = { signing: /* @__PURE__ */ new Set(["siweDomains"]), budget: /* @__PURE__ */ new Set(["sourceProfile", "chains"]) };
+function unknownFields(input, v1) {
+  const out = Object.keys(input).filter((k) => !(v1 ? V1_FIELDS : V2_FIELDS).has(k));
+  if (v1) return out;
+  for (const [field, known] of Object.entries(NESTED_FIELDS)) if (isObj(input[field])) out.push(...Object.keys(input[field]).filter((k) => !known.has(k)).map((k) => `${field}.${k}`));
+  if (isObj(input.tokenBudgets)) {
+    for (const [key, b] of Object.entries(input.tokenBudgets)) if (isObj(b)) out.push(...Object.keys(b).filter((k) => k !== "perDay" && k !== "perTx").map((k) => `tokenBudgets["${key}"].${k}`));
+  }
+  return out;
+}
 var lc = (xs) => xs.map((x) => String(x).toLowerCase());
 var micro = (v) => {
   const [i, f = ""] = (v ?? "0").split(".");
@@ -167,8 +200,13 @@ function looseningReasons(before, after, unknown = []) {
   }
   for (const f of ["maxTxPerDay", "maxRelayValiditySeconds"]) if (after[f] > before[f]) out.push(`${f} rises from ${before[f]} to ${after[f]}`);
   for (const f of ["x402MaxPerPaymentUSDC", "x402MonthlyUSDC"]) if (micro(after[f]) > micro(before[f])) out.push(`${f} rises from ${before[f] ?? "0"} to ${after[f]}`);
-  for (const key of new Set([...Object.keys(before.tokenBudgets), ...Object.keys(after.tokenBudgets)].map((k) => k.toLowerCase()))) {
-    const [chain, token] = key.split(":");
+  const keys = [...Object.keys(before.tokenBudgets), ...Object.keys(after.tokenBudgets)].map((k) => k.toLowerCase().split(":"));
+  const chainsOf = /* @__PURE__ */ new Set(["*", ...keys.map((k) => k[0])]);
+  const tokensOf = /* @__PURE__ */ new Set(["*", ...keys.map((k) => k[1])]);
+  const pairs = [...chainsOf].flatMap((c) => [...tokensOf].map((t) => [c, t]));
+  for (const [chain, token] of pairs) {
+    if (chain === void 0 || token === void 0) continue;
+    const key = `${chain}:${token}`;
     const b = budgetFor(before, chain, token);
     const a = budgetFor(after, chain, token);
     if (!a) continue;
@@ -227,14 +265,15 @@ async function runPolicySet(ctx, a) {
   if (input.version !== void 0 && input.version !== 1 && input.version !== 2) throw bad(`unknown policy version ${JSON.stringify(input.version)} (2, or 1 for a 1.x document)`);
   const now = await current(ctx.home);
   const v1 = input.version === 1 || "allowTokenMoves" in input || "tokenTargets" in input;
-  const next = v1 ? { ...policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }), level: now.policy.level } : { ...now.policy, ...input, version: 2, level: now.policy.level };
-  if (v1 && !isPolicyV2(policyFromFile({ ...DEFAULT_POLICY, ...input, version: 1 }))) throw bad("the 1.x policy document is not valid");
+  const converted = v1 ? convertV1({ ...DEFAULT_POLICY, ...input, version: 1 }) : void 0;
+  if (v1 && !converted) throw bad("the 1.x policy document is not valid", 'allowTokenMoves is true or false, tokenTargets a list of token addresses or "*", amounts decimal wei strings, counts whole numbers');
+  const next = converted ? { ...converted, level: now.policy.level } : { ...now.policy, ...input, version: 2, level: now.policy.level };
   for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"]) {
     const v = next[field];
     if (v !== void 0 && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw bad(`${field} must be a non-negative decimal string with at most six fractional digits`);
   }
   if (!isPolicyV2(next)) throw bad("the resulting policy is not valid", 'amounts are decimal wei strings, tokenBudgets {"<chainId|*>:<token|*>": {"perDay": "<units>|unlimited", "perTx"?: "<units>"}}, signing {"siweDomains": [...]}, counts are whole numbers');
-  const unknown = v1 ? Object.keys(input).filter((k) => !V2_FIELDS.has(k) && k !== "allowTokenMoves" && k !== "tokenTargets") : Object.keys(input).filter((k) => !V2_FIELDS.has(k));
+  const unknown = unknownFields(input, v1);
   const loosens = looseningReasons(now.policy, next, unknown);
   const suspended = await x402Suspension(ctx.home);
   const lifts = suspended && {
@@ -330,7 +369,14 @@ async function runAutonomyShow(ctx, a) {
     nativeSpent: used.native,
     tokensSpent: used.tokens
   };
-  const presetDiff = policy.level === "custom" || policy.level === "budget" || policy.level === "own-account" ? [] : looseningReasons(presetPolicy(policy.level, policy.level === "social" ? { profiles: policy.targets.filter((t) => t !== "*" && isAddress(t)).map((t) => getAddress(t)) } : {}), policy);
+  let profiles = [];
+  if (policy.level === "social") {
+    try {
+      profiles = [await ctx.profile(a.profile)];
+    } catch {
+    }
+  }
+  const presetDiff = policy.level === "custom" || policy.level === "budget" || policy.level === "own-account" ? [] : looseningReasons(presetPolicy(policy.level, { profiles }), policy);
   const flags = [...limits.widest, ...presetDiff.map((d) => `ceilings wider than the ${LEVEL_NAMES[policy.level]} preset: ${d}`)];
   let chain;
   if (!a.offline) {
@@ -346,10 +392,22 @@ async function runAutonomyShow(ctx, a) {
           const me = await readControllerPermissions(ctx, chainId, profile, signer.address);
           const value = me.permissions.value;
           chain.agentKey = { address: signer.address, permissions: me.permissions.names, allowedCalls: me.allowedCallsDescribed, allowedDataKeys: me.allowedDataKeys };
-          const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && !/^0x(ff){4}$/i.test(c.standard) && (c.callTypes & 2) !== 0) || (value & (PERMISSIONS.SUPER_CALL | PERMISSIONS.SUPER_TRANSFERVALUE)) !== 0n;
+          const P = PERMISSIONS;
+          const tokenWide = me.allowedCalls.some((c) => /^0x(ff){20}$/i.test(c.address) && (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0) || (value & (P.SUPER_CALL | P.SUPER_TRANSFERVALUE)) !== 0n;
           if (tokenWide && policy.level !== "own-account" && policy.level !== "budget") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has token-wide CALL or SUPER_CALL/SUPER_TRANSFERVALUE on chain ${chainId} (it can move every token in the profile if it goes around the skill): narrow it with a new link, up permissions authorize-link --level ask-me`);
           if ((value & ADMIN_PERMISSIONS) !== 0n && policy.level !== "own-account" && policy.level !== "custom") flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key can change controllers or ownership on chain ${chainId}`);
-          if (policy.level === "look" && (value & PERMISSIONS.SIGN) !== 0n) flags.push("level Look but the agent's key has SIGN");
+          const beyond = policy.level === "look" ? P.CALL | P.TRANSFERVALUE | P.SETDATA | P.DEPLOY | P.SUPER_SETDATA | P.SIGN : policy.level === "social" ? P.TRANSFERVALUE | P.DEPLOY | P.SUPER_SETDATA | P.SIGN : 0n;
+          const extra = Object.keys(P).filter((n) => (beyond & P[n] & value) !== 0n);
+          if (extra.length) flags.push(`level ${LEVEL_NAMES[policy.level]} but the agent's key has ${extra.join(", ")} on chain ${chainId}`);
+          if (policy.level === "social") {
+            let registry = "";
+            try {
+              registry = lsp26Registry().address.toLowerCase();
+            } catch {
+            }
+            const others = me.allowedCalls.filter((c) => (c.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0 && c.address.toLowerCase() !== registry && !/^0x(ff){20}$/i.test(c.address));
+            if (others.length) flags.push(`level Social but the agent's key may call ${others.map((c) => c.address).join(", ")} on chain ${chainId} (beyond the follower registry)`);
+          }
           const all = await readControllers(ctx, chainId, profile, { limit: 20 }).catch(() => void 0);
           if (all) chain.otherAdmins = { addresses: all.controllers.filter((c) => c.address !== signer.address && (c.permissions.value & ADMIN_PERMISSIONS) !== 0n).map((c) => c.address), note: "from the controller list (AddressPermissions[]) only: a key with permissions that is not listed is not seen (SKILL-18)" };
         }
@@ -398,6 +456,7 @@ export {
   V2_FIELDS,
   WORST_CASE,
   conversionNotes,
+  convertV1,
   describeLimits,
   isPolicyV2,
   levelPreset,
@@ -410,5 +469,6 @@ export {
   runAutonomyShow,
   runPolicyPreset,
   runPolicySet,
-  runPolicyShow
+  runPolicyShow,
+  unknownFields
 };

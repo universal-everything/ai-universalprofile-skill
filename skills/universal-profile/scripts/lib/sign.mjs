@@ -1,6 +1,6 @@
 // Universal Profile skill — message and typed-data signing (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint f62f2aae75f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 75bc0759bcfa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s13, $s25, $s27, $s28, $s29, $s32 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -74,6 +74,12 @@ async function signFlow(ctx, a, kind) {
   }
   let chainId = domainChain ?? explicit;
   if (as === "profile") chainId = ctx.chainId(chainId);
+  else if (chainId === void 0) {
+    try {
+      chainId = ctx.chainId();
+    } catch {
+    }
+  }
   const signer = await ctx.signer(chainId);
   let profile;
   const warnings = td ? typedDataWarnings(td) : [];
@@ -173,9 +179,10 @@ async function signMessageRule(home, message, chainId) {
   const domains = policy.signing.siweDomains.map((d) => d.toLowerCase());
   const need = "only well-formed sign-in (EIP-4361) messages for the domains in policy.signing.siweDomains are signed without the human's code";
   if (!siwe) return `this is not a sign-in (EIP-4361) message: ${need}`;
+  if (chainId === void 0 && !(domains.includes("*") && policy.chains.includes("*"))) return "no signing chain (pass --chain or set a default chain), so the sign-in message's chain and policy.chains cannot be checked";
   if (domains.includes("*")) return void 0;
   if (!domains.includes(siwe.domain)) return `sign-in for ${siwe.domain}, which is not in policy.signing.siweDomains: ${need}`;
-  if (chainId !== void 0 && siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
+  if (siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
   let host = "";
   try {
     host = new URL(siwe.uri).host.toLowerCase();
