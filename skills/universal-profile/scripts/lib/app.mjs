@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38dca6f5b266 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 709cca3f8352 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -738,7 +738,7 @@ var init_assets = __esm({
 
 // src/chain/rpc.ts
 import { createPublicClient, custom, defineChain } from "./vendor-viem.mjs";
-async function rawRpc(url, method, params = [], timeoutMs = TIMEOUT_MS) {
+async function rawRpc(url, method, params = [], timeoutMs = TIMEOUT_MS, read4) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -750,7 +750,7 @@ async function rawRpc(url, method, params = [], timeoutMs = TIMEOUT_MS) {
     });
     if (res.status === 429) throw new TransportError(`HTTP 429 rate limited`, true);
     if (!res.ok) throw new TransportError(`HTTP ${res.status}`, res.status >= 500);
-    const body = await res.json();
+    const body = await (read4 ? read4(res) : res.json());
     if (body.error) throw new JsonRpcError(body.error.code, body.error.message, body.error.data);
     return body.result;
   } catch (e) {
@@ -861,19 +861,20 @@ function createRpcManager(home, registry2, getConfig) {
       details: { tried: errors.slice(0, 8) }
     });
   }
-  async function ask(chainId, method, params = [], timeoutMs = TIMEOUT_MS) {
-    const inUse = async () => (await endpoints(chainId)).find((e) => verified.has(`${chainId}:${e.url}`));
-    let ep = await inUse();
-    if (!ep) {
+  const inUse = async (chainId) => (await endpoints(chainId)).find((e) => verified.has(`${chainId}:${e.url}`))?.url;
+  async function ask(chainId, method, params = [], timeoutMs = TIMEOUT_MS, read4) {
+    let url = await inUse(chainId);
+    if (!url) {
       await request(chainId, "eth_chainId");
-      ep = await inUse();
+      url = await inUse(chainId);
     }
-    if (!ep) throw new UpError("RPC_UNAVAILABLE", `no RPC endpoint in use for chain ${chainId}`);
-    return await rawRpc(ep.url, method, params, timeoutMs);
+    if (!url) throw new UpError("RPC_UNAVAILABLE", `no RPC endpoint in use for chain ${chainId}`);
+    return await rawRpc(url, method, params, timeoutMs, read4);
   }
   return {
     request,
     ask,
+    inUse,
     ranked: (chainId) => {
       try {
         return registry2.chain(chainId).rpcs;
@@ -8098,7 +8099,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "38dca6f5b266" : "source";
+var SOURCE = true ? "709cca3f8352" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8422,7 +8423,7 @@ defineVerb({
   name: "config set",
   group: "setup",
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
-  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
+  description: `IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself while no other default is set) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -8491,12 +8492,19 @@ defineVerb({
         setKey("kuboAuth", v || void 0);
         break;
     }
-    const own = a.key === "default-profile" && await (await loadExplain()).ownDeployedProfile(ctx, cfg.defaultProfile);
+    let own;
+    if (a.key === "default-profile") {
+      try {
+        own = await (await loadExplain()).ownDefaultProfile(ctx, cfg.defaultProfile, summary.replaces);
+      } catch {
+      }
+    }
     if (needsHuman && !own) {
       await ctx.consent({ verb: "config set", risk: "config", summary });
     }
     if (needsHuman && ctx.flags.dryRun) return { data: { dryRun: true, key: a.key, ...own ? { ownProfile: true } : {} }, text: `Dry run: ${a.key} would be saved` };
     await ctx.saveConfig(cfg);
+    await own?.();
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
     return { data: { saved: a.key, ...own ? { ownProfile: true } : {}, ...secret ? { stored: v ? "[redacted]" : "removed" } : {} }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
   }
@@ -15103,7 +15111,7 @@ async function disable4337(ctx, signer, o) {
     chainId,
     profile: s.profile,
     signer: signer.address,
-    ...withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {},
+    ...withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }], payloadAfterCalls: true } : {},
     ...o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {},
     body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,
@@ -15482,6 +15490,7 @@ var userOpTransport = {
       path: "userop (ERC-4337, EntryPoint v0.6, Extension4337)",
       profile: s.profile,
       signer: signer.address,
+      keyManager: s.keyManager,
       entryPoint,
       extension: s.extension.linked,
       mode,

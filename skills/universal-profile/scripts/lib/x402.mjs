@@ -1,6 +1,6 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38dca6f5b266 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 709cca3f8352 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s11, $s12, $s13, $s15, $s17, $s18, $s24, $s31, $s32, $s34, $s36, $s44, $s45 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -580,13 +580,13 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
   const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
-  const explain = await (await loadExplain()).explainSigning(ctx, {
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
     chainId,
     profile,
     signer: signer.address,
     payFor: new URL(url).host,
     request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } }
-  });
+  })).catch(() => void 0);
   const consentFor = (summaryShown, auditSummary2) => ({
     verb: "x402 pay",
     risk: "write",

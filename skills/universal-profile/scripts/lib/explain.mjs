@@ -1,7 +1,7 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38dca6f5b266 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s33, $s34, $s35, $s43 } from "./app.mjs";
+// Built from source fingerprint 709cca3f8352 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s30, $s33, $s34, $s35, $s43 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -18,6 +18,7 @@ const { assertNothingSecretToWrite } = $s18;
 const { decodeCalldata } = $s22;
 const { UP_ABI: UP_ABI2 } = $s25;
 const { DATA_KEYS: DATA_KEYS4, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey } = $s29;
+const { verifyManifest } = $s30;
 const { getDataBatch } = $s33;
 const { getCode, tryRead } = $s34;
 const { classifyDataKey: classifyDataKey4 } = $s35;
@@ -102,6 +103,7 @@ var WARNING = {
   W19a: { tone: "caution", text: "My key loses admin rights: I will no longer be able to add controllers. I may not be able to undo this myself." },
   W19b: { tone: "caution", text: "My key loses admin rights: I will no longer be able to edit permissions. I may not be able to undo this myself." },
   W20: { tone: "danger", text: "This might lock everyone out of {P} profile, completely and forever: after it, no controller can add controllers or change permissions, so nobody can repair the profile's access." },
+  W20u: { tone: "danger", text: "I couldn't read the current controllers of {P} profile, so this may lock everyone out of it, completely and forever: if no other controller can add controllers or change permissions afterwards, nobody can repair the profile's access. Check the controllers first, or try again when the network answers." },
   W20c: { tone: "info", text: "Other contracts keep admin rights ({list}), but they are not counted as a way back in: they may not be able to act for the profile." },
   W20s: { tone: "info", text: "Checked just now on the network: {count} with admin rights after this change." },
   W21: { tone: "danger", text: "This removes my own key from {P} profile: I will no longer be able to use it." },
@@ -115,6 +117,7 @@ var WARNING = {
   W25c: { tone: "danger", text: "The allowed-calls value is cut off." },
   W25d: { tone: "danger", text: "An allowed data key is {length} bytes long; the maximum is 32." },
   W25e: { tone: "danger", text: "The value is {length} bytes long; it must be an address." },
+  W25f: { tone: "danger", text: "It writes a controller key that is none of the three kinds the Key Manager knows (permissions, allowed contracts, allowed data), so I can't read this permission change." },
   W26: { tone: "caution", text: "I couldn't read its current permissions, so everything it will have is listed and checked as new." },
   W32: { tone: "info", text: "This changes {count} controllers. Each one is listed." },
   // ownership (LSP14), extensions (LSP17), Universal Receiver (LSP1)
@@ -161,15 +164,38 @@ var UNLIMITED = 2n ** 255n;
 function nativeAmount(wei, lookup) {
   return `${approx(formatUnits(BigInt(wei), 18))} ${lookup.nativeSymbol}`;
 }
+var ESCAPES = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[@-Z\\-_]/g;
+var UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+var KIND_WORD = "(?:LIMIT|LEVEL|CONFIG|KEYSTORE|EXPORT)";
+var C = "[2-9A-HJKMNP-TV-Z]";
+var c = "[2-9A-HJKMNP-TV-Za-hjkmnp-tv-z]";
+var CODE_LIKE = new RegExp(`\\b(?:${KIND_WORD}[\\s:]+)?${C}{3}-${C}{3}\\b|\\b${KIND_WORD}[\\s:]+${C}{6}\\b|\\b(?=[A-Za-z0-9-]*\\d)${c}{3}-${c}{3}\\b`, "g");
+var CODE_REMOVED = "(code-like text removed)";
+var looksLikeCode = (s2) => new RegExp(CODE_LIKE.source).test(s2);
+function stripUnsafe(s2, max2 = 400) {
+  const t2 = String(s2).slice(0, Math.max(max2 * 4, 2048)).replace(ESCAPES, " ").replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim().replace(CODE_LIKE, CODE_REMOVED);
+  return t2.length > max2 ? `${t2.slice(0, max2).trimEnd()}…` : t2;
+}
+function untrusted(s2, max2 = 200) {
+  return stripUnsafe(String(s2 ?? "").replace(/["“”„‟«»`´]/g, "'"), max2);
+}
 function safeLabel(s2, max2 = 24) {
   if (!s2) return void 0;
-  const t2 = s2.replace(/[^\p{L}\p{N} ._+\-$€£¥]/gu, "").trim().slice(0, max2);
-  if (!t2 || /^0x[0-9a-fA-F]{6,}/.test(t2) || /https?:|www\./i.test(s2)) return void 0;
+  const t2 = s2.replace(/[^\p{L}\p{N} ._+\-$€£¥]/gu, "").replace(/\s+/g, " ").trim().slice(0, max2).trim();
+  if (!t2 || /^0x[0-9a-fA-F]{6,}/.test(t2) || /https?:|www\./i.test(s2) || looksLikeCode(t2)) return void 0;
   return t2;
+}
+function safeHost(s2, max2 = 80) {
+  if (!s2) return void 0;
+  const h = String(s2).trim().toLowerCase();
+  if (h.length > max2 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/.test(h) || looksLikeCode(h.toUpperCase())) return void 0;
+  return h;
 }
 function tokenName(token, lookup) {
   const f = lookup.tokens[token.toLowerCase()];
-  return safeLabel(f?.symbol, 12) ?? safeLabel(f?.name) ?? `the token at ${shortAddress(token)}`;
+  const label = safeLabel(f?.symbol, 12) ?? safeLabel(f?.name);
+  if (!label) return `the token at ${shortAddress(token)}`;
+  return lookup.nativeSymbol && label.toLowerCase() === lookup.nativeSymbol.toLowerCase() ? `the token "${label}" at ${shortAddress(token)} (not the ${lookup.nativeSymbol} coin)` : label;
 }
 function tokenAmount(token, amount, lookup) {
   const f = lookup.tokens[token.toLowerCase()];
@@ -234,7 +260,7 @@ var VERB_WORDS = {
   "contract call": "called a contract"
 };
 var past = (what) => {
-  const irregular = { send: "sent", pay: "paid", make: "made", take: "took", let: "let", write: "wrote", run: "ran", "re-write": "re-wrote", give: "gave", read: "read", put: "put", set: "set", go: "went" };
+  const irregular = { send: "sent", pay: "paid", make: "made", take: "took", let: "let", write: "wrote", run: "ran", "re-write": "re-wrote", give: "gave", read: "read", put: "put", set: "set", go: "went", withdraw: "withdrew", do: "did", get: "got", keep: "kept", lose: "lost", spend: "spent", hold: "held" };
   const m = /^([a-z-]+)(.*)$/s.exec(what);
   if (!m) return what;
   const v = m[1];
@@ -245,18 +271,33 @@ function parseSince(input, now = Date.now()) {
   const day = (ms) => Date.parse(new Date(ms).toISOString().slice(0, 10));
   const v = (input ?? "today").trim().toLowerCase();
   if (v === "today" || v === "") return { since: day(now), until: now };
-  if (v === "yesterday") return { since: day(now) - 864e5, until: day(now) };
+  if (v === "yesterday") return { since: day(now) - 864e5, until: day(now), wholeDay: true };
   const rel = /^(\d{1,4})\s*(h|d|w)$/.exec(v);
   if (rel) return { since: now - Number(rel[1]) * (rel[2] === "h" ? 36e5 : rel[2] === "d" ? 864e5 : 7 * 864e5), until: now };
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return { since: Date.parse(v), until: Math.min(now, Date.parse(v) + 864e5) };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const start = Date.parse(v);
+    if (Number.isNaN(start)) throw new Error(`cannot read "${input}" as a date`);
+    return start + 864e5 <= now ? { since: start, until: start + 864e5, wholeDay: true } : { since: start, until: now };
+  }
   const t2 = Date.parse(input);
   if (Number.isNaN(t2)) throw new Error(`cannot read "${input}" as a time: use today, yesterday, 24h, 7d, a date (2026-12-19) or an ISO time`);
   return { since: t2, until: now };
 }
+function sentWei(l) {
+  const digits = (v) => typeof v === "string" && /^\d{1,78}$/.test(v);
+  if (digits(l.totalValue)) return BigInt(l.totalValue);
+  const decoded = l.decoded?.totalValue;
+  if (digits(decoded)) return BigInt(decoded);
+  const verb = String(l.action ?? "");
+  if (verb === "account 4337 deposit" && digits(l.amount)) return BigInt(l.amount);
+  const deposit = l.deposit?.amount;
+  if (verb === "account 4337 enable" && digits(deposit)) return BigInt(deposit);
+  return 0n;
+}
 function buildActivity(lines, period, w, now = Date.now()) {
   const inPeriod = (l) => {
     const t2 = Date.parse(String(l.at ?? ""));
-    return !Number.isNaN(t2) && t2 >= period.since && t2 <= period.until;
+    return !Number.isNaN(t2) && t2 >= period.since && (period.wholeDay ? t2 < period.until : t2 <= period.until);
   };
   const results = lines.map((l, i) => ({ l, i })).filter(({ l }) => (l.event === "done" || l.event === "failed") && typeof l.digest === "string");
   const taken = /* @__PURE__ */ new Set();
@@ -268,13 +309,14 @@ function buildActivity(lines, period, w, now = Date.now()) {
     if (l.decision && l.action) {
       const r = results.find((x) => x.i > i && x.l.digest === l.digest && !taken.has(x.i));
       if (r) taken.add(r.i);
-      const status = r ? r.l.event === "done" ? "done" : "failed" : "started";
+      const status = r ? r.l.event === "done" ? "done" : "failed" : l.local === true ? "done" : "started";
       const chain = typeof l.chainId === "number" ? w.chain(l.chainId) : void 0;
       const said = typeof l.what === "string" && l.what ? past(l.what) : typeof l.usdc === "string" && l.action === "x402 pay" ? `paid $${l.usdc} for web content` : VERB_WORDS[l.action.replace(/ \([^)]*\)$/, "")] ?? `ran "${l.action}"`;
       const how = l.decision === "policy" ? "on-my-own" : l.decision === "code" ? "approved" : "allowed";
       const text = `${said[0].toUpperCase()}${said.slice(1)}${chain && !said.includes(chain) ? ` on ${chain}` : ""}`;
       items.push({ at: String(l.at), text, action: l.action, ...chain ? { chain, chainId: l.chainId } : {}, how, status, ...typeof l.severity === "string" ? { severity: l.severity } : {}, ...r && typeof r.l.txHash === "string" ? { txHash: r.l.txHash } : {} });
-      if (status === "done" && typeof l.chainId === "number" && typeof l.totalValue === "string" && /^\d+$/.test(l.totalValue) && l.totalValue !== "0") spent.set(l.chainId, (spent.get(l.chainId) ?? 0n) + BigInt(l.totalValue));
+      const wei = status === "done" && typeof l.chainId === "number" ? sentWei(l) : 0n;
+      if (wei > 0n) spent.set(l.chainId, (spent.get(l.chainId) ?? 0n) + wei);
     } else if (l.event && l.event !== "done" && l.event !== "failed") {
       events.push({ at: String(l.at), text: l.code === "AGENT_SECRET_IN_PAID_CONTENT" ? "Stopped paying for web content: something I paid for contained my own key." : `Security note from "${l.action ?? "the skill"}": ${String(l.code ?? l.event).toLowerCase().replace(/_/g, " ")}.` });
     }
@@ -283,13 +325,15 @@ function buildActivity(lines, period, w, now = Date.now()) {
   const onMyOwn = done.filter((x) => x.how === "on-my-own").length;
   const approved = done.length - onMyOwn;
   const failed = items.length - done.length;
-  const spentList = [...spent].map(([chainId, wei]) => ({ chainId, chain: w.chain(chainId), amount: `${formatUnits(wei, 18).text} ${w.symbol(chainId)}` }));
+  const spentList = [...spent].map(([chainId, wei]) => ({ chainId, chain: w.chain(chainId), amount: `${approx(formatUnits(wei, 18))} ${w.symbol(chainId)}` }));
   const when = (iso) => iso.slice(11, 16);
   const mark = (x) => x.status === "failed" ? " (didn't go through)" : x.status === "started" ? " (started; I have no record that it finished)" : "";
   const howWords = (x) => x.how === "on-my-own" ? "" : x.how === "approved" ? " (you approved it)" : " (you allowed it)";
   const sinceDay = new Date(period.since).toISOString().slice(0, 10);
-  const untilDay = new Date(period.until).toISOString().slice(0, 10);
-  const span = sinceDay === untilDay ? sinceDay === new Date(now).toISOString().slice(0, 10) ? "today" : `on ${sinceDay}` : `since ${sinceDay}`;
+  const untilDay = new Date(period.wholeDay ? period.until - 1 : period.until).toISOString().slice(0, 10);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(today) - 864e5).toISOString().slice(0, 10);
+  const span = sinceDay === untilDay ? sinceDay === today ? "today" : sinceDay === yesterday && period.wholeDay ? `yesterday (${sinceDay})` : `on ${sinceDay}` : `since ${sinceDay}`;
   const head = !items.length ? `I did nothing that changes anything ${span}.` : `Here's what I did ${span}: ${plural(done.length, "thing")}${done.length ? ` (${onMyOwn} on my own inside my limits, ${approved} you approved)` : ""}${failed ? `, and ${plural(failed, "attempt")} that didn't go through` : ""}.`;
   const multiDay = sinceDay !== untilDay;
   const body = items.slice(-30).map((x) => `- ${multiDay ? `${x.at.slice(0, 10)} ` : ""}${when(x.at)} ${x.text}${howWords(x)}${mark(x)}`);
@@ -351,7 +395,7 @@ var SINGLETONS = new Map(KNOWN_KEYS.filter((r) => r.type === "Singleton" || r.ty
 var MAPPINGS = KNOWN_KEYS.filter((r) => r.type === "Mapping");
 var ARRAYS = KNOWN_KEYS.filter((r) => r.type === "Array");
 var GROUP = L(DATA_KEYS.AddressPermissionsPrefix);
-var OWN_PERMISSION_PREFIXES = [GROUP, L(DATA_KEYS.AddressPermissionsIndexPrefix), L(DATA_KEYS.LSP1UniversalReceiverDelegatePrefix).slice(0, 20), L(DATA_KEYS.LSP17ExtensionPrefix).slice(0, 20)];
+var OWN_PERMISSION_PREFIXES = [GROUP, L(DATA_KEYS.AddressPermissionsIndexPrefix), L(DATA_KEYS.LSP1UniversalReceiverDelegatePrefix), L(DATA_KEYS.LSP17ExtensionPrefix)];
 function ownPermission(k, full) {
   if (full) return classifyDataKey(`0x${k}`).admin;
   return OWN_PERMISSION_PREFIXES.some((p) => k.startsWith(p));
@@ -380,7 +424,7 @@ function describeDataKey(keyOrPrefix) {
       if (m.name.includes("<bytes4>")) {
         const sel2 = `0x${rest.slice(0, 8)}`;
         const fn = KNOWN_EXTENSION_SELECTORS[sel2];
-        return { ...base, label: `the extension for the function ${fn ? fn.replace(/ \(.*$/, "") : sel2}`, schemaName: m.name.replace("<bytes4>", sel2), kind: "mapping", part: sel2 };
+        return { ...base, label: fn ? `the extension for the function ${fn.replace(/ \(.*$/, "")}` : "the extension for an unknown function", schemaName: m.name.replace("<bytes4>", sel2), kind: "mapping", part: sel2 };
       }
       if (m.name.includes("<address>") && rest.length === 40) {
         const who2 = getAddress(`0x${rest}`);
@@ -469,13 +513,15 @@ var PLUMBING = {
 var ZERO = "0x0000000000000000000000000000000000000000";
 var VALUE_RECEIVED = TYPE_IDS.LSP0ValueReceived.toLowerCase();
 var eq = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+var wellFormed = (log) => !!log && typeof log.address === "string" && Array.isArray(log.topics) && log.topics.length <= 4 && log.topics.every((t2) => typeof t2 === "string" && /^0x[0-9a-fA-F]{64}$/.test(t2)) && typeof log.data === "string" && /^0x(?:[0-9a-fA-F]{2})*$/.test(log.data);
 function decode(log) {
+  if (!wellFormed(log)) return void 0;
   const topic0 = log.topics[0]?.toLowerCase();
   if (!topic0) return void 0;
-  for (const c of BY_TOPIC.get(topic0) ?? []) {
+  for (const c2 of BY_TOPIC.get(topic0) ?? []) {
     try {
-      const d = decodeEventLog({ abi: c.abi, data: log.data, topics: log.topics, strict: true });
-      return { name: String(d.eventName), args: d.args ?? {}, family: c.family };
+      const d = decodeEventLog({ abi: c2.abi, data: log.data, topics: log.topics, strict: true });
+      return { name: String(d.eventName), args: d.args ?? {}, family: c2.family };
     } catch {
     }
   }
@@ -500,11 +546,18 @@ function stateChangesFromLogs(logs, lookup, past2 = false) {
   };
   const v = (present, done) => past2 ? done : present;
   const traced = logs.some((l) => eq(l.address, NATIVE_LOG_ADDRESS));
-  const fromEvents = /* @__PURE__ */ new Set();
-  const nativeMove = (from, to, amount) => {
+  const unpaired = /* @__PURE__ */ new Map();
+  const nativeMove = (from, to, amount, side) => {
+    if (traced || amount === 0n) return;
     const key = `${from.toLowerCase()}|${to.toLowerCase()}|${amount}`;
-    if (traced || amount === 0n || fromEvents.has(key)) return;
-    fromEvents.add(key);
+    const p = unpaired.get(key) ?? { sent: 0, received: 0 };
+    unpaired.set(key, p);
+    const other = side === "sent" ? "received" : "sent";
+    if (p[other] > 0) {
+      p[other]--;
+      return;
+    }
+    p[side]++;
     bump("native", from, to, amount);
     out.push({ kind: "native", from: getAddress2(from), to: getAddress2(to), amount: amount.toString(), text: moveText(nativeAmount(amount, lookup), from, to, lookup, past2) });
   };
@@ -513,11 +566,13 @@ function stateChangesFromLogs(logs, lookup, past2 = false) {
     try {
       address = getAddress2(log.address);
     } catch {
+      out.push({ kind: "unknown", address: ZERO, text: "an event the skill can't read, from a contract it can't name" });
       continue;
     }
     const d = decode(log);
     if (!d) {
-      out.push({ kind: "unknown", address, ...log.topics[0] ? { topic0: log.topics[0] } : {}, text: `an event the skill can't read, from ${who(address, lookup)}` });
+      const topic0 = wellFormed(log) ? log.topics[0] : void 0;
+      out.push({ kind: "unknown", address, ...topic0 ? { topic0 } : {}, text: `an event the skill can't read, from ${who(address, lookup)}` });
       continue;
     }
     const a = d.args;
@@ -597,8 +652,8 @@ function stateChangesFromLogs(logs, lookup, past2 = false) {
         break;
       }
       default:
-        if (d.name === "Executed" && a.operationType === 0n) nativeMove(address, a.target, a.value);
-        if (d.name === "UniversalReceiver" && String(a.typeId).toLowerCase() === VALUE_RECEIVED) nativeMove(a.from, address, a.value);
+        if (d.name === "Executed" && a.operationType === 0n) nativeMove(address, a.target, a.value, "sent");
+        if (d.name === "UniversalReceiver" && String(a.typeId).toLowerCase() === VALUE_RECEIVED) nativeMove(a.from, address, a.value, "received");
         out.push({ kind: "plumbing", address, event: d.name, text: PLUMBING[d.name] ?? d.name });
     }
   }
@@ -654,10 +709,10 @@ function activeMask(permissions) {
   for (const [type, bit, sup] of TYPE_BIT) if ((permissions & P[bit]) !== 0n && !(sup && (permissions & P[sup]) !== 0n)) m |= type;
   return m;
 }
-var entryKey = (c) => `${lower(c.address)}|${lower(c.standard)}|${lower(c.selector)}`;
-var anyStandard = (c) => lower(c.standard) === WILDCARD_BYTES4;
-var anySelector = (c) => lower(c.selector) === WILDCARD_BYTES4;
-var isFullWildcard = (c) => isWildcardAddress(c.address) && anyStandard(c) && anySelector(c);
+var entryKey = (c2) => `${lower(c2.address)}|${lower(c2.standard)}|${lower(c2.selector)}`;
+var anyStandard = (c2) => lower(c2.standard) === WILDCARD_BYTES4;
+var anySelector = (c2) => lower(c2.selector) === WILDCARD_BYTES4;
+var isFullWildcard = (c2) => isWildcardAddress(c2.address) && anyStandard(c2) && anySelector(c2);
 var STANDARD_NAMES = Object.fromEntries(
   Object.entries(INTERFACE_IDS).map(([name, id]) => [id.toLowerCase(), name.replace(/_v0_\d+$/, "").replace(/^(LSP\d+|ERC\d+).*$/, "$1")])
 );
@@ -677,40 +732,40 @@ var SCOPE_PHRASES = Object.fromEntries(
     ["function setDataBatch(bytes32[],bytes[])", "change data on"]
   ].map(([sig, phrase]) => [toFunctionSelector(sig).toLowerCase(), phrase])
 );
-function describeAllowedEntry(c, names) {
+function describeAllowedEntry(c2, names) {
   const types = [];
-  if (c.callTypes & CALLTYPE.CALL) types.push("call");
-  if (c.callTypes & CALLTYPE.VALUE) types.push("send coins");
-  if (c.callTypes & CALLTYPE.STATICCALL) types.push("read");
-  if (c.callTypes & CALLTYPE.DELEGATECALL) types.push("run code inside the profile (delegate call)");
-  const std = anyStandard(c) ? void 0 : standardName(c.standard) ?? `contracts of the standard ${c.standard}`;
-  const target = isWildcardAddress(c.address) ? std ? `any ${std} contract` : "any contract" : `${names.who(c.address)}${std ? ` (${std})` : ""}`;
-  const onlyRead = c.callTypes === CALLTYPE.STATICCALL;
-  const onlyValue = c.callTypes === CALLTYPE.VALUE;
+  if (c2.callTypes & CALLTYPE.CALL) types.push("call");
+  if (c2.callTypes & CALLTYPE.VALUE) types.push("send coins");
+  if (c2.callTypes & CALLTYPE.STATICCALL) types.push("read");
+  if (c2.callTypes & CALLTYPE.DELEGATECALL) types.push("run code inside the profile (delegate call)");
+  const std = anyStandard(c2) ? void 0 : standardName(c2.standard) ?? `contracts of the standard ${c2.standard}`;
+  const target = isWildcardAddress(c2.address) ? std ? `any ${std} contract` : "any contract" : `${names.who(c2.address)}${std ? ` (${std})` : ""}`;
+  const onlyRead = c2.callTypes === CALLTYPE.STATICCALL;
+  const onlyValue = c2.callTypes === CALLTYPE.VALUE;
   let action;
-  if (anySelector(c)) action = onlyRead ? "read from" : onlyValue ? "send coins to" : "use anything on";
+  if (anySelector(c2)) action = onlyRead ? "read from" : onlyValue ? "send coins to" : "use anything on";
   else {
-    const sel2 = lower(c.selector);
+    const sel2 = lower(c2.selector);
     const phrase = SCOPE_PHRASES[sel2];
     const known = names.fn?.(sel2);
-    action = phrase ?? (known ? `call ${known.replace(/\(.*$/, "")} on` : `call one function (${c.selector}, which I can't name) on`);
-    if (onlyRead) action = `read (${known?.replace(/\(.*$/, "") ?? c.selector}) from`;
+    action = phrase ?? (known ? `call ${known.replace(/\(.*$/, "")} on` : `call one function (${c2.selector}, which I can't name) on`);
+    if (onlyRead) action = `read (${known?.replace(/\(.*$/, "") ?? c2.selector}) from`;
   }
   const extra = !onlyRead && !onlyValue && types.length > 1 ? ` (allowed: ${types.join(", ")})` : "";
   return `${action} ${target}${extra}`;
 }
 var EMPTY_SNAPSHOT = { state: "unavailable", list: [], controllers: {}, data: {} };
-function parseState(c, listed) {
+function parseState(c2, listed) {
   const state = { permissions: 0n, allowedCalls: [], allowedData: [], listed };
-  if (!c) return state;
-  if (L2(c.permissions).length === 64) state.permissions = BigInt(c.permissions);
+  if (!c2) return state;
+  if (L2(c2.permissions).length === 64) state.permissions = BigInt(c2.permissions);
   try {
-    state.allowedCalls = decodeAllowedCalls(c.allowedCalls);
+    state.allowedCalls = decodeAllowedCalls(c2.allowedCalls);
   } catch {
     state.allowedCalls = "invalid";
   }
   try {
-    state.allowedData = decodeAllowedDataKeys(c.allowedData);
+    state.allowedData = decodeAllowedDataKeys(c2.allowedData);
   } catch {
     state.allowedData = "invalid";
   }
@@ -758,6 +813,7 @@ function buildChange(snapshot, writes, opts = {}) {
   };
   const modules = [...opts.modules ?? []];
   const invalidList = [];
+  const general = [];
   for (const { key, value } of writes) {
     const routing = classifyDataKey2(key);
     const v = (value ?? "0x").toLowerCase();
@@ -827,6 +883,9 @@ function buildChange(snapshot, writes, opts = {}) {
         });
         break;
       }
+      case "lsp6-unknown":
+        if (!general.length) general.push({ id: "W25f" });
+        break;
       default:
         break;
     }
@@ -854,7 +913,7 @@ function buildChange(snapshot, writes, opts = {}) {
       (kind === "contract" ? contractAdminsAfter : adminCapableAfter).push(getAddress3(a));
     }
   }
-  return { context: opts.context ?? "approval", snapshot: snapshot.state, agentKey: opts.agentKey, universalReceiver: snapshot.universalReceiver, controllers, adminCapableAfter, contractAdminsAfter, modules };
+  return { context: opts.context ?? "approval", snapshot: snapshot.state, agentKey: opts.agentKey, universalReceiver: snapshot.universalReceiver, controllers, adminCapableAfter, contractAdminsAfter, modules, ...general.length ? { issues: general } : {} };
 }
 var namesOf = (v) => PERMISSION_NAMES.filter((n) => (v & P[n]) !== 0n);
 function collapse(names, held) {
@@ -863,8 +922,8 @@ function collapse(names, held) {
 var max = (a, b) => a > b ? a : b;
 function assessPermissionsChange(input, text) {
   const approval2 = input.context === "approval";
-  const vars = (c, more = {}) => ({ c, P: text.P, cur: text.cur, ...more });
-  const warn = (id, c, more = {}, key = id) => ({ id, tone: WARNING[key].tone, text: fill(WARNING[key].text, vars(c, more)) });
+  const vars = (c2, more = {}) => ({ c: c2, P: text.P, cur: text.cur, ...more });
+  const warn = (id, c2, more = {}, key = id) => ({ id, tone: WARNING[key].tone, text: fill(WARNING[key].text, vars(c2, more)) });
   const blocks = [];
   const validity = [];
   const selfWarnings = [];
@@ -874,9 +933,11 @@ function assessPermissionsChange(input, text) {
   let level = 0;
   let double = false;
   let reduces = false;
+  let lockRisk = false;
   let removesSelf = false;
+  for (const i of input.issues ?? []) validity.push(warn(i.id, void 0, { length: i.length }));
   for (const d of input.controllers) {
-    const c = text.names.who(d.address);
+    const c2 = text.names.who(d.address);
     const isAgentKey = !!input.agentKey && lower(input.agentKey) === lower(d.address);
     const before = d.before ?? { permissions: 0n, allowedCalls: [], allowedData: [], listed: false };
     const b = before.permissions;
@@ -886,9 +947,14 @@ function assessPermissionsChange(input, text) {
     const unknownBits = (addedBits & ~KNOWN_BITS) !== 0n;
     const warnings2 = [];
     let blockLevel = 0;
-    for (const i of d.issues) validity.push(warn(i.id, c, { length: i.length }));
-    const afterCalls = d.after.allowedCalls === "invalid" ? [] : d.after.allowedCalls;
-    const beforeCalls = before.allowedCalls === "invalid" ? [] : before.allowedCalls;
+    for (const i of d.issues) validity.push(warn(i.id, c2, { length: i.length }));
+    const joined = (list2) => {
+      const m = /* @__PURE__ */ new Map();
+      for (const e of list2) m.set(entryKey(e), m.has(entryKey(e)) ? { ...e, callTypes: m.get(entryKey(e)).callTypes | e.callTypes } : e);
+      return [...m.values()];
+    };
+    const afterCalls = d.after.allowedCalls === "invalid" ? [] : joined(d.after.allowedCalls);
+    const beforeCalls = before.allowedCalls === "invalid" ? [] : joined(before.allowedCalls);
     const afterData = d.after.allowedData === "invalid" ? [] : d.after.allowedData;
     const beforeData = before.allowedData === "invalid" ? [] : before.allowedData;
     const maskAfter = activeMask(a);
@@ -909,10 +975,10 @@ function assessPermissionsChange(input, text) {
       const std = anyStandard(e) ? "smart" : standardName(e.standard) ?? e.standard;
       if (isFullWildcard(e)) {
         scopeAdded.push(`${phrase} (rejected: this entry won't work)`);
-        info.push(warn("W10", c));
+        info.push(warn("W10", c2));
         continue;
       }
-      if ((e.callTypes & CALLTYPE.DELEGATECALL) !== 0 && (a & P.DELEGATECALL) === 0n) info.push(warn("W10b", c));
+      if ((e.callTypes & CALLTYPE.DELEGATECALL) !== 0 && (a & P.DELEGATECALL) === 0n) info.push(warn("W10b", c2));
       const wide = isWildcardAddress(e.address);
       if (newlyActive) {
         scopeGranted = true;
@@ -920,7 +986,7 @@ function assessPermissionsChange(input, text) {
         if (wide && (newlyActive & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0) {
           blockLevel = max(blockLevel, 2);
           const nft = /LSP8|ERC721/.test(std);
-          if (approval2) levelWarnings.push([2, warn(nft ? "W8a" : "W8", c, { standard: std })]);
+          if (approval2) levelWarnings.push([2, warn(nft ? "W8a" : "W8", c2, { standard: std })]);
           scopeAdded.push(`${phrase} (wide)`);
         } else {
           if ((newlyActive & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0) blockLevel = max(blockLevel, 1);
@@ -931,8 +997,8 @@ function assessPermissionsChange(input, text) {
         scopeAdded.push(`${phrase} (not in use yet)`);
         if (wide && (e.callTypes & (CALLTYPE.CALL | CALLTYPE.VALUE)) !== 0) {
           blockLevel = max(blockLevel, 1);
-          if (approval2) levelWarnings.push([1, warn("W8d", c, { standard: std, permission: dormantFor[0] ?? "Call" })]);
-        } else info.push(warn("W11d", c, { permission: dormantFor[0] ?? "Call" }));
+          if (approval2) levelWarnings.push([1, warn("W8d", c2, { standard: std, permission: dormantFor[0] ?? "Call" })]);
+        } else info.push(warn("W11d", c2, { permission: dormantFor[0] ?? "Call" }));
       }
     }
     for (const e of beforeCalls) {
@@ -943,8 +1009,8 @@ function assessPermissionsChange(input, text) {
         if (was & ~now) scopeLost = true;
       }
     }
-    if (d.writes.allowedCalls && afterCalls.length && (a & P.SUPER_CALL) !== 0n) info.push(warn("W11a", c));
-    if (d.writes.allowedData && afterData.length && (a & P.SUPER_SETDATA) !== 0n) info.push(warn("W11b", c));
+    if (d.writes.allowedCalls && afterCalls.length && (a & P.SUPER_CALL) !== 0n) info.push(warn("W11a", c2));
+    if (d.writes.allowedData && afterData.length && (a & P.SUPER_SETDATA) !== 0n) info.push(warn("W11b", c2));
     const dataActiveAfter = (a & P.SETDATA) !== 0n && (a & P.SUPER_SETDATA) === 0n;
     const dataActiveBefore = (b & P.SETDATA) !== 0n && (b & P.SUPER_SETDATA) === 0n;
     const beforeDataSet = new Set(beforeData.map(lower));
@@ -965,27 +1031,30 @@ function assessPermissionsChange(input, text) {
     const added = collapse(namesOf(addedBits), a);
     const removed = namesOf(removedBits).filter((n) => !SUPER_PAIRS.some(([sup, reg]) => reg === n && (a & P[sup]) !== 0n && (b & P[sup]) !== 0n));
     const noEffectRemoved = namesOf(removedBits).filter((n) => SUPER_PAIRS.some(([sup, reg]) => reg === n && (a & P[sup]) !== 0n && (b & P[sup]) !== 0n));
-    for (const n of noEffectRemoved) info.push(warn("W11c", c, { permission: fill(PERMISSION_COPY[SUPER_PAIRS.find(([, reg]) => reg === n)[0]].name, vars()) }));
+    for (const n of noEffectRemoved) info.push(warn("W11c", c2, { permission: fill(PERMISSION_COPY[SUPER_PAIRS.find(([, reg]) => reg === n)[0]].name, vars()) }));
     const activeCallEntries = (type) => afterCalls.some((e) => !isFullWildcard(e) && (e.callTypes & type) !== 0);
     for (const n of added) {
       let l = PERMISSION_COPY[n].level;
       const restricted = TYPE_BIT.find(([, bit]) => bit === n);
       if (restricted && restricted[2] && !activeCallEntries(restricted[0])) {
         l = 0;
-        if (approval2 && !info.some((w) => w.id === "W9a")) info.push(warn("W9a", c));
+        if (approval2 && !info.some((w) => w.id === "W9a")) info.push(warn("W9a", c2));
       }
       if (n === "SETDATA" && !afterData.length) {
         l = 0;
-        if (approval2) info.push(warn("W9b", c));
+        if (approval2) info.push(warn("W9b", c2));
       }
       blockLevel = max(blockLevel, l);
     }
     if (unknownBits) blockLevel = 3;
     const hadAccess = b !== 0n;
+    const blind = d.before === null;
+    const blindWipe = blind && d.writes.permissions && a === 0n;
+    const blindListCleared = blind && (d.writes.allowedCalls && !afterCalls.length || d.writes.allowedData && !afterData.length);
     let action;
     let edit;
-    if (isAgentKey && hadAccess && a === 0n && d.writes.permissions) action = "remove-self";
-    else if (hadAccess && a === 0n) action = "remove";
+    if (isAgentKey && (hadAccess || blindWipe) && a === 0n && d.writes.permissions) action = "remove-self";
+    else if ((hadAccess || blindWipe) && a === 0n) action = "remove";
     else if (!hadAccess && (a !== 0n || d.writes.listChange === "added")) action = "add";
     else {
       action = "edit";
@@ -993,6 +1062,8 @@ function assessPermissionsChange(input, text) {
       const revokes = removed.length > 0 || scopeLost || scopeRemoved.length > 0 && !scopeAdded.length;
       edit = grants && revokes ? "mixed" : grants ? "grant" : revokes ? "revoke" : scopeAdded.length || scopeRemoved.length || d.writes.listChange !== "none" ? "restrictions" : "noop";
       if (edit === "restrictions" && scopeAdded.length && scopeRemoved.length) edit = "mixed";
+      if (blindListCleared && edit !== "mixed") edit = grants ? "mixed" : "revoke";
+      else if (blind && edit === "noop") edit = "restrictions";
     }
     if (approval2) {
       const l3 = added.filter((n) => PERMISSION_COPY[n].level === 3);
@@ -1006,38 +1077,40 @@ function assessPermissionsChange(input, text) {
           added.includes("CHANGEEXTENSIONS") ? "W1y" : "",
           unknownBits ? "W1u" : ""
         ].filter(Boolean);
-        levelWarnings.push([3, { ...warn("W1", c), text: [warn("W1", c).text, ...reasons.map((r) => warn(r, c).text)].join(" ") }]);
+        levelWarnings.push([3, { ...warn("W1", c2), text: [warn("W1", c2).text, ...reasons.map((r) => warn(r, c2).text)].join(" ") }]);
       }
       const sc = added.includes("SUPER_CALL");
       const stv = added.includes("SUPER_TRANSFERVALUE");
       if (sc || stv) {
-        const w = warn(sc && stv ? "W2c" : sc ? "W2a" : "W2b", c);
-        levelWarnings.push([2, afterCalls.length ? w : { ...w, text: `${w.text} ${warn("N1", c).text}` }]);
+        const w = warn(sc && stv ? "W2c" : sc ? "W2a" : "W2b", c2);
+        levelWarnings.push([2, afterCalls.length ? w : { ...w, text: `${w.text} ${warn("N1", c2).text}` }]);
       }
-      if (added.includes("SUPER_SETDATA")) levelWarnings.push([1, { ...warn("W3v3", c), text: `${warn("W3v3", c).text} ${warn("N2", c).text}` }]);
-      if (added.includes("SIGN")) levelWarnings.push([1, warn("W33", c)]);
-      if (added.includes("ADDUNIVERSALRECEIVERDELEGATE") || added.includes("CHANGEUNIVERSALRECEIVERDELEGATE")) levelWarnings.push([1, warn("W14", c)]);
-      if (added.includes("REENTRANCY")) levelWarnings.push([1, warn("W7", c)]);
-      if ((b & (P.CHANGEOWNER | REPAIR_PERMISSIONS)) !== 0n && action === "edit" && edit !== "noop" && edit !== "revoke") info.push(warn("W16", c));
-      if (a !== 0n && !d.after.listed && (action === "add" || d.writes.listChange === "removed")) warnings2.push(warn("W13", c));
+      if (added.includes("SUPER_SETDATA")) levelWarnings.push([1, { ...warn("W3v3", c2), text: `${warn("W3v3", c2).text} ${warn("N2", c2).text}` }]);
+      if (added.includes("SIGN")) levelWarnings.push([1, warn("W33", c2)]);
+      if (added.includes("ADDUNIVERSALRECEIVERDELEGATE") || added.includes("CHANGEUNIVERSALRECEIVERDELEGATE")) levelWarnings.push([1, warn("W14", c2)]);
+      if (added.includes("REENTRANCY")) levelWarnings.push([1, warn("W7", c2)]);
+      if ((b & (P.CHANGEOWNER | REPAIR_PERMISSIONS)) !== 0n && action === "edit" && edit !== "noop" && edit !== "revoke") info.push(warn("W16", c2));
+      if (a !== 0n && !d.after.listed && (action === "add" || d.writes.listChange === "removed")) warnings2.push(warn("W13", c2));
       if (action === "remove") {
-        removal.push(warn("W18", c));
-        if (d.after.listed) removal.push(warn("W18a", c));
-        if (input.universalReceiver && lower(input.universalReceiver) === lower(d.address)) removal.push(warn("W24", c));
+        removal.push(warn("W18", c2));
+        if (d.after.listed) removal.push(warn("W18a", c2));
+        if (input.universalReceiver && lower(input.universalReceiver) === lower(d.address)) removal.push(warn("W24", c2));
       } else if (action === "edit" && (edit === "revoke" || edit === "mixed")) {
-        if (removed.length) removal.push(warn("W17", c));
-        if (d.writes.allowedCalls && !afterCalls.length && beforeCalls.some((e) => (e.callTypes & maskBefore) !== 0)) removal.push(warn("W17a", c));
-        if (d.writes.allowedData && !afterData.length && beforeData.length && dataActiveBefore) removal.push(warn("W17b", c));
+        if (removed.length) removal.push(warn("W17", c2));
+        if (d.writes.allowedCalls && !afterCalls.length && (blind || beforeCalls.some((e) => (e.callTypes & maskBefore) !== 0))) removal.push(warn("W17a", c2));
+        if (d.writes.allowedData && !afterData.length && (blind || beforeData.length && dataActiveBefore)) removal.push(warn("W17b", c2));
       }
       if (isAgentKey && action !== "remove-self") {
-        if ((removedBits & P.ADDCONTROLLER) !== 0n) selfWarnings.push(warn("W19a", c));
-        if ((removedBits & P.EDITPERMISSIONS) !== 0n) selfWarnings.push(warn("W19b", c));
+        if ((removedBits & P.ADDCONTROLLER) !== 0n) selfWarnings.push(warn("W19a", c2));
+        if ((removedBits & P.EDITPERMISSIONS) !== 0n) selfWarnings.push(warn("W19b", c2));
       }
-      if (action === "edit" && edit === "noop" && !d.issues.length) info.push(warn("W15", c));
-      if (d.before === null) info.push(warn("W26", c));
+      if (action === "edit" && edit === "noop" && !d.issues.length && !blind) info.push(warn("W15", c2));
+      if (blind) info.push(warn("W26", c2));
     }
     if (action === "remove-self") removesSelf = true;
-    if (action === "remove" || action === "remove-self" || edit === "revoke" || edit === "mixed" || d.writes.listChange === "removed" && a !== 0n) reduces = true;
+    const reducing = action === "remove" || action === "remove-self" || edit === "revoke" || edit === "mixed" || d.writes.listChange === "removed" && a !== 0n;
+    if (reducing) reduces = true;
+    if (blind ? d.writes.permissions && (a & REPAIR_PERMISSIONS) === 0n : reducing) lockRisk = true;
     if (action === "add" || added.some((n) => PERMISSION_COPY[n].level === 3 || n.startsWith("SUPER_") && n !== "SUPER_STATICCALL") || unknownBits) double = true;
     level = max(level, blockLevel);
     blocks.push({ address: d.address, isAgentKey, action, edit, added, removed, final: namesOf(a), unknownBits, level: blockLevel, scopeAdded, scopeRemoved, warnings: warnings2 });
@@ -1058,7 +1131,7 @@ function assessPermissionsChange(input, text) {
       else level = max(level, 1);
       double = true;
     } else if (m.kind === "extension") {
-      const fn = KNOWN_EXTENSION_SELECTORS2[m.selector.toLowerCase()]?.replace(/ \(.*$/, "") ?? text.names.fn?.(m.selector)?.replace(/\(.*$/, "") ?? `the function ${m.selector}`;
+      const fn = KNOWN_EXTENSION_SELECTORS2[m.selector.toLowerCase()]?.replace(/ \(.*$/, "") ?? text.names.fn?.(m.selector)?.replace(/\(.*$/, "") ?? "an unknown function";
       if (m.issue) validity.push(warn(m.issue.id, void 0, { length: m.issue.length }));
       const w = m.after === null ? warn("E2", void 0, { function: fn }) : warn("E1", void 0, { function: fn, extension: text.names.who(m.after) });
       moduleWarnings.push(w);
@@ -1075,34 +1148,36 @@ function assessPermissionsChange(input, text) {
       double = true;
     }
   }
-  const lockout = approval2 && reduces && input.adminCapableAfter.length === 0;
+  const lockout = approval2 && lockRisk && input.adminCapableAfter.length === 0;
   const lock = [];
   if (lockout) {
-    lock.push(warn("W20"));
-    if (removesSelf) lock.push(warn("W23"));
+    lock.push(warn(input.snapshot === "fresh" ? "W20" : "W20u"));
+    if (removesSelf && input.snapshot === "fresh") lock.push(warn("W23"));
     if (input.contractAdminsAfter?.length) lock.push(warn("W20c", void 0, { list: input.contractAdminsAfter.map((x) => text.names.who(x)).join(", ") }));
   } else if (approval2 && reduces && input.snapshot === "fresh") {
     const n = input.adminCapableAfter.length;
     info.push(warn(removesSelf ? "W22" : "W20s", void 0, { count: `${n} ${n === 1 ? "controller" : "controllers"}` }));
   }
   if (removesSelf && approval2) selfWarnings.unshift(warn("W21"));
-  if (reduces) double = true;
+  if (reduces || lockRisk) double = true;
   const invalid = validity.length > 0;
   if (invalid) validity.unshift(warn("W25"));
   levelWarnings.sort((x, y) => y[0] - x[0]);
   const self = selfWarnings.map((w) => lockout && w.id.startsWith("W19") ? { ...w, tone: "danger" } : w);
   const several = blocks.length > 1 && approval2 ? [warn("W32", void 0, { count: blocks.length })] : [];
-  const all = [...validity, ...lock, ...self, ...moduleWarnings, ...levelWarnings.map(([, w]) => w), ...removal, ...several, ...info];
+  const lockLate = lockout && input.snapshot !== "fresh" && !blocks.some((b) => b.action === "remove" || b.action === "remove-self");
+  const all = [...validity, ...lockLate ? [] : lock, ...self, ...moduleWarnings, ...levelWarnings.map(([, w]) => w), ...lockLate ? lock : [], ...removal, ...several, ...info];
   const warnings = approval2 ? all : validity;
   if (approval2 && warnings.some((w) => w.tone === "danger") && !invalid) warnings.splice(warnings.findLastIndex((w) => w.tone === "danger") + 1, 0, warn("W5i"));
   const seen = /* @__PURE__ */ new Set();
   const unique = warnings.filter((w) => seen.has(w.text) ? false : (seen.add(w.text), true));
-  const permissionWrite = blocks.length > 0;
+  const permissionWrite = blocks.length > 0 || (input.issues?.length ?? 0) > 0;
   let severity;
   if (invalid || lockout || level >= 2 || removesSelf) severity = "danger";
   else if (level === 1 || reduces) severity = "caution";
   else severity = permissionWrite || input.modules.length ? "notable" : "routine";
-  return { level, severity, tag: tagOf(blocks, input.modules), blocks, modules: moduleTexts, warnings: unique, lockout, invalid, confirm: double ? "double" : "single", permissionWrite };
+  const unreadable = (input.issues ?? []).some((i) => i.id === "W25f");
+  return { level, severity, tag: unreadable && !blocks.length && !input.modules.length ? "Unreadable permission change" : tagOf(blocks, input.modules), blocks, modules: moduleTexts, warnings: unique, lockout, invalid, confirm: double || unreadable ? "double" : "single", permissionWrite, ...unreadable ? { unreadable } : {} };
 }
 function tagOf(blocks, modules) {
   const own = modules.find((m) => m.kind === "ownership");
@@ -1127,9 +1202,9 @@ function tagOf(blocks, modules) {
 }
 function permissionRows(names, text, finalValue) {
   return names.map((n) => {
-    const c = PERMISSION_COPY[n];
+    const c2 = PERMISSION_COPY[n];
     const pair = SUPER_PAIRS.find(([sup, reg]) => sup === n && finalValue !== void 0 && (finalValue & P[reg]) !== 0n);
-    return `${fill(c.name, { ...text })}: ${fill(c.subtext, { ...text })}${pair ? ` Includes ${fill(PERMISSION_COPY[pair[1]].name, { ...text })}.` : ""}`;
+    return `${fill(c2.name, { ...text })}: ${fill(c2.subtext, { ...text })}${pair ? ` Includes ${fill(PERMISSION_COPY[pair[1]].name, { ...text })}.` : ""}`;
   });
 }
 var ALL_REGULAR_NOTE = "All regular permissions: everything except re-entrancy and delegate calls.";
@@ -1184,30 +1259,32 @@ var ZERO2 = "0x0000000000000000000000000000000000000000";
 var eq2 = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 var sel = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
 var NO_UNDO_SEND = "A transfer can't be taken back. Only the recipient can send it back.";
-function readCall(c, input, depth, out) {
+var KM_EXECUTE = parseAbi2(["function execute(bytes payload) payable returns (bytes)"]);
+var MAX_SAME_DANGER = 5;
+function readCall(c2, input, depth, out) {
   const L3 = input.lookup;
-  const fromKey = c.operation === void 0;
+  const fromKey = c2.operation === void 0;
   const source = fromKey ? "my key's gas money" : "my profile";
-  const target = who(c.to, L3);
-  const valueNote = c.value > 0n ? ` and send ${nativeAmount(c.value, L3)} with it` : "";
+  const target = who(c2.to, L3);
+  const valueNote = c2.value > 0n ? ` and send ${nativeAmount(c2.value, L3)} with it` : "";
   const push = (a) => out.acts.push(a);
-  if (c.operation === 1 || c.operation === 2) {
+  if (c2.operation === 1 || c2.operation === 2) {
     push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile" });
     return;
   }
-  if (c.operation === 3) {
+  if (c2.operation === 3) {
     push({ kind: "read", title: `Read from ${target}`, line: t(`read from ${target} (nothing changes)`, `read from ${target} (nothing changed)`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: "Reading changes nothing." });
     return;
   }
-  const s2 = sel(c.data);
-  if (s2 === "0x" && c.value === 0n) {
+  const s2 = sel(c2.data);
+  if (s2 === "0x" && c2.value === 0n) {
     push({ kind: "known-call", title: `Make an empty call to ${target}`, line: t(`make an empty call to ${target} (it sends nothing)`, `made an empty call to ${target} (it sent nothing)`), severity: "notable", dangers: [], reversible: "unknown", reversibleNote: "It depends on how the receiving contract reacts.", reason: "it calls a contract without saying what for" });
     return;
   }
   if (s2 === "0x") {
-    const amount = nativeAmount(c.value, L3);
+    const amount = nativeAmount(c2.value, L3);
     const dangers = [];
-    if (eq2(c.to, ZERO2)) dangers.push({ id: "X8", tone: "danger", text: `The recipient is the zero address: ${amount} would be destroyed, not sent to anyone.` });
+    if (eq2(c2.to, ZERO2)) dangers.push({ id: "X8", tone: "danger", text: `The recipient is the zero address: ${amount} would be destroyed, not sent to anyone.` });
     push({
       kind: "send",
       title: `Send ${amount} to ${target}`,
@@ -1217,14 +1294,22 @@ function readCall(c, input, depth, out) {
       reversible: "no",
       reversibleNote: NO_UNDO_SEND,
       ...dangers.length ? { reason: "the coins would be destroyed" } : {},
-      change: { kind: "native", from: (fromKey ? L3.signer : L3.profile) ?? c.to, to: c.to, amount: c.value.toString(), text: `send ${amount} from ${source} to ${target}` }
+      change: { kind: "native", from: (fromKey ? L3.signer : L3.profile) ?? c2.to, to: c2.to, amount: c2.value.toString(), text: `send ${amount} from ${source} to ${target}` }
     });
     return;
   }
-  const onProfile = eq2(c.to, L3.profile);
+  const onProfile = eq2(c2.to, L3.profile);
+  if (!onProfile && L3.profile && depth < 3 && s2 === "0x09c5eabe" && input.facts?.keyManagers?.some((k) => eq2(k, c2.to))) {
+    try {
+      const km = decodeFunctionData({ abi: KM_EXECUTE, data: c2.data });
+      readCall({ to: L3.profile, value: c2.value, data: km.args[0], operation: 0 }, input, depth + 1, out);
+      return;
+    } catch {
+    }
+  }
   let up;
   try {
-    up = decodeFunctionData({ abi: UP_ABI, data: c.data });
+    up = decodeFunctionData({ abi: UP_ABI, data: c2.data });
   } catch {
   }
   if (up) {
@@ -1251,13 +1336,13 @@ function readCall(c, input, depth, out) {
           reversible: "yes",
           reversibleNote: "Data can be changed again later.",
           ...plain ? {} : { reason: onProfile ? "it changes data stored on the profile" : `it changes data stored on ${target}` },
-          change: { kind: "data", contract: c.to, key, value, ...info.schemaName ? { keyName: info.schemaName } : {}, label: info.label, class: routing.class, text: `change ${info.label}${where}` }
+          change: { kind: "data", contract: c2.to, key, value, ...info.schemaName ? { keyName: info.schemaName } : {}, label: info.label, class: routing.class, text: `change ${info.label}${where}` }
         });
       });
       return;
     }
     if (up.functionName === "transferOwnership" || up.functionName === "acceptOwnership" || up.functionName === "renounceOwnership") {
-      out.modules.push({ kind: "ownership", fn: up.functionName, contract: c.to, onProfile, ...up.functionName === "transferOwnership" ? { newOwner: getAddress4(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}, ...up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {} });
+      out.modules.push({ kind: "ownership", fn: up.functionName, contract: c2.to, onProfile, ...up.functionName === "transferOwnership" ? { newOwner: getAddress4(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}, ...up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {} });
       return;
     }
     if ((up.functionName === "execute" || up.functionName === "executeBatch") && depth < 3) {
@@ -1276,12 +1361,12 @@ function readCall(c, input, depth, out) {
   }
   let d;
   try {
-    d = decodeFunctionData({ abi: ACTION_ABI, data: c.data });
+    d = decodeFunctionData({ abi: ACTION_ABI, data: c2.data });
   } catch {
   }
   if (d) {
     const a = d.args ?? [];
-    const token = c.to;
+    const token = c2.to;
     const tk = tokenName(token, L3);
     const facts = L3.tokens[token.toLowerCase()];
     const nftByFacts = facts?.standard === "ERC721" || facts?.standard === "LSP8";
@@ -1331,12 +1416,39 @@ function readCall(c, input, depth, out) {
           if (a.length === 5) return bytes32(a[2]) ? sendAct(a[0], a[1], `the NFT ${id(a[2])} of ${tk}`, tokenChange(a[0], a[1], void 0, String(a[2]))) : sendAct(a[0], a[1], tokenAmount(token, a[2], L3), tokenChange(a[0], a[1], a[2]));
           return sendAct(L3.profile ?? token, a[0], tokenAmount(token, a[1], L3), tokenChange(L3.profile ?? token, a[0], a[1]));
         case "transferBatch": {
-          const n = a[1].length;
-          const nft = a[2].every(bytes32);
-          const total = nft ? `${plural(n, "NFT")} of ${tk}` : tokenAmount(token, a[2].reduce((x, y) => x + BigInt(y), 0n), L3);
-          const first = sendAct(a[0][0] ?? ZERO2, a[1][0] ?? ZERO2, total, tokenChange(a[0][0] ?? ZERO2, a[1][0] ?? ZERO2));
-          const tos = [...new Set(a[1].map((x) => x.toLowerCase()))];
-          return { ...first, title: `Send ${total} to ${plural(tos.length, "recipient")}`, line: t(`send ${total} from my profile to ${tos.length === 1 ? who(tos[0], L3) : plural(tos.length, "recipient")}`, `sent ${total} from my profile to ${tos.length === 1 ? who(tos[0], L3) : plural(tos.length, "recipient")}`) };
+          const froms = a[0];
+          const tos = a[1];
+          const amounts = a[2];
+          const n = Math.max(froms.length, tos.length, amounts.length);
+          const nft = amounts.every(bytes32);
+          const total = nft ? `${plural(tos.length, "NFT")} of ${tk}` : tokenAmount(token, amounts.reduce((x, y) => x + BigInt(y), 0n), L3);
+          const each = Array.from({ length: n }, (_x, i) => {
+            const one = amounts[i] === void 0 ? "an item" : nft ? `the NFT ${id(amounts[i])} of ${tk}` : tokenAmount(token, amounts[i], L3);
+            return sendAct(froms[i] ?? ZERO2, tos[i] ?? ZERO2, one, tokenChange(froms[i] ?? ZERO2, tos[i] ?? ZERO2));
+          });
+          const first = each[0] ?? sendAct(ZERO2, ZERO2, total, tokenChange(ZERO2, ZERO2));
+          const seenText = /* @__PURE__ */ new Set();
+          const all = each.flatMap((x) => x.dangers).filter((x) => seenText.has(x.text) ? false : (seenText.add(x.text), true));
+          const dangers = [];
+          for (const idOf of ["X8", "X9", "X10"]) {
+            const same = all.filter((x) => x.id === idOf);
+            dangers.push(...same.slice(0, MAX_SAME_DANGER));
+            if (same.length > MAX_SAME_DANGER) dangers.push({ id: idOf, tone: same[0].tone, text: `The same goes for ${plural(same.length - MAX_SAME_DANGER, "more item")} of this batch.` });
+          }
+          if (froms.length !== tos.length || tos.length !== amounts.length) dangers.push({ id: "X13", tone: "caution", text: "The lists of this batch do not have the same length, so I can't match every amount to its recipient." });
+          const severity = dangers.some((x) => x.tone === "danger") ? "danger" : dangers.length ? "caution" : "routine";
+          const uniqueTos = [...new Set(tos.map((x) => x.toLowerCase()))];
+          const allMine = froms.every((f) => eq2(f, L3.profile) || eq2(f, L3.signer));
+          const where = uniqueTos.length === 1 ? who(uniqueTos[0], L3) : plural(uniqueTos.length, "recipient");
+          const { reason: _r, ...rest } = first;
+          return {
+            ...rest,
+            severity,
+            dangers,
+            ...dangers[0] ? { reason: "it is not a plain transfer from my own profile" } : {},
+            title: `Send ${total} to ${plural(uniqueTos.length, "recipient")}`,
+            line: allMine ? t(`send ${total} from my profile to ${where}`, `sent ${total} from my profile to ${where}`) : t(`move ${total} to ${where}, some of it from other accounts`, `moved ${total} to ${where}, some of it from other accounts`)
+          };
         }
         case "transferFrom":
         case "safeTransferFrom":
@@ -1380,8 +1492,20 @@ function readCall(c, input, depth, out) {
             ...away ? { reason: "it sends the profile's gas deposit to another address" } : {}
           };
         }
-        case "depositTo":
-          return { kind: "send", title: `Add ${nativeAmount(c.value, L3)} to a gas deposit`, line: t(`add ${nativeAmount(c.value, L3)} from ${source} to the gas deposit of ${who(a[0], L3)}`, `added ${nativeAmount(c.value, L3)} from ${source} to the gas deposit of ${who(a[0], L3)}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: "A gas deposit can be withdrawn again by its owner." };
+        case "depositTo": {
+          const amount = nativeAmount(c2.value, L3);
+          const away = !eq2(a[0], L3.profile);
+          return {
+            kind: "send",
+            title: `Add ${amount} to a gas deposit`,
+            line: t(`add ${amount} from ${source} to the gas deposit of ${who(a[0], L3)}`, `added ${amount} from ${source} to the gas deposit of ${who(a[0], L3)}`),
+            severity: away ? "caution" : "routine",
+            dangers: away ? [{ id: "X11", tone: "caution", text: `The money goes into the gas deposit of another account, ${who(a[0], L3)}, not my profile's. Only that account can take it out again.` }] : [],
+            reversible: away ? "no" : "yes",
+            reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.",
+            ...away ? { reason: "it pays into another account's gas deposit" } : {}
+          };
+        }
         case "follow":
         case "unfollow":
           return { kind: "social", title: `${cap(d.functionName)} ${who(a[0], L3)}`, line: t(`${d.functionName} ${who(a[0], L3)}`, `${d.functionName}ed ${who(a[0], L3)}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: d.functionName === "follow" ? "A follow can be undone any time." : "You can follow again any time." };
@@ -1397,7 +1521,7 @@ function readCall(c, input, depth, out) {
       }
     })();
     if (act) {
-      if (c.value > 0n && d.functionName !== "depositTo") act.line = t(`${act.line.will}${valueNote}`, `${act.line.did} and sent ${nativeAmount(c.value, L3)} with it`);
+      if (c2.value > 0n && d.functionName !== "depositTo") act.line = t(`${act.line.will}${valueNote}`, `${act.line.did} and sent ${nativeAmount(c2.value, L3)} with it`);
       push(act);
       return;
     }
@@ -1407,7 +1531,7 @@ function readCall(c, input, depth, out) {
     push({
       kind: "known-call",
       title: `Call ${name} on ${target}`,
-      line: t(`call "${name}" on ${target}${valueNote}`, `called "${name}" on ${target}${c.value > 0n ? ` and sent ${nativeAmount(c.value, L3)} with it` : ""}`),
+      line: t(`call "${name}" on ${target}${valueNote}`, `called "${name}" on ${target}${c2.value > 0n ? ` and sent ${nativeAmount(c2.value, L3)} with it` : ""}`),
       severity: "notable",
       dangers: [],
       reversible: "unknown",
@@ -1419,7 +1543,7 @@ function readCall(c, input, depth, out) {
   push({
     kind: "unknown-call",
     title: `Call an unknown function on ${target}`,
-    line: t(`call a function I can't read on ${target}${valueNote}`, `called a function I can't read on ${target}${c.value > 0n ? ` and sent ${nativeAmount(c.value, L3)} with it` : ""}`),
+    line: t(`call a function I can't read on ${target}${valueNote}`, `called a function I can't read on ${target}${c2.value > 0n ? ` and sent ${nativeAmount(c2.value, L3)} with it` : ""}`),
     severity: "caution",
     dangers: [{ id: "X1", tone: "caution", text: "A function I can't read can move assets or give rights away, so I can't promise what this does." }],
     reversible: "unknown",
@@ -1434,15 +1558,24 @@ function explainAction(input) {
   const P2 = input.profileWord ?? "the";
   const done = input.done === true;
   const parts = { acts: [], writes: [], modules: [] };
-  const calls = input.calls.length ? input.calls : input.payload && L3.profile ? [{ to: L3.profile, value: 0n, data: input.payload, operation: 0 }] : [];
-  for (const c of calls) readCall(c, input, 0, parts);
+  const calls = [...input.calls, ...input.payload && L3.profile ? [{ to: L3.profile, value: 0n, data: input.payload, operation: 0 }] : []];
+  for (const c2 of calls) readCall(c2, input, 0, parts);
   const sim = input.simulation;
   const previewed = sim?.report.method === "eth_simulateV1" || sim?.report.method === "receipt";
   const allChanges = sim && previewed && !sim.report.reverted ? stateChangesFromLogs(sim.logs, L3, done) : [];
   const MAX_CHANGES = 80;
-  const cut = allChanges.length > MAX_CHANGES ? allChanges.length - MAX_CHANGES : 0;
-  const simChanges = cut ? [...allChanges.filter((c) => c.kind !== "balance").slice(0, MAX_CHANGES), ...allChanges.filter((c) => c.kind === "balance")] : allChanges;
-  const simWrites = simChanges.filter((c) => c.kind === "data" && eq2(c.contract, L3.profile) && classifyDataKey3(c.key).admin).map((c) => ({ key: c.key, value: c.value ?? "0x" }));
+  const noise = (c2) => c2.kind === "plumbing" || c2.kind === "unknown";
+  const listed = allChanges.filter((c2) => c2.kind !== "balance");
+  const cut = listed.length > MAX_CHANGES ? listed.length - MAX_CHANGES : 0;
+  const kept = cut ? new Set([...listed.filter((c2) => !noise(c2)), ...listed.filter(noise)].slice(0, MAX_CHANGES)) : void 0;
+  const simChanges = kept ? [...listed.filter((c2) => kept.has(c2)), ...allChanges.filter((c2) => c2.kind === "balance")] : allChanges;
+  const cutUnread = kept ? listed.filter((c2) => !kept.has(c2) && c2.kind === "unknown").length : 0;
+  const simWrites = allChanges.filter((c2) => c2.kind === "data" && eq2(c2.contract, L3.profile) && classifyDataKey3(c2.key).admin).map((c2) => ({ key: c2.key, value: c2.value ?? "0x" }));
+  for (const w of simWrites) {
+    if (w.value.length !== 2 + 512) continue;
+    const planned = parts.writes.findLast((p) => eq2(p.key, w.key));
+    if (planned && planned.value.length > w.value.length && planned.value.toLowerCase().startsWith(w.value.toLowerCase())) w.value = planned.value;
+  }
   const writes = simWrites.length ? simWrites : parts.writes;
   const undeclared = simWrites.length > 0 && parts.writes.length === 0;
   let assessment;
@@ -1463,9 +1596,9 @@ function explainAction(input) {
   if (assessment) {
     severity = worst(severity, assessment.severity);
     for (const b of assessment.blocks) {
-      const c = b.isAgentKey ? b.action === "edit" ? "my key" : "my own key" : `the controller ${who(b.address, L3)}`;
+      const c2 = b.isAgentKey ? b.action === "edit" ? "my key" : "my own key" : `the controller ${who(b.address, L3)}`;
       const gone = b.action === "remove" || b.action === "remove-self";
-      effects.push(b.action === "add" ? `${done ? "Added" : "Add"} ${c} to ${P2} profile` : gone ? `${done ? "Removed" : "Remove"} ${c} from ${P2} profile` : `${done ? "Changed" : "Change"} what ${c} may do on ${P2} profile`);
+      effects.push(b.action === "add" ? `${done ? "Added" : "Add"} ${c2} to ${P2} profile` : gone ? `${done ? "Removed" : "Remove"} ${c2} from ${P2} profile` : `${done ? "Changed" : "Change"} what ${c2} may do on ${P2} profile`);
       const finalValue = b.final.reduce((m, n) => m | PERMISSIONS2[n], 0n);
       if (b.added.length) {
         effects.push(`  It gets: ${finalValue === 0x7f3f7fn && b.action === "add" ? ALL_REGULAR_NOTE : ""}`.trimEnd());
@@ -1489,47 +1622,65 @@ function explainAction(input) {
     }
     for (const m of assessment.modules) if (!effects.includes(m.text)) effects.push(m.text);
     dangers.push(...assessment.warnings);
-    reasons.push(assessment.lockout ? "it could lock everyone out of the profile" : assessment.invalid ? "the profile's Key Manager would reject it" : parts.modules.some((m) => m.kind === "ownership") ? "it changes who owns the profile" : assessment.permissionWrite ? "it changes who may act for the profile and what they may do" : "it changes code that runs for the profile");
+    reasons.push(assessment.lockout ? "it could lock everyone out of the profile" : assessment.invalid ? assessment.unreadable ? "I can't read this permission change" : "the profile's Key Manager would reject it" : parts.modules.some((m) => m.kind === "ownership") ? "it changes who owns the profile" : assessment.permissionWrite ? "it changes who may act for the profile and what they may do" : "it changes code that runs for the profile");
     if (undeclared && !done) {
       severity = "danger";
       dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who controls ${P2} profile. Treat it as a takeover attempt unless you started this yourself.` });
     }
   }
-  const shown = simChanges.filter((c) => c.kind !== "plumbing" && !(c.kind === "data" && assessment && eq2(c.contract, L3.profile) && classifyDataKey3(c.key).admin));
-  const visible = shown.filter((c) => c.kind !== "unknown" && c.kind !== "balance");
-  if (visible.length) for (const c of shown) effects.push(cap(c.text));
+  const shown = simChanges.filter((c2) => c2.kind !== "plumbing" && !(c2.kind === "data" && assessment && eq2(c2.contract, L3.profile) && classifyDataKey3(c2.key).admin));
+  const visible = shown.filter((c2) => c2.kind !== "unknown" && c2.kind !== "balance");
+  if (visible.length) for (const c2 of shown) effects.push(cap(c2.text));
   else {
     for (const a of parts.acts) effects.push(cap(line(a.line)));
-    for (const c of shown) effects.push(cap(c.text));
+    for (const c2 of shown) effects.push(cap(c2.text));
   }
-  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here.`);
+  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${cutUnread ? ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)` : ""}. Everything was checked, also what is not listed.`);
   if (sim?.report.reverted && !done) {
     severity = worst(severity, "caution");
-    dangers.unshift({ id: "X0", tone: "caution", text: `Right now it would fail (${sim.report.reverted}), and nothing would change.` });
+    dangers.unshift({ id: "X0", tone: "caution", text: `Right now it would fail (${stripUnsafe(sim.report.reverted, 260)}), and nothing would change.` });
     reasons.unshift("it would fail right now");
   }
+  if (sim?.report.incomplete && !done) {
+    severity = worst(severity, "caution");
+    dangers.push({ id: "X12", tone: "caution", text: `${sim.report.incomplete} Something may be missing from this explanation.` });
+    reasons.push("the preview was too large to read completely");
+  }
   if (!done) {
-    const planned = parts.acts.map((a) => a.change).filter((c) => !!c);
-    const announced = (c) => planned.some((p) => p.kind === c.kind && (p.kind !== "approval" || c.kind === "approval" && eq2(p.spender, c.spender) && eq2(p.token, c.token)) && (p.kind !== "token" || c.kind === "token" && eq2(p.token, c.token)));
-    for (const c of simChanges) {
-      if (c.kind === "approval" && !c.revoked && eq2(c.owner, L3.profile) && !announced(c)) {
-        severity = worst(severity, c.unlimited ? "danger" : "caution");
-        dangers.push({ id: c.unlimited ? "X3" : "X4", tone: c.unlimited ? "danger" : "caution", text: `The simulation shows a right the call did not announce: ${c.text}.` });
-        reasons.push("it lets someone else take assets out of the profile later");
-      }
-      if ((c.kind === "token" || c.kind === "native") && eq2(c.from, L3.profile) && !announced(c) && !parts.acts.some((a) => a.kind === "send" && c.kind === "native" && parts.acts.length === 1)) {
+    const planned = parts.acts.map((a) => a.change).filter((c2) => !!c2);
+    const announced = (c2) => planned.some((p) => p.kind === c2.kind && (p.kind !== "approval" || c2.kind === "approval" && eq2(p.spender, c2.spender) && eq2(p.token, c2.token)) && (p.kind !== "token" || c2.kind === "token" && eq2(p.token, c2.token)));
+    const rights = [];
+    const leaving = [];
+    let ownershipChange = false;
+    for (const c2 of allChanges) {
+      if (c2.kind === "approval" && !c2.revoked && eq2(c2.owner, L3.profile) && !announced(c2)) rights.push(c2);
+      if ((c2.kind === "token" || c2.kind === "native") && eq2(c2.from, L3.profile) && !announced(c2) && !parts.acts.some((a) => a.kind === "send" && c2.kind === "native" && parts.acts.length === 1)) {
         const quiet = parts.acts.every((a) => a.kind === "known-call" || a.kind === "unknown-call");
-        if (quiet || c.kind === "token") {
-          severity = worst(severity, "caution");
-          dangers.push({ id: "X5", tone: "caution", text: `The simulation shows assets leaving my profile that the call does not name: ${c.text}.` });
-        }
+        if (quiet || c2.kind === "token") leaving.push(c2);
       }
-      if (c.kind === "ownership" && eq2(c.contract, L3.profile) && !parts.modules.some((m) => m.kind === "ownership")) {
-        severity = "danger";
-        dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who owns ${P2} profile.` });
-      }
+      if (c2.kind === "ownership" && eq2(c2.contract, L3.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    const unread = simChanges.filter((c) => c.kind === "unknown").length;
+    if (rights.length) {
+      const unlimited = rights.filter((c2) => c2.kind === "approval" && c2.unlimited);
+      severity = worst(severity, unlimited.length ? "danger" : "caution");
+      const ordered2 = [...unlimited, ...rights.filter((c2) => !unlimited.includes(c2))];
+      for (const c2 of ordered2.slice(0, MAX_SAME_DANGER)) {
+        const u = c2.kind === "approval" && c2.unlimited;
+        dangers.push({ id: u ? "X3" : "X4", tone: u ? "danger" : "caution", text: `The simulation shows a right the call did not announce: ${c2.text}.` });
+      }
+      if (ordered2.length > MAX_SAME_DANGER) dangers.push({ id: unlimited.length > MAX_SAME_DANGER ? "X3" : "X4", tone: unlimited.length > MAX_SAME_DANGER ? "danger" : "caution", text: `The simulation shows ${plural(ordered2.length - MAX_SAME_DANGER, "more right")} like these that the call did not announce.` });
+      reasons.push("it lets someone else take assets out of the profile later");
+    }
+    if (leaving.length) {
+      severity = worst(severity, "caution");
+      for (const c2 of leaving.slice(0, MAX_SAME_DANGER)) dangers.push({ id: "X5", tone: "caution", text: `The simulation shows assets leaving my profile that the call does not name: ${c2.text}.` });
+      if (leaving.length > MAX_SAME_DANGER) dangers.push({ id: "X5", tone: "caution", text: `The simulation shows ${plural(leaving.length - MAX_SAME_DANGER, "more move")} like these out of my profile that the call does not name.` });
+    }
+    if (ownershipChange) {
+      severity = "danger";
+      dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who owns ${P2} profile.` });
+    }
+    const unread = allChanges.filter((c2) => c2.kind === "unknown").length;
     if (unread) dangers.push({ id: "X7", tone: "info", text: `${plural(unread, "event")} in the simulation ${unread === 1 ? "is" : "are"} of a kind I can't read, so I can't tell you everything this does.` });
     if (sim && !previewed && parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call")) {
       dangers.push({ id: "X6", tone: "caution", text: "The effects could not be previewed, so I can only tell you what the call says, not what it really does." });
@@ -1548,20 +1699,22 @@ function explainAction(input) {
     const b = assessment.blocks[0];
     const ownership = parts.modules.find((m) => m.kind === "ownership");
     if (ownership && ownership.kind === "ownership") {
-      const c = eq2(ownership.contract, L3.profile) ? `${P2} profile` : who(ownership.contract, L3);
-      core = ownership.fn === "transferOwnership" ? `${done ? "started" : "start"} moving ownership of ${c} to ${who(ownership.newOwner ?? ZERO2, L3)}` : ownership.fn === "acceptOwnership" ? `${done ? "accepted" : "accept"} ownership of ${c}` : `${done ? "took" : "take"} a step to remove the owner of ${c} for good`;
+      const c2 = eq2(ownership.contract, L3.profile) ? `${P2} profile` : who(ownership.contract, L3);
+      core = ownership.fn === "transferOwnership" ? `${done ? "started" : "start"} moving ownership of ${c2} to ${who(ownership.newOwner ?? ZERO2, L3)}` : ownership.fn === "acceptOwnership" ? `${done ? "accepted" : "accept"} ownership of ${c2}` : `${done ? "took" : "take"} a step to remove the owner of ${c2} for good`;
     } else if (b) {
-      const c = b.isAgentKey ? "my own key" : who(b.address, L3);
+      const c2 = b.isAgentKey ? "my own key" : who(b.address, L3);
       const many = assessment.blocks.length > 1 ? ` and ${plural(assessment.blocks.length - 1, "more controller")}` : "";
       const names = (n) => joinAnd(n.slice(0, 3).map((x) => x.split(":")[0])) + (n.length > 3 ? ` and ${n.length - 3} more` : "");
       const got = permissionRows(b.added, { P: P2, cur: L3.nativeSymbol });
       const lost = permissionRows(b.removed, { P: P2, cur: L3.nativeSymbol });
-      if (b.action === "add") core = `${done ? "added" : "add"} ${c}${many} as a controller of ${P2} profile${got.length ? ` with ${got.length > 8 ? "full permissions" : names(got)}` : ""}`;
-      else if (b.action === "remove" || b.action === "remove-self") core = `${done ? "removed" : "remove"} ${c}${many} from ${P2} profile's controllers`;
-      else if (b.edit === "noop") core = `${done ? "re-wrote" : "re-write"} the permissions of ${c} without changing them`;
-      else core = `${done ? "changed" : "change"} what ${c}${many} may do on ${P2} profile${got.length ? `: it gets ${names(got)}` : ""}${lost.length ? `${got.length ? ";" : ":"} it loses ${names(lost)}` : ""}${!got.length && !lost.length ? " (its allowed list)" : ""}`;
-    } else core = `${done ? "changed" : "change"} code that runs for ${P2} profile (${assessment.tag.toLowerCase()})`;
-    if (parts.acts.length) core += `, and ${plural(parts.acts.length, "more thing")}`;
+      if (b.action === "add") core = `${done ? "added" : "add"} ${c2}${many} as a controller of ${P2} profile${got.length ? ` with ${got.length > 8 ? "full permissions" : names(got)}` : ""}`;
+      else if (b.action === "remove" || b.action === "remove-self") core = `${done ? "removed" : "remove"} ${c2}${many} from ${P2} profile's controllers`;
+      else if (b.edit === "noop") core = `${done ? "re-wrote" : "re-write"} the permissions of ${c2} without changing them`;
+      else core = `${done ? "changed" : "change"} what ${c2}${many} may do on ${P2} profile${got.length ? `: it gets ${names(got)}` : ""}${lost.length ? `${got.length ? ";" : ":"} it loses ${names(lost)}` : ""}${!got.length && !lost.length ? " (its allowed list)" : ""}`;
+    } else if (!parts.modules.length && !assessment.modules.length) core = `${done ? "wrote" : "write"} a controller key I can't read on ${P2} profile`;
+    else core = `${done ? "changed" : "change"} code that runs for ${P2} profile (${assessment.tag.toLowerCase()})`;
+    if (parts.acts.length === 1) core += `, and also ${line(parts.acts[0].line)}`;
+    else if (parts.acts.length) core += `, and ${plural(parts.acts.length, "more thing")}`;
   } else if (first) {
     headline = parts.acts.length > 1 ? `${first.title}, and ${plural(parts.acts.length - 1, "more step")}` : first.title;
     core = parts.acts.length <= 2 ? joinAnd(parts.acts.map((a) => line(a.line))) : `${line(first.line)}, and ${plural(parts.acts.length - 1, "more step")}`;
@@ -1604,7 +1757,7 @@ function explainAction(input) {
     confirmFirst,
     ...confirmFirst ? { confirmReason: reasons[0] ?? top?.text ?? "it is more than a routine action" } : {},
     simulation: report,
-    stateChanges: simChanges.length ? simChanges : parts.acts.map((a) => a.change).filter((c) => !!c && c.text !== ""),
+    stateChanges: simChanges.length ? simChanges : parts.acts.map((a) => a.change).filter((c2) => !!c2 && c2.text !== ""),
     done,
     ...parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call") ? { unread: parts.acts.filter((a) => a.kind === "unknown-call" || a.kind === "known-call").length } : {}
   };
@@ -1614,14 +1767,14 @@ function explainAction(input) {
 var coins = (wei, chainId, w) => `${approx(formatUnits(BigInt(wei), 18))} ${w.symbol(chainId)}`;
 var tokenOf = (token, amount, w) => tokenAmount(token, amount, { tokens: w.tokens ?? {} });
 function whyInWords(r, w) {
-  const c = r.chainId ?? w.defaultChain ?? "*";
+  const c2 = r.chainId ?? w.defaultChain ?? "*";
   switch (r.code) {
     case "native-per-day":
       if (!r.cap || r.cap === "0") return "you haven't given me a daily amount to spend on my own";
-      return `that's above your daily limit of ${coins(r.cap, c, w)}${r.used && r.used !== "0" ? ` (${coins(r.used, c, w)} already used today)` : ""}`;
+      return `that's above your daily limit of ${coins(r.cap, c2, w)}${r.used && r.used !== "0" ? ` (${coins(r.used, c2, w)} already used today)` : ""}`;
     case "native-per-tx":
       if (!r.cap || r.cap === "0") return "you haven't given me an amount I may send on my own";
-      return `that's above the ${coins(r.cap, c, w)} I may send in one go`;
+      return `that's above the ${coins(r.cap, c2, w)} I may send in one go`;
     case "token-no-budget":
       return "this token has no budget yet";
     case "token-per-tx":
@@ -1643,7 +1796,7 @@ function whyInWords(r, w) {
     case "relay-window":
       return `the signed call would stay valid for ${duration(Number(r.amount ?? 0))}, longer than my limit of ${duration(Number(r.cap ?? 0))}`;
     case "fee-ceiling":
-      return `its fee could reach ${coins(r.amount ?? "0", c, w)}, above my usual ceiling of ${coins(r.cap ?? "0", c, w)}`;
+      return `its fee could reach ${coins(r.amount ?? "0", c2, w)}, above my usual ceiling of ${coins(r.cap ?? "0", c2, w)}`;
     case "uncounted":
       return "it moves assets in a way I can't count against a budget";
     case "admin":
@@ -1654,7 +1807,7 @@ function whyInWords(r, w) {
 }
 function plainReason(text, w) {
   if (/removes the LAST controller/.test(text)) return "this removes the last controller that can change permissions or ownership: nobody could change controllers again, so nobody could ever repair or recover the profile's access";
-  return text.replace(/\bon chain (\d+)\b/g, (_m, id) => `on ${w.chain(id)}`).replace(/\bchain (\d+)\b/g, (_m, id) => w.chain(id)).replace(/\s*\((?:drop it|use|run|pass)[^)]*\)/g, "").replace(/--([a-z][a-z0-9-]*)/g, (_m, f) => `the "${f.replace(/-/g, " ")}" option`).replace(/ x402MaxPerPaymentUSDC| of x402MonthlyUSDC [0-9.]+ USDC/g, "").replace(/policy\.json/g, "my limits").replace(/\[/g, "(").replace(/\]/g, ")");
+  return stripUnsafe(text, 400).replace(/\bon chain (\d+)\b/g, (_m, id) => `on ${w.chain(id)}`).replace(/\bchain (\d+)\b/g, (_m, id) => w.chain(id)).replace(/\s*\((?:drop it|use|run|pass)[^)]*\)/g, "").replace(/--([a-z][a-z0-9-]*)/g, (_m, f) => `the "${f.replace(/-/g, " ")}" option`).replace(/\(([0-9.]+) of x402MonthlyUSDC ([0-9.]+) USDC\)/g, "($1 USDC left of the $2 USDC monthly limit)").replace(/ x402MaxPerPaymentUSDC| x402MonthlyUSDC/g, "").replace(/policy\.json/g, "my limits").replace(/\[/g, "(").replace(/\]/g, ")");
 }
 var LEVEL_WORDS = {
   look: { name: "Look", means: "I can look but never change or send anything", worstCase: "nothing can be moved or signed" },
@@ -1673,21 +1826,39 @@ var tokenBudgetWords = (key, b, w) => {
   if (b.perDay === "unlimited") return `any amount of ${name}${where}, unlimited allowances included`;
   return `up to ${tokenOf(token, b.perDay, w)} a day${where}${b.perTx ? ` (${tokenOf(token, b.perTx, w)} in one go)` : ""}`;
 };
+function x402Words(p) {
+  const set = (v) => !!v && !/^0*(\.0*)?$/.test(v);
+  const per = set(p.x402MaxPerPaymentUSDC);
+  const month = set(p.x402MonthlyUSDC);
+  if (per && month) return { alone: true, half: false, text: `up to $${p.x402MaxPerPaymentUSDC} per item and $${p.x402MonthlyUSDC} a month` };
+  if (month) return { alone: false, half: true, text: `$${p.x402MonthlyUSDC} a month is set, but the amount per item is 0` };
+  if (per) return { alone: false, half: true, text: `$${p.x402MaxPerPaymentUSDC} per item is set, but the monthly amount is 0` };
+  return { alone: false, half: false, text: "" };
+}
 function limitsInWords(p, w) {
   const out = [];
   if (p.maxTxPerDay === 0) return ["I ask you for every action"];
-  out.push(`do up to ${plural(p.maxTxPerDay, "action")} a day${p.chains.includes("*") ? "" : ` on ${joinAnd(p.chains.map((c) => w.chain(c)))}`}`);
-  const day = perChainWords(p.maxValuePerDay, w, "a day");
-  out.push(day.length ? `spend up to ${joinAnd(day)}` : "spend no coins without asking you");
-  const tx = perChainWords(p.maxValuePerTx, w, "in one go");
-  if (day.length && tx.length) out.push(`send at most ${joinAnd(tx)}`);
+  out.push(`do up to ${plural(p.maxTxPerDay, "action")} a day${p.chains.includes("*") ? "" : ` on ${joinAnd(p.chains.map((c2) => w.chain(c2)))}`}`);
+  const eff = (m, k) => m[k] ?? m["*"] ?? "0";
+  const nets = [.../* @__PURE__ */ new Set([...Object.keys(p.maxValuePerDay), ...Object.keys(p.maxValuePerTx)])];
+  const usable = nets.filter((k) => eff(p.maxValuePerDay, k) !== "0" && eff(p.maxValuePerTx, k) !== "0");
+  const half = nets.filter((k) => eff(p.maxValuePerDay, k) !== "0" !== (eff(p.maxValuePerTx, k) !== "0"));
+  const only = (m) => Object.fromEntries(usable.map((k) => [k, eff(m, k)]));
+  const missing = half.some((k) => eff(p.maxValuePerTx, k) === "0") ? "a daily amount is set, but the amount for one transaction is 0" : "an amount for one transaction is set, but the daily amount is 0";
+  if (usable.length) {
+    out.push(`spend up to ${joinAnd(perChainWords(only(p.maxValuePerDay), w, "a day"))}`);
+    out.push(`send at most ${joinAnd(perChainWords(only(p.maxValuePerTx), w, "in one go"))}`);
+    if (half.length) out.push(`spend no coins ${half.includes("*") ? "on the other networks" : `on ${joinAnd(half.map((k) => w.chain(k)))}`} without asking you (${missing})`);
+  } else out.push(`spend no coins without asking you${half.length ? ` (${missing})` : ""}`);
   const budgets = Object.entries(p.tokenBudgets);
   if (budgets.length) for (const [k, b] of budgets) out.push(`move ${tokenBudgetWords(k, b, w)}`);
   else out.push("move no tokens without asking you");
   if (!p.targets.includes("*")) out.push(`use only ${plural(p.targets.length, "listed contract")}`);
   if (!p.selectors.includes("*")) out.push(`make only ${plural(p.selectors.length, "listed kind", "listed kinds")} of call`);
   if (p.signing.siweDomains.length) out.push(p.signing.siweDomains.includes("*") ? "sign in to any website" : `sign in to ${joinAnd(p.signing.siweDomains.slice(0, 4))}${p.signing.siweDomains.length > 4 ? " and more" : ""}`);
-  if (p.x402MonthlyUSDC && p.x402MonthlyUSDC !== "0") out.push(`pay for web content: up to $${p.x402MaxPerPaymentUSDC ?? "0"} per item and $${p.x402MonthlyUSDC} a month in USDC`);
+  const pay = x402Words(p);
+  if (pay.alone) out.push(`pay for web content: ${pay.text} in USDC`);
+  else if (pay.half) out.push(`pay for no web content without asking you (${pay.text})`);
   if (p.allowAdmin) out.push("change controllers and permissions without asking you");
   return out;
 }
@@ -1711,10 +1882,13 @@ function limitChangesInWords(before, after, w) {
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
     out.push(y ? `move ${tokenBudgetWords(k, y, w)}${x ? was(tokenBudgetWords(k, x, w)) : " (new)"}` : `no budget any more for ${tokenBudgetWords(k, x, w).replace(/^up to |^any amount of /, "")}`);
   }
-  const x402 = (p) => p.x402MonthlyUSDC && p.x402MonthlyUSDC !== "0" ? `up to $${p.x402MaxPerPaymentUSDC ?? "0"} per item and $${p.x402MonthlyUSDC} a month` : "nothing";
+  const x402 = (p) => {
+    const y = x402Words(p);
+    return y.alone ? y.text : y.half ? `nothing yet (${y.text})` : "nothing";
+  };
   if (x402(before) !== x402(after)) out.push(`pay for web content on my own: ${x402(after)} in USDC on Base${was(x402(before))}`);
   const list2 = (xs, name) => xs.includes("*") ? "any" : xs.length ? joinAnd(xs.slice(0, 4).map(name)) + (xs.length > 4 ? " and more" : "") : "none";
-  if (JSON.stringify(before.chains) !== JSON.stringify(after.chains)) out.push(`networks I may act on alone: ${list2(after.chains, (c) => w.chain(c))}${was(list2(before.chains, (c) => w.chain(c)))}`);
+  if (JSON.stringify(before.chains) !== JSON.stringify(after.chains)) out.push(`networks I may act on alone: ${list2(after.chains, (c2) => w.chain(c2))}${was(list2(before.chains, (c2) => w.chain(c2)))}`);
   if (JSON.stringify(before.targets) !== JSON.stringify(after.targets)) out.push(`contracts I may use alone: ${list2(after.targets, (t2) => shortAddress(String(t2)))}${was(list2(before.targets, (t2) => shortAddress(String(t2))))}`);
   if (JSON.stringify(before.selectors) !== JSON.stringify(after.selectors)) out.push(`kinds of call I may make alone: ${after.selectors.includes("*") ? "any" : plural(after.selectors.length, "listed kind")}${was(before.selectors.includes("*") ? "any" : String(before.selectors.length))}`);
   if (JSON.stringify(before.signing) !== JSON.stringify(after.signing)) out.push(`websites I may sign in to alone: ${list2(after.signing.siweDomains, String)}${was(list2(before.signing.siweDomains, String))}`);
@@ -1746,14 +1920,15 @@ var KEY_STORE_WORDS = {
   env: "a variable set by this computer's operator",
   memory: "memory only (a test key)"
 };
-var keyStoreWords = (id) => KEY_STORE_WORDS[String(id)] ?? `the "${String(id)}" key store`;
+var keyStoreWords = (id) => KEY_STORE_WORDS[String(id)] ?? `the "${untrusted(String(id), 40)}" key store`;
 var host = (v) => {
   const s2 = String(v ?? "");
+  let h = s2;
   try {
-    return new URL(/^[a-z]+:\/\//i.test(s2) ? s2 : `https://${s2}`).host || s2;
+    h = new URL(/^[a-z]+:\/\//i.test(s2) ? s2 : `https://${s2}`).host || s2;
   } catch {
-    return s2;
   }
+  return safeHost(h) ?? "an address I can't show safely";
 };
 var s = (v) => typeof v === "string" && v.trim() ? v.trim() : void 0;
 var list = (v) => Array.isArray(v) ? v : [];
@@ -1770,21 +1945,22 @@ function whatInWords(req, w) {
       if (key === "default-profile") return { what: `make ${shortAddress(value)} the profile I act for by default${replaces ? ` (instead of ${shortAddress(replaces)})` : ""}`, note: "From then on, everything I do without naming a profile happens with this one." };
       if (key === "alias") {
         const [name, addr2] = value.split("=");
-        return { what: `remember ${shortAddress(addr2 ?? "")} under the name "${safeLabel(name, 32) ?? name}"${replaces ? ` (it replaces ${shortAddress(replaces.split("=")[1] ?? "")})` : ""}`, note: "When you use that name, I'll act on that address." };
+        const label = safeLabel(name, 32);
+        return { what: `remember ${shortAddress(addr2 ?? "")} ${label ? `under the name "${label}"` : "under a name I can't show safely"}${replaces ? ` (it replaces ${shortAddress(replaces.split("=")[1] ?? "")})` : ""}`, note: "When you use that name, I'll act on that address." };
       }
-      if (key === "ipfs-provider") return { what: value === "(removed)" ? "go back to the standard service for uploading profile pictures and info" : `upload profile pictures and info through ${value}` };
+      if (key === "ipfs-provider") return { what: value === "(removed)" ? "go back to the standard service for uploading profile pictures and info" : `upload profile pictures and info through ${safeLabel(value, 24) ?? "another service"}` };
       if (key === "ipfs-gateway") return { what: value === "(removed)" ? "go back to the standard address for reading profile pictures and info" : `read profile pictures and info through ${host(value)}`, note: "It serves what I show you about profiles, so only use one you trust." };
       if (key === "kubo-url") return { what: value === "(removed)" ? "stop using my own upload server" : `upload profile pictures and info to the server at ${host(value)}` };
       return void 0;
     }
     case "relayer add": {
       const chains = list(m.chains).length ? list(m.chains) : list(b.chainIds);
-      return { what: `use the relayer at ${host(m.host ?? b.baseUrl)} for ${joinAnd(chains.map((c) => w.chain(c))) || "my relayed actions"}`, note: `It will see what I do there and pay the gas; it can't change anything I sign.${m.warning ? " It is not one of the relayers the skill knows, so only use it if you trust it." : ""}` };
+      return { what: `use the relayer at ${host(m.host ?? b.baseUrl)} for ${joinAnd(chains.map((c2) => w.chain(c2))) || "my relayed actions"}`, note: `It will see what I do there and pay the gas; it can't change anything I sign.${m.warning ? " It is not one of the relayers the skill knows, so only use it if you trust it." : ""}` };
     }
     case "relayer remove":
       return { what: `stop using the relayer "${safeLabel(s(a.name) ?? s(m.relayer), 40) ?? "you named"}"` };
     case "chains rpc set": {
-      const hosts = list(m.hosts).map(String);
+      const hosts = list(m.hosts).map(host);
       return hosts.length ? { what: `use ${joinAnd(hosts)} to talk to ${chain ?? "this network"}`, note: "It answers every balance and permission question I ask, so only use a provider you trust." } : { what: `go back to the standard connection for ${chain ?? "this network"}` };
     }
     case "bundler set":
@@ -1792,7 +1968,7 @@ function whatInWords(req, w) {
     case "profile join": {
       const profile = s(m.profile) ?? "";
       const effect = s(m.effect) ?? "";
-      const parts = [/default profile/.test(effect) ? `make ${shortAddress(profile)} the profile I act for by default` : "", /alias (\S+)/.test(effect) ? `remember it under the name "${/alias (\S+)/.exec(effect)[1]}"` : ""].filter(Boolean);
+      const parts = [/default profile/.test(effect) ? `make ${shortAddress(profile)} the profile I act for by default` : "", /alias (\S+)/.test(effect) ? `remember it under ${safeLabel(/alias (\S+)/.exec(effect)[1], 32) ? `the name "${safeLabel(/alias (\S+)/.exec(effect)[1], 32)}"` : "a name I can't show safely"}` : ""].filter(Boolean);
       return parts.length ? { what: joinAnd(parts) } : void 0;
     }
     case "profile link": {
@@ -1832,7 +2008,7 @@ function whatInWords(req, w) {
   }
 }
 function fileWords(v) {
-  const p = String(v ?? "").replace(/\\/g, "/");
+  const p = untrusted(String(v ?? ""), 200).replace(/\\/g, "/");
   if (!p || /default name/.test(p)) return "my backups folder";
   const parts = p.split("/").filter(Boolean);
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
@@ -1931,6 +2107,11 @@ function parseSiwe(message) {
   };
 }
 var NOW = () => Math.floor(Date.now() / 1e3);
+function isoSeconds(v) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(v)) return void 0;
+  const t2 = Date.parse(v);
+  return Number.isNaN(t2) ? void 0 : Math.floor(t2 / 1e3);
+}
 var big = (v) => {
   try {
     return typeof v === "bigint" ? v : typeof v === "number" ? BigInt(Math.trunc(v)) : typeof v === "string" && /^(0x[0-9a-fA-F]+|\d+)$/.test(v) ? BigInt(v) : void 0;
@@ -1946,34 +2127,57 @@ function until(deadline, now) {
   const left = d - now;
   return { text: `until ${utcTime(d)} (${duration(left)} from now)`, open: left > 366 * 86400, expired: false };
 }
-function readGrants(primaryType, message, domain) {
+var STANDARD = {
+  TransferWithAuthorization: { fields: ["from", "to", "value", "validAfter", "validBefore", "nonce"] },
+  ReceiveWithAuthorization: { fields: ["from", "to", "value", "validAfter", "validBefore", "nonce"] },
+  Permit: { fields: ["owner", "spender", "value", "nonce", "deadline"] },
+  "Permit(DAI)": { fields: ["holder", "spender", "nonce", "expiry", "allowed"] },
+  PermitSingle: { fields: ["details", "spender", "sigDeadline"], inner: ["details", ["token", "amount", "expiration", "nonce"]] },
+  PermitBatch: { fields: ["details", "spender", "sigDeadline"], inner: ["details", ["token", "amount", "expiration", "nonce"]] },
+  PermitTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitWitnessTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitBatchTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitBatchWitnessTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] }
+};
+function readGrants(primaryType, message, domain, types) {
   const m = message;
   const verifying = addr(domain.verifyingContract);
   const obj = (v) => v && typeof v === "object" && !Array.isArray(v) ? v : void 0;
-  switch (primaryType) {
+  const kind = primaryType === "Permit" && ("allowed" in m || "holder" in m) ? "Permit(DAI)" : primaryType;
+  const std = STANDARD[kind];
+  if (!std) return void 0;
+  const declared = Array.isArray(types?.[primaryType]) ? types[primaryType].map((f) => String(f?.name)) : [];
+  const extra = new Set([...Object.keys(m), ...declared].filter((k) => !std.fields.includes(k)));
+  if (std.inner) {
+    const [field, allowed] = std.inner;
+    for (const part of Array.isArray(m[field]) ? m[field] : [m[field]]) for (const k of Object.keys(obj(part) ?? {})) if (!allowed.includes(k)) extra.add(`${field}.${k}`);
+  }
+  const more = extra.size ? { extra: [...extra] } : {};
+  switch (kind) {
     case "TransferWithAuthorization":
     case "ReceiveWithAuthorization":
-      return [{ what: "a transfer authorisation", token: verifying, amount: big(m.value), owner: addr(m.from), recipient: addr(m.to), validAfter: big(m.validAfter), deadline: big(m.validBefore), bearer: primaryType === "TransferWithAuthorization" }];
+      return [{ what: "a transfer authorisation", token: verifying, amount: big(m.value), owner: addr(m.from), recipient: addr(m.to), validAfter: big(m.validAfter), deadline: big(m.validBefore), bearer: primaryType === "TransferWithAuthorization", ...more }];
+    case "Permit(DAI)":
+      return [{ what: "a permit", token: verifying, owner: addr(m.holder), spender: addr(m.spender), deadline: big(m.expiry), ...m.allowed === true || m.allowed === "true" ? { amount: UNLIMITED, unlimitedFlag: true } : m.allowed === false || m.allowed === "false" ? { amount: 0n } : {}, ...more }];
     case "Permit":
-      if ("allowed" in m) return [{ what: "a permit", token: verifying, owner: addr(m.holder), spender: addr(m.spender), deadline: big(m.expiry), ...m.allowed === true || m.allowed === "true" ? { amount: UNLIMITED, unlimitedFlag: true } : { amount: 0n } }];
-      return [{ what: "a permit", token: verifying, owner: addr(m.owner), spender: addr(m.spender), amount: big(m.value), deadline: big(m.deadline) }];
+      return [{ what: "a permit", token: verifying, owner: addr(m.owner), spender: addr(m.spender), amount: big(m.value), deadline: big(m.deadline), ...more }];
     case "PermitSingle": {
       const d = obj(m.details);
-      return d ? [{ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration) }] : void 0;
+      return d ? [{ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration), ...more }] : void 0;
     }
     case "PermitBatch": {
       const list2 = Array.isArray(m.details) ? m.details.map(obj) : [];
-      return list2.length && list2.every(Boolean) ? list2.map((d) => ({ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration) })) : void 0;
+      return list2.length && list2.every(Boolean) ? list2.map((d) => ({ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration), ...more })) : void 0;
     }
     case "PermitTransferFrom":
     case "PermitWitnessTransferFrom": {
       const p = obj(m.permitted);
-      return p ? [{ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline) }] : void 0;
+      return p ? [{ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline), ...more }] : void 0;
     }
     case "PermitBatchTransferFrom":
     case "PermitBatchWitnessTransferFrom": {
       const list2 = Array.isArray(m.permitted) ? m.permitted.map(obj) : [];
-      return list2.length && list2.every(Boolean) ? list2.map((p) => ({ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline) })) : void 0;
+      return list2.length && list2.every(Boolean) ? list2.map((p) => ({ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline), ...more })) : void 0;
     }
     default:
       return void 0;
@@ -1995,21 +2199,24 @@ function explainSignature(input) {
   if (r.type === "message") {
     const siwe = r.raw ? void 0 : parseSiwe(r.message);
     if (siwe) {
-      const site = safeLabel(siwe.domain, 60) ?? "a website";
+      const site = safeHost(siwe.domain) ?? "a website";
       headline = `Sign in to ${site}`;
-      const end = siwe.expirationTime ? `until ${siwe.expirationTime.replace("T", " ").replace(/(\.\d+)?Z$/, " UTC")}` : "with no end date in the message";
+      const expires = siwe.expirationTime === void 0 ? void 0 : isoSeconds(siwe.expirationTime);
+      const end = siwe.expirationTime === void 0 ? "with no end date in the message" : expires === void 0 ? "until a date I can't read" : `until ${utcTime(expires)}`;
       core = `${done ? "signed" : "sign"} in to ${site} as ${as}`;
       effects.push(`${site} will treat me as logged in as ${shortAddress(siwe.address)}, ${end}.`, "It moves nothing by itself: no coins, no tokens, no permissions.");
-      if (siwe.statement) effects.push(`The site's own words: "${siwe.statement.replace(/\s+/g, " ").slice(0, 200)}"`);
+      if (siwe.statement) effects.push(`The site's own words: "${untrusted(siwe.statement, 200)}"`);
       if (siwe.resources.length) effects.push(`It names ${siwe.resources.length} linked ${siwe.resources.length === 1 ? "resource" : "resources"}.`);
       let uriHost;
       try {
         uriHost = siwe.uri ? new URL(siwe.uri).host : void 0;
       } catch {
       }
-      if (uriHost && uriHost.toLowerCase() !== siwe.domain.toLowerCase()) dangers.push({ id: "X-SIWE1", tone: "caution", text: `The message says it is for ${site}, but its address points to ${safeLabel(uriHost, 60) ?? "another site"}. Sign-in messages where these differ are a common trick.` });
+      if (uriHost && uriHost.toLowerCase() !== siwe.domain.toLowerCase()) dangers.push({ id: "X-SIWE1", tone: "caution", text: `The message says it is for ${site}, but its address points to ${safeHost(uriHost) ?? "another site"}. Sign-in messages where these differ are a common trick.` });
+      if (!safeHost(siwe.domain)) dangers.push({ id: "X-SIWE6", tone: "caution", text: "The website's name in the message has characters I can't show safely. A name like that can imitate another site's." });
+      if (siwe.expirationTime !== void 0 && expires === void 0) dangers.push({ id: "X-SIWE5", tone: "caution", text: "The end date in the message is not a valid date, so I can't tell you how long the sign-in lasts." });
       if (siwe.chainId !== void 0 && siwe.chainId !== L3.chainId) dangers.push({ id: "X-SIWE2", tone: "caution", text: `The message is for another network than the one I'm using (${L3.chainName}).` });
-      if (siwe.expirationTime && Date.parse(siwe.expirationTime) / 1e3 <= now) dangers.push({ id: "X-SIWE3", tone: "info", text: "The message has already run out, so the site should refuse it." });
+      if (expires !== void 0 && expires <= now) dangers.push({ id: "X-SIWE3", tone: "info", text: "The message has already run out, so the site should refuse it." });
       if (!siwe.nonce) dangers.push({ id: "X-SIWE4", tone: "caution", text: "The message has no one-time number, so a copy of it could be used again." });
       if (dangers.some((d) => d.tone === "caution")) severity = "caution";
       reason = "it signs in to a website as the profile";
@@ -2019,7 +2226,7 @@ function explainSignature(input) {
       const hexOnly = r.raw || /^0x[0-9a-fA-F]*$/.test(r.message.trim());
       headline = "Sign a message";
       core = `${done ? "signed" : "sign"} a ${hexOnly ? "piece of data I can't read" : "message"} as ${as}`;
-      if (!hexOnly) effects.push(`The message: "${r.message.replace(/\s+/g, " ").slice(0, 240)}${r.message.length > 240 ? "…" : ""}"`);
+      if (!hexOnly) effects.push(`The message: "${untrusted(r.message, 240)}"`);
       dangers.push({ id: "X-MSG1", tone: "caution", text: "Signing an arbitrary message can be dangerous. Only do it if you understand the message and trust who asked for it. Readable text is no proof of what it will be used for." });
       if (hash || hexOnly) {
         severity = "danger";
@@ -2030,7 +2237,7 @@ function explainSignature(input) {
   } else {
     const domainName = safeLabel(typeof r.domain.name === "string" ? r.domain.name : void 0, 40);
     const chain = big(r.domain.chainId);
-    const grants = readGrants(r.primaryType, r.message, r.domain);
+    const grants = readGrants(r.primaryType, r.message, r.domain, r.types);
     if (grants && grants.every((g) => g.token && g.amount !== void 0)) {
       const g0 = grants[0];
       severity = "caution";
@@ -2039,16 +2246,25 @@ function explainSignature(input) {
         const end = until(g.deadline, now);
         const amount = unlimited ? `an unlimited amount of ${tokenName(g.token, L3)}` : tokenAmount(g.token, g.amount, L3);
         const start = g.validAfter !== void 0 && Number(g.validAfter) > now ? `, from ${utcTime(g.validAfter)}` : "";
-        if (unlimited && g.amount > 0n) dangers.push({ id: "X3", tone: "danger", text: `${who(g.spender ?? g.recipient ?? "", L3)} could take everything: all ${tokenName(g.token, L3)} of ${as}, now and later, whenever it wants.` });
+        const taker = g.spender ?? g.recipient;
+        const by = taker ? who(taker, L3) : "someone I can't identify";
+        if (unlimited && g.amount > 0n) dangers.push({ id: "X3", tone: "danger", text: `${taker ? who(taker, L3) : "Someone I can't identify"} could take everything: all ${tokenName(g.token, L3)} of ${as}, now and later, whenever it wants.` });
         if (end.open && g.amount > 0n) dangers.push({ id: "X-SIG2", tone: unlimited ? "danger" : "caution", text: `It has no real end date, so it can be used at any time in the future.` });
         if (end.expired) dangers.push({ id: "X-SIG3", tone: "info", text: "Its end date has already passed, so it should not work any more." });
         if (g.recipient) return { amount, text: `move ${amount} from ${as} to ${who(g.recipient, L3)}${start}, ${end.text}`, g };
-        return { amount, text: `let ${who(g.spender ?? "", L3)} take ${g.amount === 0n ? "nothing any more (this removes an earlier right)" : unlimited ? amount : `up to ${amount}`} from ${as}, ${end.text}`, g };
+        return { amount, text: `let ${by} take ${g.amount === 0n ? "nothing any more (this removes an earlier right)" : unlimited ? amount : `up to ${amount}`} from ${as}, ${end.text}`, g };
       });
-      headline = input.payFor ? `Pay ${lines[0].amount} to ${safeLabel(input.payFor, 60) ?? who(g0.recipient ?? "", L3)}` : g0.recipient ? `Authorise a transfer of ${lines[0].amount}` : `Let ${who(g0.spender ?? "", L3)} spend ${lines[0].amount}`;
-      core = input.payFor && g0.recipient ? `${done ? "paid" : "pay"} ${lines[0].amount} to ${who(g0.recipient, L3)} for ${safeLabel(input.payFor, 60) ?? "this content"}` : `${done ? "signed" : "sign"} ${g0.what} that lets someone ${joinAnd(lines.slice(0, 2).map((l) => l.text))}${lines.length > 2 ? `, and ${lines.length - 2} more` : ""}`;
+      const named = g0.spender ?? g0.recipient;
+      if (grants.some((g) => !(g.spender ?? g.recipient))) dangers.push({ id: "X-SIG7", tone: "caution", text: "The signature does not say who may take the tokens (the spender is missing or unreadable), so someone can take them and I can't tell you who." });
+      const extra = [...new Set(grants.flatMap((g) => g.extra ?? []))];
+      const extraNames = extra.slice(0, 6).map((k) => safeLabel(k, 24) ?? "a part I can't name").join(", ") + (extra.length > 6 ? ` and ${extra.length - 6} more` : "");
+      if (extra.length) dangers.push({ id: "X-SIG8", tone: "caution", text: `It also signs: ${extraNames}. ${/witness/i.test(r.primaryType) || extra.some((k) => /witness/i.test(k)) ? "That part can hold the terms of an order or a swap, and I can't read them." : "That is not part of the standard form of this signature, and I can't tell you what it is for."}` });
+      const payFor = safeHost(input.payFor) ?? safeLabel(input.payFor, 60);
+      headline = input.payFor ? `Pay ${lines[0].amount} to ${payFor ?? (named ? who(named, L3) : "a seller")}` : g0.recipient ? `Authorise a transfer of ${lines[0].amount}` : `Let ${g0.spender ? who(g0.spender, L3) : "someone"} spend ${lines[0].amount}`;
+      core = input.payFor && g0.recipient ? `${done ? "paid" : "pay"} ${lines[0].amount} to ${who(g0.recipient, L3)} for ${payFor ?? "this content"}` : `${done ? "signed" : "sign"} ${g0.what} that lets someone ${joinAnd(lines.slice(0, 2).map((l) => l.text))}${lines.length > 2 ? `, and ${lines.length - 2} more` : ""}`;
       for (const l of lines) effects.push(`Whoever holds this signature can ${l.text}.`);
-      effects.push(g0.bearer ? "Anyone who gets hold of the signature can submit it, but the money can only go to that recipient." : `Only ${who(g0.spender ?? g0.recipient ?? "", L3)} can use it.`);
+      effects.push(g0.bearer ? "Anyone who gets hold of the signature can submit it, but the money can only go to that recipient." : named ? `Only ${who(named, L3)} can use it.` : "It does not say who can use it.");
+      if (extra.length) effects.push(`It also signs: ${extraNames}.`);
       effects.push("Nothing moves when I sign; it moves when the signature is used.");
       if (grants.some((g) => g.owner && L3.profile && g.owner.toLowerCase() !== L3.profile.toLowerCase() && (!L3.signer || g.owner.toLowerCase() !== L3.signer.toLowerCase()))) dangers.push({ id: "X-SIG4", tone: "caution", text: "The signature names another account than mine as the payer, so it may not work, or it is meant for something else than it says." });
       if (chain !== void 0 && Number(chain) !== L3.chainId) dangers.push({ id: "X-SIG5", tone: "caution", text: `It is for another network than the one I'm using (${L3.chainName}).` });
@@ -2107,6 +2323,51 @@ var CAVEATS = [
   "A contract can behave differently when it is really executed."
 ];
 var NO_PREVIEW = "This network's RPC can't preview the effects; I only checked that it won't fail.";
+var TOO_LARGE = "The preview of this action was too large to read.";
+var BAD_ANSWER = "The preview this network returned could not be read.";
+var MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+function revertInWords(d) {
+  if (!d.errorName) return d.selector ? "with an error I can't read" : "without giving a reason";
+  const args = Array.isArray(d.args) ? d.args : [];
+  const says = (v) => `"${untrusted(String(v), 120)}"`;
+  if (d.errorName === "Error") return `the contract says: ${says(args[0])}`;
+  if (d.errorName === "FailedOp") return `the EntryPoint says: ${says(args[1])}`;
+  const arg = (v) => {
+    if (typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v)) return v.length > 42 ? `${v.slice(0, 18)}…` : v;
+    if (typeof v === "string") return says(v);
+    if (typeof v === "bigint" || typeof v === "number" || typeof v === "boolean") return String(v).slice(0, 80);
+    return "…";
+  };
+  return stripUnsafe(`${d.errorName}(${args.slice(0, 6).map(arg).join(", ")}${args.length > 6 ? ", …" : ""})`, 240);
+}
+async function readCapped(res, max2 = MAX_RESPONSE_BYTES) {
+  const tooLarge = () => new Error("response too large");
+  if (Number(res.headers.get("content-length") ?? 0) > max2) throw tooLarge();
+  const reader = res.body?.getReader();
+  if (!reader) {
+    const text = await res.text();
+    if (Buffer.byteLength(text) > max2) throw tooLarge();
+    return JSON.parse(text);
+  }
+  const chunks = [];
+  let size = 0;
+  for (; ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max2) {
+      await reader.cancel().catch(() => {
+      });
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+function validLog(l) {
+  const x = l;
+  return !!x && typeof x === "object" && isAddress(x.address) && Array.isArray(x.topics) && x.topics.length <= 4 && x.topics.every((t2) => typeof t2 === "string" && /^0x[0-9a-fA-F]{64}$/.test(t2)) && (x.data === void 0 || typeof x.data === "string" && /^0x(?:[0-9a-fA-F]{2})*$/.test(x.data));
+}
 var hex = (v) => `0x${v.toString(16)}`;
 var str = (v) => typeof v === "string" && v ? v : void 0;
 var isAddress = (v) => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v);
@@ -2121,16 +2382,25 @@ function simulationPlan(req) {
     return { calls: [{ from: signer, to: entry.to, data: entry.calldata, value: BigInt(entry.value ?? "0") }], exact: true };
   }
   const calls = req.calls ?? [];
-  const profileCalls = calls.length > 0 && calls.every((c) => c.operation !== void 0);
-  const rawPayload = str(req.body?.payload);
-  if (req.profile && (profileCalls || rawPayload && !calls.length)) {
-    const payload = profileCalls ? calls.length === 1 ? encodeUpExecute(calls[0]) : encodeUpExecuteBatch(calls) : rawPayload;
-    const how = path === "relay" ? "A relayed call carries a signature that does not exist before you approve" : path === "userop" ? "A gasless operation carries a signature that does not exist before you approve" : "The exact entry call was not available";
-    const km = isAddress(s2.keyManager) ? s2.keyManager : void 0;
-    if (km) return { calls: [{ from: signer, to: km, data: encodeFunctionData({ abi: KM_ABI, functionName: "execute", args: [payload] }), value: 0n }], exact: false, note: `${how}, so I simulated the same action sent directly by my key through the Key Manager.` };
-    return { calls: [{ from: signer, to: req.profile, data: payload, value: 0n }], exact: false, note: `${how}, so I simulated the same action sent directly by my key to the profile.` };
+  const profileCalls = calls.length > 0 && calls.every((c2) => c2.operation !== void 0);
+  const body = str(req.body?.payload);
+  const rawPayload = body && /^0x(?:[0-9a-fA-F]{2}){4,}$/.test(body) ? body : void 0;
+  const km = isAddress(s2.keyManager) ? s2.keyManager : void 0;
+  const viaProfile = (payload) => km ? { from: signer, to: km, data: encodeFunctionData({ abi: KM_ABI, functionName: "execute", args: [payload] }), value: 0n } : { from: signer, to: req.profile, data: payload, value: 0n };
+  const executeOf = (list2) => list2.length === 1 ? encodeUpExecute(list2[0]) : encodeUpExecuteBatch(list2);
+  if (req.profile && rawPayload && calls.length) {
+    const fromProfile = calls.filter((c2) => c2.operation !== void 0);
+    const plain = calls.filter((c2) => c2.operation === void 0);
+    const callSteps = [...fromProfile.length ? [viaProfile(executeOf(fromProfile))] : [], ...plain.map((c2) => ({ from: signer, to: c2.to, data: c2.data, value: c2.value }))];
+    const steps = req.payloadAfterCalls ? [...callSteps, viaProfile(rawPayload)] : [viaProfile(rawPayload), ...callSteps];
+    return { calls: steps, exact: false, note: `This action has ${steps.length} steps, so I simulated them one after the other, each sent directly by my key${km ? " through the Key Manager" : ""}.` };
   }
-  if (calls.length && calls.every((c) => c.operation === void 0)) return { calls: calls.map((c) => ({ from: signer, to: c.to, data: c.data, value: c.value })), exact: true };
+  if (req.profile && (profileCalls || rawPayload && !calls.length)) {
+    const payload = profileCalls ? executeOf(calls) : rawPayload;
+    const how = path === "relay" ? "A relayed call carries a signature that does not exist before you approve" : path?.startsWith("userop") ? "A gasless operation carries a signature that does not exist before you approve" : "The exact entry call was not available";
+    return { calls: [viaProfile(payload)], exact: false, note: `${how}, so I simulated the same action sent directly by my key ${km ? "through the Key Manager" : "to the profile"}.` };
+  }
+  if (calls.length && calls.every((c2) => c2.operation === void 0)) return { calls: calls.map((c2) => ({ from: signer, to: c2.to, data: c2.data, value: c2.value })), exact: true };
   return void 0;
 }
 var SUPPORT_TTL_MS = 6 * 36e5;
@@ -2145,45 +2415,64 @@ var askOf = (ctx) => {
   const rpc = ctx.rpc;
   return rpc.ask ? rpc.ask.bind(rpc) : (chainId, method, params) => rpc.request(chainId, method, params);
 };
+var endpointOf = async (ctx, chainId) => {
+  try {
+    return await ctx.rpc.inUse?.(chainId);
+  } catch {
+    return void 0;
+  }
+};
+var supportKey = (chainId, url) => url ? `${chainId}|${url}` : String(chainId);
 async function runSimulation(ctx, chainId, plan, alreadyChecked = false) {
   const base = { exact: plan.exact, ...plan.note ? { note: plan.note } : {} };
   if (/^(off|0|false)$/i.test(process.env.UP_SIMULATE ?? "")) return { report: { method: "none", ...base, caveats: ["Previews are switched off here, so I can only tell you what the call says, not what it really does."] }, logs: [] };
   const ask = askOf(ctx);
   const cache = await readJson(supportFile(ctx.home), {}).catch(() => ({}));
-  const known = cache[String(chainId)];
+  const known = cache[supportKey(chainId, await endpointOf(ctx, chainId))];
   const skip = known && !known.supported && Date.now() - known.at < SUPPORT_TTL_MS;
+  let refused;
   if (!skip) {
     try {
       const result = await ask(chainId, "eth_simulateV1", [
-        { blockStateCalls: [{ calls: plan.calls.map((c) => ({ from: c.from, ...c.to ? { to: c.to } : {}, data: c.data, ...c.value > 0n ? { value: hex(c.value) } : {} })) }], traceTransfers: true, validation: false },
+        { blockStateCalls: [{ calls: plan.calls.map((c2) => ({ from: c2.from, ...c2.to ? { to: c2.to } : {}, data: c2.data, ...c2.value > 0n ? { value: hex(c2.value) } : {} })) }], traceTransfers: true, validation: false },
         "latest"
-      ], TIMEOUT_MS());
-      const block = result?.[0];
+      ], TIMEOUT_MS(), readCapped);
+      const block = Array.isArray(result) ? result[0] : void 0;
       const calls = Array.isArray(block?.calls) ? block.calls : [];
-      if (calls.length !== plan.calls.length) throw new Error("eth_simulateV1 returned an unexpected result");
+      if (calls.length !== plan.calls.length) throw new Error("bad answer: eth_simulateV1 returned an unexpected result");
+      const number = typeof block?.number === "string" && /^0x[0-9a-fA-F]{1,16}$/.test(block.number) ? { block: BigInt(block.number).toString() } : {};
       const logs = [];
-      for (const c of calls) {
-        if (c?.status !== "0x1") {
-          const d = decodeRevert(c?.error?.data ?? (c?.returnData && c.returnData !== "0x" ? c.returnData : void 0));
-          return { report: { method: "eth_simulateV1", ...base, reverted: d.message, ...block?.number ? { block: BigInt(block.number).toString() } : {}, caveats: [...CAVEATS] }, logs };
+      for (const c2 of calls) {
+        if (c2?.status !== "0x1") {
+          const data = c2?.error?.data ?? (c2?.returnData && c2.returnData !== "0x" ? c2.returnData : void 0);
+          const d = decodeRevert(typeof data === "string" && /^0x(?:[0-9a-fA-F]{2})*$/.test(data) ? data : void 0);
+          return { report: { method: "eth_simulateV1", ...base, reverted: revertInWords(d), ...number, caveats: [...CAVEATS] }, logs };
         }
-        for (const l of c.logs ?? []) if (l && typeof l.address === "string" && Array.isArray(l.topics)) logs.push({ address: l.address, topics: l.topics, data: typeof l.data === "string" ? l.data : "0x" });
+        if (c2.logs !== void 0 && !Array.isArray(c2.logs)) throw new Error("bad answer: eth_simulateV1 returned logs that are not a list");
+        for (const l of c2.logs ?? []) {
+          if (!validLog(l)) throw new Error("bad answer: eth_simulateV1 returned a malformed log");
+          logs.push({ address: l.address, topics: [...l.topics], data: typeof l.data === "string" ? l.data : "0x" });
+        }
       }
-      return { report: { method: "eth_simulateV1", ...base, ...block?.number ? { block: BigInt(block.number).toString() } : {}, caveats: [...CAVEATS] }, logs };
+      return { report: { method: "eth_simulateV1", ...base, ...number, caveats: [...CAVEATS] }, logs };
     } catch (e) {
-      if (isUnsupported(e)) await writeJson(supportFile(ctx.home), { ...cache, [String(chainId)]: { supported: false, at: Date.now() } }).catch(() => {
+      const message = String(e?.message ?? e);
+      if (/response too large/.test(message)) refused = TOO_LARGE;
+      else if (/^bad answer: /.test(message) || e instanceof SyntaxError || e instanceof TypeError) refused = BAD_ANSWER;
+      else if (isUnsupported(e)) await writeJson(supportFile(ctx.home), { ...cache, [supportKey(chainId, await endpointOf(ctx, chainId))]: { supported: false, at: Date.now() } }).catch(() => {
       });
     }
   }
-  if (alreadyChecked) return { report: { method: "eth_call", ...base, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
+  const noPreview = refused ? { incomplete: `${refused} I only checked that it won't fail.` } : {};
+  if (alreadyChecked) return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   try {
     const first = plan.calls[0];
     await ask(chainId, "eth_call", [{ from: first.from, ...first.to ? { to: first.to } : {}, data: first.data, ...first.value > 0n ? { value: hex(first.value) } : {} }, "latest"], TIMEOUT_MS());
-    return { report: { method: "eth_call", ...base, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
+    return { report: { method: "eth_call", ...base, ...noPreview, caveats: [NO_PREVIEW, CAVEATS[1], CAVEATS[2]] }, logs: [] };
   } catch (e) {
     const data = revertData(e);
-    if (data !== void 0 || /revert/i.test(String(e?.message ?? ""))) return { report: { method: "eth_call", ...base, reverted: decodeRevert(data).message, caveats: [NO_PREVIEW] }, logs: [] };
-    return { report: { method: "none", ...base, caveats: ["I could not reach the network to check this, so its effects are not verified."] }, logs: [] };
+    if (data !== void 0 || /revert/i.test(String(e?.message ?? ""))) return { report: { method: "eth_call", ...base, ...noPreview, reverted: revertInWords(decodeRevert(typeof data === "string" && /^0x(?:[0-9a-fA-F]{2})*$/.test(data) ? data : void 0)), caveats: [NO_PREVIEW] }, logs: [] };
+    return { report: { method: "none", ...base, ...noPreview, caveats: ["I could not reach the network to check this, so its effects are not verified."] }, logs: [] };
   }
 }
 
@@ -2249,11 +2538,11 @@ function permissionWords(names, cur = "coins") {
   const known = names.filter((n) => n in PERMISSION_COPY).map((n) => PERMISSION_COPY[n].name.replace("{cur}", cur));
   return joinAnd(known.length ? known : [...names]);
 }
-function tokenTargets(c, profile, depth = 0) {
-  if (isTokenCall(c.data)) return [c.to];
-  if (depth > 2 || !profile || c.to.toLowerCase() !== profile.toLowerCase()) return [];
+function tokenTargets(c2, profile, depth = 0) {
+  if (isTokenCall(c2.data)) return [c2.to];
+  if (depth > 2 || !profile || c2.to.toLowerCase() !== profile.toLowerCase()) return [];
   try {
-    const d = decodeFunctionData2({ abi: UP_ABI2, data: c.data });
+    const d = decodeFunctionData2({ abi: UP_ABI2, data: c2.data });
     const a = d.args ?? [];
     if (d.functionName === "execute") return tokenTargets({ to: getAddress5(a[1]), value: 0n, data: a[3] }, profile, depth + 1);
     if (d.functionName === "executeBatch") return a[1].flatMap((to, i) => tokenTargets({ to: getAddress5(to), value: 0n, data: a[3][i] }, profile, depth + 1));
@@ -2288,9 +2577,9 @@ async function lookupFor(ctx, chainId, profile, signer, tokens = {}) {
   let chainName = `network ${chainId}`;
   let nativeSymbol = "coins";
   try {
-    const c = ctx.registry.chain(chainId);
-    chainName = c.name;
-    nativeSymbol = c.nativeSymbol;
+    const c2 = ctx.registry.chain(chainId);
+    chainName = c2.name;
+    nativeSymbol = c2.nativeSymbol;
   } catch {
   }
   return { chainId, chainName, nativeSymbol, ...profile ? { profile } : {}, ...signer ? { signer } : {}, names, tokens };
@@ -2322,10 +2611,11 @@ async function readSnapshot(ctx, chainId, profile, touched, otherKeys) {
     const values = all.length ? await getDataBatch(ctx, chainId, profile, all.flatMap((a) => [permissionsKey(a), allowedCallsKey(a), allowedDataKeysKey(a)])) : [];
     const controllers = {};
     all.forEach((a, i) => controllers[a] = { permissions: values[i * 3] ?? "0x", allowedCalls: values[i * 3 + 1] ?? "0x", allowedData: values[i * 3 + 2] ?? "0x" });
+    const touchedSet = new Set(touched.map((a) => a.toLowerCase()));
     await Promise.all(
       all.map(async (a) => {
         const p = controllers[a].permissions;
-        if (p.length !== 66 || (BigInt(p) & REPAIR_PERMISSIONS) === 0n) return;
+        if (!touchedSet.has(a) && (p.length !== 66 || (BigInt(p) & REPAIR_PERMISSIONS) === 0n)) return;
         const code = await getCode(ctx, chainId, getAddress5(a));
         if (!code || code === "0x") controllers[a].kind = "key";
         else controllers[a].kind = await tryRead(ctx, chainId, getAddress5(a), ERC165, "supportsInterface", [LSP11_INTERFACE]) === true ? "recovery" : "contract";
@@ -2353,16 +2643,16 @@ function adminWrites(profile, calls, logs) {
     } catch {
     }
   };
-  for (const c of calls) if (c.to.toLowerCase() === profile.toLowerCase()) visit(c.data, 0);
+  for (const c2 of calls) if (c2.to.toLowerCase() === profile.toLowerCase()) visit(c2.data, 0);
   const DATA_CHANGED = "0xece574603820d07bc9b91f2a932baadf4628aabcb8afba49776529c14a6104b2";
   for (const l of logs) if (l.address.toLowerCase() === profile.toLowerCase() && l.topics[0]?.toLowerCase() === DATA_CHANGED && l.topics[1]) keys.add(l.topics[1].toLowerCase());
   const controllers = /* @__PURE__ */ new Set();
   const other = [];
   for (const k of keys) {
-    const c = classifyDataKey4(k);
-    if (!c.admin) continue;
-    if (c.class === "controller-permissions" || c.class === "allowed-calls" || c.class === "allowed-data-keys") controllers.add(`0x${k.slice(26)}`);
-    else if (c.class === "urd" || c.class === "extension") other.push(k);
+    const c2 = classifyDataKey4(k);
+    if (!c2.admin) continue;
+    if (c2.class === "controller-permissions" || c2.class === "allowed-calls" || c2.class === "allowed-data-keys") controllers.add(`0x${k.slice(26)}`);
+    else if (c2.class === "urd" || c2.class === "extension") other.push(k);
   }
   return { controllers: [...controllers].map((a) => getAddress5(a)), other };
 }
@@ -2371,8 +2661,8 @@ async function explainConsent(ctx, req) {
   if (req.explain) return req.explain;
   if (req.chainId === void 0 || req.risk !== "write" && req.risk !== "admin") return void 0;
   const rawPayload = req.body?.payload;
-  const calls = (req.calls ?? []).map((c) => ({ to: getAddress5(c.to), value: c.value, data: c.data, ...c.operation !== void 0 ? { operation: c.operation } : {} }));
-  const payload = !calls.length && typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? rawPayload : void 0;
+  const calls = (req.calls ?? []).map((c2) => ({ to: getAddress5(c2.to), value: c2.value, data: c2.data, ...c2.operation !== void 0 ? { operation: c2.operation } : {} }));
+  const payload = typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? rawPayload : void 0;
   if (!calls.length && !payload) return void 0;
   try {
     const chainId = req.chainId;
@@ -2381,8 +2671,8 @@ async function explainConsent(ctx, req) {
     const signer = req.signer ?? (typeof s2.signer === "string" && /^0x[0-9a-fA-F]{40}$/.test(s2.signer) ? getAddress5(s2.signer) : void 0);
     const plan = simulationPlan(req);
     const simulation = plan ? await runSimulation(ctx, chainId, plan, typeof s2.path === "string") : void 0;
-    const all = calls.length ? calls : profile ? [{ to: profile, value: 0n, data: payload, operation: 0 }] : [];
-    const targets = all.flatMap((c) => tokenTargets(c, profile));
+    const all = [...calls, ...payload && profile ? [{ to: profile, value: 0n, data: payload, operation: 0 }] : []];
+    const targets = all.flatMap((c2) => tokenTargets(c2, profile));
     const tokens = await tokenFacts(ctx, chainId, [...targets, ...simulation ? tokensInLogs(simulation.logs) : []]);
     const lookup = await lookupFor(ctx, chainId, profile, signer, tokens);
     let snapshot;
@@ -2390,11 +2680,16 @@ async function explainConsent(ctx, req) {
     if (profile) {
       const w = adminWrites(profile, all, simulation?.logs ?? []);
       if (w.controllers.length || w.other.length) snapshot = await readSnapshot(ctx, chainId, profile, w.controllers, w.other);
-      for (const c of all) {
-        if (c.to.toLowerCase() !== profile.toLowerCase() || !c.data.startsWith("0xf2fde38b")) continue;
-        const newOwner = getAddress5(`0x${c.data.slice(34, 74)}`);
+      for (const c2 of all) {
+        if (c2.to.toLowerCase() !== profile.toLowerCase() || !c2.data.startsWith("0xf2fde38b")) continue;
+        const newOwner = getAddress5(`0x${c2.data.slice(34, 74)}`);
         const target = await tryRead(ctx, chainId, newOwner, ERC165, "target").catch(() => void 0);
         facts.newOwnerIsKeyManager = !!target && target.toLowerCase() === profile.toLowerCase();
+      }
+      for (const c2 of all) {
+        if (c2.to.toLowerCase() === profile.toLowerCase() || !c2.data.startsWith("0x09c5eabe")) continue;
+        const target = await tryRead(ctx, chainId, c2.to, ERC165, "target").catch(() => void 0);
+        if (target && target.toLowerCase() === profile.toLowerCase()) (facts.keyManagers ??= []).push(c2.to);
       }
     }
     const input = { verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...payload ? { payload } : {}, ...snapshot ? { snapshot } : {}, ...simulation ? { simulation } : {}, functionName, facts };
@@ -2402,20 +2697,21 @@ async function explainConsent(ctx, req) {
     inputs.set(e, { action: input });
     return e;
   } catch (e) {
-    ctx.log(`explanation skipped: ${e?.message ?? e}`);
-    return void 0;
+    ctx.log(`preview skipped: ${e?.message ?? e}`);
+    return readOffline(ctx, req, true);
   }
 }
-async function readOffline(ctx, req) {
+async function readOffline(ctx, req, previewFailed = false) {
   if (req.chainId === void 0) return void 0;
   const rawPayload = req.body?.payload;
-  const calls = (req.calls ?? []).map((c) => ({ to: getAddress5(c.to), value: c.value, data: c.data, ...c.operation !== void 0 ? { operation: c.operation } : {} }));
-  const payload = !calls.length && typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? rawPayload : void 0;
+  const calls = (req.calls ?? []).map((c2) => ({ to: getAddress5(c2.to), value: c2.value, data: c2.data, ...c2.operation !== void 0 ? { operation: c2.operation } : {} }));
+  const payload = typeof rawPayload === "string" && /^0x([0-9a-fA-F]{2}){4,}$/.test(rawPayload) ? rawPayload : void 0;
   if (!calls.length && !payload) return void 0;
   try {
     const profile = req.profile ? getAddress5(req.profile) : void 0;
-    const lookup = await lookupFor(ctx, req.chainId, profile, req.signer, await cachedFacts(ctx.home, req.chainId, calls.map((c) => c.to)));
-    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...payload ? { payload } : {}, functionName });
+    const lookup = await lookupFor(ctx, req.chainId, profile, req.signer, await cachedFacts(ctx.home, req.chainId, calls.map((c2) => c2.to)));
+    const simulation = previewFailed ? { simulation: { report: { method: "none", exact: true, incomplete: "The effects of this action could not be previewed.", caveats: ["I can only tell you what the call says, not what it really does."] }, logs: [] } } : {};
+    return explainAction({ verb: req.verb, lookup, profileWord: await profileWord(ctx, profile), calls, ...payload ? { payload } : {}, ...simulation, functionName });
   } catch {
     return void 0;
   }
@@ -2512,6 +2808,8 @@ async function finishError(ctx, err, x) {
   if (!say) return err;
   return new UpError(err.code, err.message, { hint: err.hint, details: { ...details ?? (err.details !== void 0 ? { details: err.details } : {}), say }, cause: err.cause });
 }
+var MAX_ACTIVITY_ITEMS = 1e3;
+var MAX_ACTIVITY_EVENTS = 100;
 async function runActivity(ctx, a) {
   let period;
   try {
@@ -2537,21 +2835,43 @@ async function runActivity(ctx, a) {
     }
   }
   const report = buildActivity(lines, period, await wordsFor(ctx));
-  const limit = Number.isSafeInteger(a.limit) && a.limit > 0 ? a.limit : 200;
-  const warnings = unreadable ? [`${unreadable} line(s) of the audit log could not be read and are left out`] : void 0;
-  return { data: { ...report, items: report.items.slice(-limit) }, text: report.say, ...warnings ? { warnings } : {} };
+  const limit = Math.min(Number.isSafeInteger(a.limit) && a.limit > 0 ? a.limit : 200, MAX_ACTIVITY_ITEMS);
+  const warnings = [
+    ...unreadable ? [`${unreadable} line(s) of the audit log could not be read and are left out`] : [],
+    ...report.items.length > limit ? [`${report.items.length - limit} earlier item(s) are left out of the list (the counts and totals include them); ask for a shorter period to see them`] : [],
+    ...report.events.length > MAX_ACTIVITY_EVENTS ? [`${report.events.length - MAX_ACTIVITY_EVENTS} earlier note(s) are left out`] : []
+  ];
+  return { data: { ...report, items: report.items.slice(-limit), events: report.events.slice(-MAX_ACTIVITY_EVENTS) }, text: report.say, ...warnings.length ? { warnings } : {} };
 }
 async function ownDeployedProfile(ctx, address) {
   try {
     const record = await readProfileRecord(ctx.home, address);
     const m = record.deployment;
-    if (!m || typeof m.profile !== "string" || m.profile.toLowerCase() !== address.toLowerCase() || typeof m.controller !== "string") return false;
-    const keys = new Set(configKeys(await ctx.config()).map((k) => k.address.toLowerCase()));
-    if (!keys.has(m.controller.toLowerCase())) return false;
-    return Object.values(m.deployments ?? {}).some((d) => d?.status === "deployed" && typeof d.txHash === "string" && typeof d.deployer === "string" && keys.has(d.deployer.toLowerCase()));
+    if (!m || typeof m.profile !== "string" || m.profile.toLowerCase() !== address.toLowerCase() || typeof m.controller !== "string" || typeof m.keyManager !== "string") return false;
+    if (!verifyManifest(m).ok) return false;
+    const cfg = await ctx.config();
+    const all = configKeys(cfg);
+    const keys = new Set(all.map((k) => k.address.toLowerCase()));
+    const current = new Set([cfg.controller?.address, ...Object.values(cfg.chainControllers ?? {}).map((k) => k?.address)].filter((a) => typeof a === "string").map((a) => a.toLowerCase()));
+    if (!current.has(m.controller.toLowerCase())) return false;
+    let chainId;
+    try {
+      chainId = ctx.chainId();
+    } catch {
+      return false;
+    }
+    const d = (m.deployments ?? {})[String(chainId)];
+    if (!d || d.status !== "deployed" || typeof d.txHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(d.txHash) || typeof d.deployer !== "string" || !keys.has(d.deployer.toLowerCase())) return false;
+    const owner = await tryRead(ctx, chainId, getAddress5(address), UP_ABI2, "owner");
+    return typeof owner === "string" && owner.toLowerCase() === m.keyManager.toLowerCase();
   } catch {
     return false;
   }
+}
+async function ownDefaultProfile(ctx, address, previous) {
+  if (previous && previous.toLowerCase() !== address.toLowerCase()) return void 0;
+  if (!await ownDeployedProfile(ctx, address)) return void 0;
+  return () => audit(ctx.home, { key: "default-profile", value: address, what: `make ${address.slice(0, 6)}…${address.slice(-4)}, the profile I created myself, the profile I act for by default`, severity: "notable", action: "config set", risk: "config", decision: "policy", kind: "CONFIG", ownProfile: true, local: true });
 }
 export {
   LEVEL_WORDS,
@@ -2574,6 +2894,7 @@ export {
   limitChangesInWords,
   limitsInWords,
   lookupFor,
+  ownDefaultProfile,
   ownDeployedProfile,
   parseSiwe,
   permissionWords,

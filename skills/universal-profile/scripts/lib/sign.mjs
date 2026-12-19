@@ -1,6 +1,6 @@
 // Universal Profile skill — message and typed-data signing (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38dca6f5b266 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 709cca3f8352 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s11, $s15, $s24, $s29, $s31, $s32, $s33, $s36 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -115,13 +115,13 @@ async function signFlow(ctx, a, kind) {
   };
   const verifyingContract = td && td.domain?.verifyingContract ? getAddress(td.domain.verifyingContract) : void 0;
   const notSignIn = kind === "message" ? await signMessageRule(ctx.home, message, chainId) : void 0;
-  const explain = await (await loadExplain()).explainSigning(ctx, {
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
     ...chainId !== void 0 ? { chainId } : {},
     ...profile ? { profile } : {},
     signer: signer.address,
     as,
-    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : message.raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td.domain, primaryType: String(td.primaryType), message: td.message }
-  });
+    request: kind === "message" ? { type: "message", message: typeof message === "string" ? message : message.raw, raw: typeof message !== "string" } : { type: "typed-data", domain: td.domain, primaryType: String(td.primaryType), message: td.message, ...td.types ? { types: td.types } : {} }
+  })).catch(() => void 0);
   await ctx.consent({
     ...explain ? { explain } : {},
     verb: `sign ${kind}`,
