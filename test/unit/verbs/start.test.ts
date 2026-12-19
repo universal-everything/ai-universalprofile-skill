@@ -75,6 +75,13 @@ describe("start", () => {
     await expect(getVerb("start")!.run(denied.ctx, { host: "dots" })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
     expect(denied.consents.at(-1)).toMatchObject({ verb: "init", risk: "secret", body: { host: "dots" } });
     expect(denied.getConfig().controller).toBeUndefined();
+    // the refused host is forgotten: asking again needs the code again, and nothing stays declared in this process
+    expect(process.env.UP_AGENT_HOST).toBeUndefined();
+    const again = fakeContext(home.dir);
+    await expect(getVerb("start")!.run(again.ctx, { host: "dots" })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    expect(process.env.UP_AGENT_HOST).toBeUndefined();
+    const { environment } = await import("../../../src/signer/env.ts");
+    expect((await environment()).agentHost).toBeNull();
     // set by the human in the host's configuration: no code
     process.env.UP_AGENT_HOST = "dots";
     const { ctx, consents } = fakeContext(home.dir);

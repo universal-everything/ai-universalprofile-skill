@@ -249,12 +249,7 @@ export async function tpm2Of(id: string): Promise<"yes" | "no" | "partial" | nul
   return typeof b.tpm2 === "function" ? b.tpm2().catch(() => null) : undefined;
 }
 
-/**
- * One honest sentence per store, plain words, no jargon (WP4 F12, the Mythos report's section 3.3): shown by `up init`,
- * `up key backend` and `up start`, and what the agent says when asked "how safe is your key?". It names what the store
- * does not protect against: programs running as the same user, the agent's own tools included. For systemd-creds,
- * `tpm2` (from `systemd-creds has-tpm2`, F11) says whether a copy of the disk is enough to open the key.
- */
+/** One honest sentence per store (WP4 F12, Mythos 3.3); `tpm2` (F11) adds the disk-copy sentence for systemd-creds. */
 export function plainProtection(p: ProtectionInfo, opts: { tpm2?: "yes" | "no" | "partial" | null } = {}): string {
   switch (p.backend) {
     case "macos-keychain":

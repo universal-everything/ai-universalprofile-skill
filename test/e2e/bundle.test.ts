@@ -136,6 +136,26 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     expect(audit).not.toContain(preview.data.approval.code);
   });
 
+  it("2.0.0 EXPORT across processes: the generated password appears once in the confirmation, never in the result; the file opens with it", async () => {
+    const asked = await upOnce(["backup", "export", "--bot-name", "E2E"]);
+    expect(asked.ok).toBe(false);
+    expect(asked.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" }, handling: { request: { allowed: ["direct-chat-with-owner"] } } } });
+    const pw = /The backup password will be (\S+) \(write it down/.exec(asked.error.details.approval.say)?.[1];
+    expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
+    // a new process, as when the human replies: the code alone carries the password to the export
+    const made = await upOnce(["backup", "export", "--bot-name", "E2E", "--approval", asked.error.details.approval.reply]);
+    expect(made.ok, made.raw).toBe(true);
+    expect(made.raw).not.toContain(pw!);
+    expect(made.data).toMatchObject({ passwordSource: "generated", encrypted: true });
+    expect(made.data).not.toHaveProperty("password");
+    // the removed parameters answer BAD_ARGS with a hint; --password is never a process argument
+    expect((await upOnce(["backup", "export", "--mode", "unencrypted"])).error).toMatchObject({ code: "BAD_ARGS", details: { removed: "mode=unencrypted" } });
+    expect((await upOnce(["backup", "export", "--password", "Abcdef-1!"])).error).toMatchObject({ code: "BAD_ARGS" });
+    const verified = await upOnce(["backup", "verify", made.data.path, "--password-env", "UP_E2E_PW"], { UP_E2E_PW: pw });
+    expect(verified.ok, verified.raw).toBe(true);
+    expect(verified.data.keys.map((k: any) => k.address)).toContain(controller);
+  });
+
   it("acts as the profile: native transfer via km and lsp0; target sees the profile as msg.sender", async () => {
     await h.fund(profile, 10n ** 19n);
     const recipient = privateKeyToAccount(generatePrivateKey()).address;

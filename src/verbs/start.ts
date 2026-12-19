@@ -11,6 +11,7 @@ import type { VerbContext } from "../core/types.ts";
 import { onboardingPaths } from "../knowledge/onboarding.ts";
 import { RECOMMENDED_CHAINS } from "../chain/recommended.ts";
 import { plainProtection } from "../signer/index.ts";
+import { setEnvironmentForTests } from "../signer/env.ts";
 
 const HOSTS = ["dots", "muse", "vm"] as const;
 
@@ -63,8 +64,16 @@ defineVerb({
   async run(ctx, a) {
     // a VM host the human declared in the host's configuration (UP_AGENT_HOST) is free; one the agent declares here
     // picks the key store, so it needs the human's KEYSTORE code when a new key is made (init)
-    const declaredHost = a.host && process.env.UP_AGENT_HOST?.trim().toLowerCase() !== String(a.host) ? String(a.host) : undefined;
+    const hostBefore = process.env.UP_AGENT_HOST;
+    const declaredHost = a.host && hostBefore?.trim().toLowerCase() !== String(a.host) ? String(a.host) : undefined;
     if (a.host) process.env.UP_AGENT_HOST = String(a.host);
+    // a host the agent declared lasts only if it made the key: refused or not used, this process forgets it again
+    const forgetHost = () => {
+      if (!declaredHost) return;
+      if (hostBefore === undefined) delete process.env.UP_AGENT_HOST;
+      else process.env.UP_AGENT_HOST = hostBefore;
+      setEnvironmentForTests(undefined);
+    };
 
     // 1) Environment, quietly. Only blocking problems reach the human, in plain words.
     const doctor: any = await getVerb("doctor")!.run(ctx, { offline: true });
@@ -107,7 +116,9 @@ defineVerb({
     let key: any;
     try {
       key = await getVerb("init")!.run(ctx, { backend: a.backend ?? "auto", ...(declaredHost ? { declaredHost } : {}) });
+      if (!key.data?.created) forgetHost();
     } catch (e) {
+      forgetHost();
       if (e instanceof UpError && e.code === "SIGNER_BACKEND_UNAVAILABLE") {
         return {
           data: {

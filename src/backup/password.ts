@@ -1,15 +1,6 @@
-// Where a backup password comes from (2.0.0, WP4 F9 and D5). One function for every verb, with an allowed-sources
-// list per verb:
-//   backup export   generated in the EXPORT confirmation (default); --password-stdin, --password-env (CLI); password (MCP)
-//   key backup      generated in the EXPORT confirmation (default); --password-stdin (CLI); password (MCP)
-//   backup import / backup verify   --password-stdin, --password-env (CLI); password (MCP): the file's password, never generated
-// `--password <text>` is never a process argument: the CLI refuses it (src/cli/main.ts); over MCP it is a field.
-// The generated password is made and shown by the approval core (core/approval.ts, "Generated password"): once,
-// in approval.say of the EXPORT confirmation, never in a result. A password the human supplies is registered with
-// the output guard, so no output repeats it either.
-//
-// Owner decision (2026-10-10): people must be able to remember their password, or the encryption is pointless, so
-// a human-chosen backup password needs only 6 characters, but with a lowercase and an uppercase letter, a digit and a symbol.
+// Where a backup password comes from (2.0.0, WP4 F9, D5): one function, an allowed-sources list per verb (SOURCES).
+// The generated one is made and shown by the approval core (once, in the EXPORT confirmation, never in a result).
+// Owner rule (2026-10-10): a chosen password needs 6+ characters with lower, upper, digit and symbol.
 import { randomInt } from "node:crypto";
 import { UpError } from "../core/errors.ts";
 import { registerSecret } from "../core/secret-guard.ts";
@@ -96,7 +87,7 @@ async function readStdin(): Promise<string> {
 /**
  * The password the human supplied for this run through one of the verb's allowed sources, or undefined when none
  * was given: then `backup export` and `key backup` use the one generated in the EXPORT confirmation, and opening a
- * file asks for its password. A supplied password is registered with the output guard (never repeated in any output).
+ * file asks for its password. A supplied password for a new file is registered with the output guard.
  */
 export async function choosePassword(verb: PasswordVerb, args: PasswordArgs): Promise<PasswordChoice | undefined> {
   const given = [args.password !== undefined, args["password-env"] !== undefined, args["password-stdin"] === true].filter(Boolean).length;
@@ -124,7 +115,8 @@ export async function choosePassword(verb: PasswordVerb, args: PasswordArgs): Pr
       });
     }
   }
-  registerSecret(password);
+  // a password that locks a new file is never repeated by any output (an opened file's password can be any word)
+  if (verb === "backup export" || verb === "key backup") registerSecret(password);
   return { password, source };
 }
 
