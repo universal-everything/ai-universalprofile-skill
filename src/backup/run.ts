@@ -55,6 +55,9 @@ function hasPasswordArgs(a: Record<string, any>): boolean {
 
 export { BACKUP_HANDLING } from "./handling.ts";
 export { runKeyBackup } from "./key-backup.ts";
+// also run from this chunk (app.mjs is near its 1 MiB limit): key rebind and two doctor checks
+export { runKeyRebind } from "../signer/rebind-run.ts";
+export { hostGuardCheck, keyBindingCheck } from "../signer/guard-checks.ts";
 
 /** What an encrypted file's stated count means for the apps, for the agent (data.compatibility) and the confirmation. */
 const COMPATIBILITY = {

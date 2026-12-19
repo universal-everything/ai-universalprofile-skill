@@ -13,7 +13,7 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **display**: [`display address`](#display-address), [`identicon`](#identicon), [`qr`](#qr)
 - **erc4337**: [`account 4337 deploy-entrypoint`](#account-4337-deploy-entrypoint), [`account 4337 deploy-extension`](#account-4337-deploy-extension), [`account 4337 deposit`](#account-4337-deposit), [`account 4337 disable`](#account-4337-disable), [`account 4337 enable`](#account-4337-enable), [`account 4337 status`](#account-4337-status), [`account 4337 withdraw`](#account-4337-withdraw), [`bundler set`](#bundler-set)
 - **execute**: [`exec batch`](#exec-batch), [`exec call`](#exec-call), [`exec receipt`](#exec-receipt), [`exec relay`](#exec-relay), [`exec send`](#exec-send), [`exec simulate`](#exec-simulate), [`exec userop`](#exec-userop), [`nonce`](#nonce), [`nonce channel`](#nonce-channel), [`nonce channel create`](#nonce-channel-create)
-- **key**: [`init`](#init), [`key activate`](#key-activate), [`key address`](#key-address), [`key backend`](#key-backend), [`key backup`](#key-backup), [`key new-candidate`](#key-new-candidate)
+- **key**: [`init`](#init), [`key activate`](#key-activate), [`key address`](#key-address), [`key backend`](#key-backend), [`key backup`](#key-backup), [`key new-candidate`](#key-new-candidate), [`key rebind`](#key-rebind)
 - **knowledge**: [`docs`](#docs), [`protocols list`](#protocols-list), [`protocols verify`](#protocols-verify), [`standards list`](#standards-list)
 - **permissions**: [`allowed-calls set`](#allowed-calls-set), [`allowed-calls show`](#allowed-calls-show), [`allowed-keys set`](#allowed-keys-set), [`allowed-keys show`](#allowed-keys-show), [`controller add`](#controller-add), [`controller edit`](#controller-edit), [`controller remove`](#controller-remove), [`ownership accept`](#ownership-accept), [`ownership renounce`](#ownership-renounce), [`ownership transfer`](#ownership-transfer), [`permissions authorize-link`](#permissions-authorize-link), [`permissions check-grant`](#permissions-check-grant), [`permissions decode`](#permissions-decode), [`permissions encode`](#permissions-encode), [`permissions list`](#permissions-list), [`permissions presets`](#permissions-presets), [`permissions recommend`](#permissions-recommend), [`permissions show`](#permissions-show)
 - **relayer**: [`relayer add`](#relayer-add), [`relayer execute`](#relayer-execute), [`relayer list`](#relayer-list), [`relayer quota`](#relayer-quota), [`relayer remove`](#relayer-remove)
@@ -1210,6 +1210,26 @@ Generates a new key next to the agent's current key and returns its public addre
 
 - CLI: `up key new-candidate [options]`
 - MCP tool: `up_key_new_candidate` · risk: **secret**
+
+### key rebind
+
+Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.
+
+Only systemd-creds keys are bound in 2.0.0 (the credential name carries a hash of the folder's real path); keys in other stores are not bound, and plain key files cannot be: whoever can copy the file has the key. Re-encrypts the credential for this folder; the key itself is unchanged and the previous file is kept as a .bak. A rebound key no longer loads in 1.1.x.
+
+- CLI: `up key rebind [address] [options]`
+- MCP tool: `up_key_rebind` · risk: **secret**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--address` | string |  | The key (default: the agent's default key). |
+| `--from` | string |  | The state folder the key was bound to, if the system cannot tell. |
+
+Examples:
+
+```
+up key rebind --approval "KEYSTORE <code from their reply>"
+```
 
 ## knowledge
 

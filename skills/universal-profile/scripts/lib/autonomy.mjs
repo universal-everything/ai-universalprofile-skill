@@ -1,7 +1,7 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s13, $s20, $s22, $s25, $s28, $s29, $s30, $s36, $s38, $s41 } from "./app.mjs";
+// Built from source fingerprint b7df2ed3a7f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s10, $s11, $s12, $s14, $s21, $s23, $s26, $s29, $s30, $s31, $s37, $s39, $s42 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -9,9 +9,9 @@ const require = __upCreateRequire(import.meta.url);
 // src/verbs/autonomy-run.ts
 import { createHash } from "node:crypto";
 import { getAddress, isAddress, parseAbi } from "./vendor-viem.mjs";
-const { UpError } = $s9;
-const { toJson } = $s11;
-const { readJson } = $s10;
+const { UpError } = $s10;
+const { toJson } = $s12;
+const { readJson } = $s11;
 const {
   DEFAULT_POLICY,
   INITIAL_POLICY,
@@ -22,16 +22,16 @@ const {
   savePolicy,
   spendFile,
   utcDay
-} = $s13;
-const { liftX402Suspension, x402Suspension } = $s41;
-const { parseValue } = $s20;
-const { lsp26Registry } = $s38;
-const { tryRead, getBalance, hasCode } = $s30;
-const { readControllerPermissions, readControllers } = $s29;
-const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s25;
-const { getPreset } = $s28;
-const { isWildcardAddress, normaliseAllowedCall } = $s22;
-const { controllerFor } = $s36;
+} = $s14;
+const { liftX402Suspension, x402Suspension } = $s42;
+const { parseValue } = $s21;
+const { lsp26Registry } = $s39;
+const { tryRead, getBalance, hasCode } = $s31;
+const { readControllerPermissions, readControllers } = $s30;
+const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s26;
+const { getPreset } = $s29;
+const { isWildcardAddress, normaliseAllowedCall } = $s23;
+const { controllerFor } = $s37;
 var LOOK_CEILINGS = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
 var UINT = /^(0|[1-9][0-9]{0,77})$/;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);

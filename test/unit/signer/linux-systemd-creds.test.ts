@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFile, stat } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { recoverMessageAddress } from "viem";
-import { LinuxSystemdCredsBackend, credentialName } from "../../../src/signer/linux-systemd-creds.ts";
+import { LinuxSystemdCredsBackend, boundCredentialName, credentialName } from "../../../src/signer/linux-systemd-creds.ts";
 import { catchErr, enoent, errorText, fakeRun, out, tempHome } from "./helpers.ts";
 
 /** Fake systemd-creds: "encrypts" as ENC|<name>|base64(plaintext); decrypt checks the name binding. */
@@ -18,7 +19,8 @@ function fakeCreds(opts: { version?: string; failEncrypt?: boolean; failDecrypt?
     if (args[0] === "decrypt") {
       if (opts.failDecrypt) return { code: 1, stderr: opts.failDecrypt };
       const [tag, n, b64] = input.split("|");
-      if (tag !== "ENC" || n !== name) return { code: 1, stderr: "Embedded credential name does not match" };
+      // an empty --name= turns the name check off (as systemd-creds does); any other name must match the embedded one
+      if (tag !== "ENC" || (name !== "" && n !== name)) return { code: 1, stderr: "Embedded credential name does not match" };
       return { stdout: Buffer.from(b64, "base64") };
     }
     return { code: 1, stderr: "unexpected" };
@@ -32,14 +34,16 @@ beforeEach(async () => {
 afterEach(async () => home.cleanup());
 
 describe("linux-systemd-creds (mocked)", () => {
-  const make = (run: ReturnType<typeof fakeRun>) => new LinuxSystemdCredsBackend({ run, platform: "linux", dir: () => join(home.dir, "keys"), which: (n) => n });
+  const make = (run: ReturnType<typeof fakeRun>, at = home.dir) => new LinuxSystemdCredsBackend({ run, platform: "linux", dir: () => join(home.dir, "keys"), which: (n) => n, home: () => at });
 
   it("encrypts over stdin with --user --with-key=auto and a name binding; key never in argv; 0600 blob", async () => {
     const run = fakeCreds();
     const b = make(run);
     const address = await b.create();
     const enc = run.calls.find((c) => c.args[0] === "encrypt")!;
-    expect(enc.args).toEqual(["encrypt", "--user", "--with-key=auto", `--name=${credentialName(address.toLowerCase())}`, "-", "-"]);
+    // 2.0.0 (F7): the name carries a hash of this state folder's real path, never the path itself
+    expect(enc.args).toEqual(["encrypt", "--user", "--with-key=auto", `--name=${boundCredentialName(address.toLowerCase(), home.dir)}`, "-", "-"]);
+    expect(boundCredentialName(address.toLowerCase(), home.dir)).toMatch(new RegExp(`^${credentialName(address.toLowerCase())}-[0-9a-f]{16}$`));
     expect(enc.input).toMatch(/^0x[0-9a-f]{64}$/);
     const key = enc.input;
     for (const c of run.calls) {
@@ -51,7 +55,7 @@ describe("linux-systemd-creds (mocked)", () => {
     if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
 
     const dec = run.calls.filter((c) => c.args[0] === "decrypt");
-    expect(dec[0].args).toEqual(["decrypt", "--user", `--name=up-signer-${address.toLowerCase()}`, "-", "-"]);
+    expect(dec[0].args).toEqual(["decrypt", "--user", `--name=${boundCredentialName(address.toLowerCase(), home.dir)}`, "-", "-"]);
 
     const signer = await b.load(address);
     expect(await recoverMessageAddress({ message: "s", signature: await signer.signMessage("s") })).toBe(address);
@@ -95,5 +99,50 @@ describe("linux-systemd-creds (mocked)", () => {
     const ok = await make(run).probe();
     expect(ok).toMatchObject({ available: true, unattended: true, level: "os-keychain" });
     expect(run.calls.map((c) => c.args[0])).toEqual(["--version", "encrypt", "decrypt"]);
+  });
+
+  it("F7: a credential copied into another state folder is refused (KEY_BOUND_ELSEWHERE); key rebind moves it; the payload is unchanged", async () => {
+    const run = fakeCreds();
+    const { mkdtempSync, copyFileSync, mkdirSync, existsSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const a = make(run);
+    const address = await a.create();
+    const id = address.toLowerCase();
+    const key = run.calls.find((c) => c.args[0] === "encrypt")!.input;
+    expect(await a.binding(id)).toBe("bound");
+    // the agent points UP_HOME at a second folder holding a copy of the credential file
+    const other = mkdtempSync(join(tmpdir(), "up-f7-"));
+    mkdirSync(join(other, "keys"));
+    copyFileSync(join(home.dir, "keys", `${id}.cred`), join(other, "keys", `${id}.cred`));
+    const b = new LinuxSystemdCredsBackend({ run, platform: "linux", dir: () => join(other, "keys"), which: (n) => n, home: () => other });
+    const e = await catchErr(b.load(address));
+    expect(e.code).toBe("KEY_BOUND_ELSEWHERE");
+    expect(e.hint).toMatch(/key rebind/);
+    expect(errorText(e)).not.toContain(key.slice(2));
+    expect(await b.binding(id)).toBe("elsewhere");
+    // rebind (the verb asks the human's KEYSTORE code first): loads there, no longer in the first folder; the old file is kept
+    expect(await b.rebind(id)).toEqual({ from: "elsewhere" });
+    const reloaded = await b.load(address);
+    expect(reloaded.address).toBe(address);
+    expect(await b.exportPrivateKey(address)).toBe(key); // the key payload is byte-identical
+    expect(readdirSync(join(other, "keys")).some((f) => f.endsWith(".bak"))).toBe(true);
+    expect((await readFile(join(other, "keys", `${id}.cred`), "utf8")).split("|")[1]).toBe(boundCredentialName(id, other));
+    expect(existsSync(join(home.dir, "keys", `${id}.cred`))).toBe(true);
+  });
+
+  it("F7: a 1.x credential (unbound name) still loads and stays unbound until key rebind binds it", async () => {
+    const run = fakeCreds();
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    const key = "0x" + "11".repeat(32);
+    const { addressOf } = await import("../../../src/signer/local-signer.ts");
+    const id = addressOf(key as any).toLowerCase();
+    mkdirSync(join(home.dir, "keys"), { recursive: true });
+    writeFileSync(join(home.dir, "keys", `${id}.cred`), `ENC|${credentialName(id)}|${Buffer.from(key).toString("base64")}`);
+    const b = make(run);
+    expect(await b.binding(id)).toBe("unbound");
+    expect(await b.exportPrivateKey(id as any)).toBe(key);
+    expect(await b.rebind(id)).toEqual({ from: "unbound" });
+    expect(await b.binding(id)).toBe("bound");
+    expect(await b.exportPrivateKey(id as any)).toBe(key);
   });
 });

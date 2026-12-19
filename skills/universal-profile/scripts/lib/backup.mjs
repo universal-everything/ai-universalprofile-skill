@@ -1,7 +1,7 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s9, $s10, $s14, $s15, $s16, $s21, $s25, $s26, $s28, $s29, $s30, $s33, $s34, $s35, $s36, $s37 } from "./app.mjs";
+// Built from source fingerprint b7df2ed3a7f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -9,14 +9,14 @@ const require = __upCreateRequire(import.meta.url);
 // src/backup/run.ts
 import { lstat as lstat3, readFile as readFile2, stat as stat2 } from "node:fs/promises";
 import { basename as basename2 } from "node:path";
-const { UpError: UpError9 } = $s9;
-const { paths: paths4 } = $s10;
-const { readProfileRecord: readProfileRecord2 } = $s14;
+const { UpError: UpError10 } = $s10;
+const { paths: paths4 } = $s11;
+const { readProfileRecord: readProfileRecord2 } = $s15;
 
 // src/core/public-record.ts
-const { UpError } = $s9;
-const { looksLikeKey } = $s15;
-const { containsSecret } = $s16;
+const { UpError } = $s10;
+const { looksLikeKey } = $s16;
+const { containsSecret } = $s17;
 var TEXT_FIELDS = /* @__PURE__ */ new Set(["name", "type", "hint", "passwordHint", "encryptionType", "backupDate", "file", "path", "destination", "alias", "label", "note", "effect", "say", "message", "chain", "network"]);
 var PURE_HEX = /^(0x)?[0-9a-f]*$/i;
 var MAX_DEPTH = 24;
@@ -43,35 +43,35 @@ function assertNoKeyMaterial(what, value) {
 }
 
 // src/backup/run.ts
-const { safeFileText: safeFileText3 } = $s15;
-const { chooseBackend, internalBackend: internalBackend4 } = $s33;
+const { safeFileText: safeFileText3 } = $s16;
+const { chooseBackend, internalBackend: internalBackend6 } = $s34;
 
 // src/backup/build.ts
 import { readdir } from "node:fs/promises";
 import { getAddress as getAddress4, isAddress as isAddress2 } from "./vendor-viem.mjs";
-const { UpError: UpError5 } = $s9;
-const { paths: paths2 } = $s10;
-const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s14;
-const { hasCode } = $s30;
-const { planFactory, verifyManifest: verifyManifest2 } = $s26;
-const { readControllers } = $s29;
-const { internalBackend } = $s33;
-const { chainControllerList, controllerFor } = $s36;
-const { keptKeys } = $s37;
+const { UpError: UpError5 } = $s10;
+const { paths: paths2 } = $s11;
+const { chainAddressesOf, linkEvidenceOf, readProfileRecord } = $s15;
+const { hasCode } = $s31;
+const { planFactory, verifyManifest: verifyManifest2 } = $s27;
+const { readControllers } = $s30;
+const { internalBackend } = $s34;
+const { chainControllerList, controllerFor } = $s37;
+const { keptKeys } = $s38;
 
 // src/backup/lsp30-format.ts
 import { getAddress as getAddress2 } from "./vendor-viem.mjs";
 const { LSP } = $s7;
-const { UpError: UpError3 } = $s9;
-const { PERMISSION_NAMES } = $s25;
-const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s15;
+const { UpError: UpError3 } = $s10;
+const { PERMISSION_NAMES } = $s26;
+const { canonicalDateTime, KEY_WITHHELD, safeFileText } = $s16;
 
 // src/backup/lsp30-crypto.ts
 import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from "node:crypto";
 import { getAddress } from "./vendor-viem.mjs";
-const { UpError: UpError2 } = $s9;
-const { registerSecret } = $s16;
-const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s35;
+const { UpError: UpError2 } = $s10;
+const { registerSecret } = $s17;
+const { addressOf, isValidPrivateKey, normalizePrivateKey } = $s36;
 var ENCRYPTION_TYPE = "Key from PBKDF2. Encrypted with AES-GCM.";
 var DEFAULT_ITERATIONS = 6e5;
 var LEGACY_ITERATIONS = 1e4;
@@ -89,7 +89,7 @@ function kdfDescription(iterations) {
   return `PBKDF2-HMAC-SHA256 (${iterations.toLocaleString("en-US")} iterations), AES-256-GCM`;
 }
 function derive(password, salt, iterations) {
-  return new Promise((resolve2, reject) => pbkdf2(Buffer.from(password, "utf8"), salt, iterations, KEY_BYTES, "sha256", (e, k) => e ? reject(e) : resolve2(k)));
+  return new Promise((resolve3, reject) => pbkdf2(Buffer.from(password, "utf8"), salt, iterations, KEY_BYTES, "sha256", (e, k) => e ? reject(e) : resolve3(k)));
 }
 function payloadText(keys) {
   const inner = JSON.stringify({ privateKeys: keys.map((k) => ({ address: getAddress(k.address), privateKey: k.privateKey.toLowerCase() })), seedPhrases: [] });
@@ -411,10 +411,10 @@ function parseBackup(text) {
 // src/backup/lsp23-decode.ts
 import { decodeAbiParameters, decodeFunctionData, getAddress as getAddress3, isAddress } from "./vendor-viem.mjs";
 const { LSP: LSP2 } = $s7;
-const { LSP23_ABI } = $s21;
-const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s25;
-const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s26;
-const { decodePermissions } = $s28;
+const { LSP23_ABI } = $s22;
+const { DATA_KEYS, PERMISSION_NAMES: PERMISSION_NAMES2, PERMISSIONS } = $s26;
+const { computeERC1167Addresses, manifestFromPlan, verifyManifest } = $s27;
+const { decodePermissions } = $s29;
 var DEPLOY_ERC1167_PROXIES = "0x6a66a753";
 var DEPLOY_CONTRACTS = "0x17ad46a8";
 var unsupported = (reason) => ({ supported: false, reason, rederives: false, canonicalFactory: false, initialControllers: [] });
@@ -554,11 +554,11 @@ function manifestFromBackup(item, dec, heldKeys) {
 import { createHash } from "node:crypto";
 import { lstat, readFile, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-const { UpError: UpError4 } = $s9;
-const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s10;
-const { assertNotKeyMaterialPath } = $s16;
-const { looksLikeKey: looksLikeKey2 } = $s15;
-const { writeNewFileExclusive } = $s37;
+const { UpError: UpError4 } = $s10;
+const { appendLine, assertSafeOutputPath, ensureDir, paths } = $s11;
+const { assertNotKeyMaterialPath } = $s17;
+const { looksLikeKey: looksLikeKey2 } = $s16;
+const { writeNewFileExclusive } = $s38;
 var sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 function backupsDir(home) {
   return paths.backups(home);
@@ -651,9 +651,9 @@ async function readBackupFile(given) {
 var sameAddress2 = (a, b) => a.toLowerCase() === b.toLowerCase();
 var REFRESH_TIMEOUT_MS = 8e3;
 function withTimeout(p, ms) {
-  return new Promise((resolve2, reject) => {
+  return new Promise((resolve3, reject) => {
     const t = setTimeout(() => reject(new Error("timed out")), ms);
-    p.then((v) => (clearTimeout(t), resolve2(v)), (e) => (clearTimeout(t), reject(e)));
+    p.then((v) => (clearTimeout(t), resolve3(v)), (e) => (clearTimeout(t), reject(e)));
   });
 }
 async function collectHeldKeys(ctx, cfg, warnings) {
@@ -882,17 +882,17 @@ const { checkHint, choosePassword: choosePassword2 } = $s6;
 // src/backup/restore.ts
 import { basename } from "node:path";
 import { getAddress as getAddress5, isAddress as isAddress3 } from "./vendor-viem.mjs";
-const { UpError: UpError6 } = $s9;
-const { updateProfileRecord } = $s14;
-const { containsSecret: containsSecret2 } = $s16;
-const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s15;
-const { verifyManifest: verifyManifest3 } = $s26;
-const { readControllerPermissions } = $s29;
-const { hasCode: hasCode2 } = $s30;
-const { internalBackend: internalBackend2 } = $s33;
-const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s37;
-const { readInventory } = $s34;
-const { chainControllerList: chainControllerList2 } = $s36;
+const { UpError: UpError6 } = $s10;
+const { updateProfileRecord } = $s15;
+const { containsSecret: containsSecret2 } = $s17;
+const { KEY_WITHHELD: KEY_WITHHELD2, safeFileText: safeFileText2 } = $s16;
+const { verifyManifest: verifyManifest3 } = $s27;
+const { readControllerPermissions } = $s30;
+const { hasCode: hasCode2 } = $s31;
+const { internalBackend: internalBackend2 } = $s34;
+const { readCandidates, importRecorded, updateCandidates, withKeyLock } = $s38;
+const { readInventory } = $s35;
+const { chainControllerList: chainControllerList2 } = $s37;
 function issueSummary(issues) {
   return issues.filter((i) => i.level === "error").map((i) => `${i.code}: ${i.message}`).join("; ");
 }
@@ -1172,16 +1172,16 @@ async function applyImportConfig(ctx, change) {
 
 // src/backup/key-backup.ts
 import { lstat as lstat2 } from "node:fs/promises";
-const { UpError: UpError8 } = $s9;
-const { assertSafeOutputPath: assertSafeOutputPath2, paths: paths3, writeNewFileExclusive: writeNewFileExclusive2 } = $s10;
-const { internalBackend: internalBackend3 } = $s33;
+const { UpError: UpError8 } = $s10;
+const { assertSafeOutputPath: assertSafeOutputPath2, paths: paths3, writeNewFileExclusive: writeNewFileExclusive2 } = $s11;
+const { internalBackend: internalBackend3 } = $s34;
 
 // src/signer/keystore-v3.ts
 import { createCipheriv as createCipheriv2, createDecipheriv as createDecipheriv2, pbkdf2 as pbkdf22, randomBytes as randomBytes2, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { bytesToHex, hexToBytes, keccak256 } from "./vendor-viem.mjs";
-const { UpError: UpError7 } = $s9;
-const { addressOf: addressOf2, assertValidPrivateKey, normalizePrivateKey: normalizePrivateKey2 } = $s35;
+const { UpError: UpError7 } = $s10;
+const { addressOf: addressOf2, assertValidPrivateKey, normalizePrivateKey: normalizePrivateKey2 } = $s36;
 var scryptAsync = promisify(scrypt);
 var pbkdf2Async = promisify(pbkdf22);
 var STANDARD_SCRYPT = { n: 262144, r: 8, p: 1 };
@@ -1270,7 +1270,7 @@ async function decryptKeystoreV3(input, passphrase) {
 }
 
 // src/backup/key-backup.ts
-const { controllerFor: controllerFor2 } = $s36;
+const { controllerFor: controllerFor2 } = $s37;
 const { choosePassword } = $s6;
 var MIN_PASSPHRASE_LENGTH = 12;
 function keyOf(ctx, cfg, args) {
@@ -1347,8 +1347,77 @@ sha256: ${sha256}`,
   };
 }
 
-// src/backup/run.ts
+// src/signer/rebind-run.ts
+import { getAddress as getAddress6 } from "./vendor-viem.mjs";
+const { configKeys } = $s9;
+const { UpError: UpError9 } = $s10;
+const { internalBackend: internalBackend4 } = $s34;
+const { withKeyLock: withKeyLock2 } = $s38;
 var sameAddress4 = (a, b) => a.toLowerCase() === b.toLowerCase();
+async function runKeyRebind(ctx, args) {
+  const cfg = await ctx.config();
+  const c = args.address ? configKeys(cfg).find((k) => sameAddress4(k.address, String(args.address))) : cfg.controller;
+  if (!c) throw new UpError9(args.address ? "BAD_ARGS" : "NO_SIGNER", args.address ? `${String(args.address).slice(0, 42)} is not one of the agent's keys here` : "no controller key is configured", { hint: "up key address lists the agent's keys" });
+  const backend = internalBackend4(c.backend);
+  if (typeof backend.rebind !== "function") {
+    throw new UpError9("NOT_SUPPORTED", `keys in ${c.backend} are not bound to a state folder in this version`, { hint: c.backend.endsWith("protected-file") ? "a plain key file cannot be bound: whoever can copy the file has the key" : "nothing to rebind" });
+  }
+  const from = typeof args.from === "string" && args.from.trim() ? args.from.trim() : void 0;
+  await ctx.consent({
+    verb: "key rebind",
+    risk: "secret",
+    signer: getAddress6(c.address),
+    body: { key: c.address.toLowerCase(), backend: c.backend, home: ctx.home, from: from ?? null },
+    summary: { effect: "bind the agent's key to this state folder; it will no longer load from the folder it was bound to", key: c.address, keyStore: c.backend, stateFolder: ctx.home, ...from ? { from } : {}, note: "the key is unchanged; a rebound key does not load in 1.1.x" }
+  });
+  if (ctx.flags.dryRun) return { data: { dryRun: true, address: c.address, backend: c.backend, home: ctx.home }, text: `Dry run: ${c.address} would be bound to ${ctx.home}.` };
+  const r = await withKeyLock2(ctx.home, () => backend.rebind(c.address.toLowerCase(), from));
+  ctx.log(`key ${c.address} bound to ${ctx.home} (was ${r.from})`);
+  return { data: { address: c.address, backend: c.backend, home: ctx.home, previously: r.from, changed: r.from !== "bound" }, text: r.from === "bound" ? `${c.address} is already bound to this folder.` : `${c.address} is now bound to ${ctx.home}.` };
+}
+
+// src/signer/guard-checks.ts
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join as join2, resolve as resolve2 } from "node:path";
+const { internalBackend: internalBackend5 } = $s34;
+async function keyBindingCheck(cfg) {
+  const c = cfg.controller;
+  if (!c?.address) return void 0;
+  if (c.backend.endsWith("protected-file")) return { name: "key-binding", ok: true, detail: "a plain key file cannot be bound to this folder: whoever can copy the file has the key" };
+  const b = internalBackend5(c.backend);
+  if (typeof b.binding !== "function") return { name: "key-binding", ok: true, detail: `keys in ${c.backend} are not bound to the state folder in this version` };
+  try {
+    const state = await b.binding(c.address.toLowerCase());
+    if (state === "elsewhere") return { name: "key-binding", ok: false, detail: "the agent's key is bound to another state folder and is not used from here (KEY_BOUND_ELSEWHERE)", remedy: "use the folder it was made in; if this folder is its new home, the human approves: up key rebind" };
+    if (state === "unbound") return { name: "key-binding", ok: true, detail: "made by 1.x: not bound to this folder (another UP_HOME with a copy of it could use it)", remedy: "up key rebind binds it (KEYSTORE code); a bound key no longer loads in 1.1.x" };
+    return { name: "key-binding", ok: true, detail: "bound to this state folder" };
+  } catch (e) {
+    return { name: "key-binding", ok: true, detail: `not checked: ${e.message.slice(0, 120)}` };
+  }
+}
+var read = (f) => {
+  try {
+    return JSON.parse(readFileSync(f, "utf8"));
+  } catch {
+    return void 0;
+  }
+};
+function hostGuardCheck(home, cwd = process.cwd(), user = homedir()) {
+  const files = [join2(user, ".claude", "settings.json"), join2(cwd, ".claude", "settings.json"), join2(cwd, ".claude", "settings.local.json")];
+  const folder = resolve2(home);
+  const tilde = folder.startsWith(user) ? `~${folder.slice(user.length)}` : folder;
+  for (const f of files) {
+    const deny = read(f)?.permissions?.deny;
+    if (!Array.isArray(deny)) continue;
+    const hit = deny.find((r) => typeof r === "string" && (r.includes(folder) || r.includes(tilde)));
+    if (hit) return { name: "host-guard", ok: true, detail: `a Claude Code deny rule names the state folder (${f}: ${String(hit).slice(0, 80)}). It keeps that host's file tools away; it is not a wall against other programs` };
+  }
+  return { name: "host-guard", ok: true, detail: "not checked: no host guard setting found that this check can read", remedy: "on a shell host, apply the settings in references/host-settings.md and prefer the MCP install" };
+}
+
+// src/backup/run.ts
+var sameAddress5 = (a, b) => a.toLowerCase() === b.toLowerCase();
 var short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 function chainName2(ctx, id) {
   try {
@@ -1387,19 +1456,19 @@ function decisionData(d, x) {
   };
 }
 async function verifyRoundTrip(text, built, keys, password, iterations) {
-  const fail = () => new UpError9("INTERNAL", "backup verification failed: the file does not read back as intended; nothing was written");
+  const fail = () => new UpError10("INTERNAL", "backup verification failed: the file does not read back as intended; nothing was written");
   const opened = await openBackup(text, password).catch(() => {
     throw fail();
   });
-  if (opened.keys.length !== keys.length || opened.keys.some((k, i) => k.index !== i || !sameAddress4(k.address, keys[i].address) || k.privateKey !== keys[i].privateKey.toLowerCase() || k.claimedAddress)) throw fail();
+  if (opened.keys.length !== keys.length || opened.keys.some((k, i) => k.index !== i || !sameAddress5(k.address, keys[i].address) || k.privateKey !== keys[i].privateKey.toLowerCase() || k.claimedAddress)) throw fail();
   if (opened.parsed.accounts.length !== built.file.accounts.length || opened.parsed.lsp23.length !== built.file.LSP23CrossChainDeployment.length) throw fail();
   if (opened.parsed.secrets.kind === "encrypted" && (opened.decryption?.iterations !== iterations || opened.decryption?.iterationsInFile !== true)) throw fail();
 }
 async function runExport(ctx, a) {
   const mode = a.mode;
   const legacy = a.legacy === true;
-  if (mode !== "encrypted" && (hasPasswordArgs(a) || a.hint)) throw new UpError9("BAD_ARGS", `a password or hint only applies to an encrypted backup (this one is ${mode})`);
-  if (mode !== "encrypted" && legacy) throw new UpError9("BAD_ARGS", `--legacy only applies to an encrypted backup (this one is ${mode})`);
+  if (mode !== "encrypted" && (hasPasswordArgs(a) || a.hint)) throw new UpError10("BAD_ARGS", `a password or hint only applies to an encrypted backup (this one is ${mode})`);
+  if (mode !== "encrypted" && legacy) throw new UpError10("BAD_ARGS", `--legacy only applies to an encrypted backup (this one is ${mode})`);
   const iterations = mode === "encrypted" ? legacy ? LEGACY_ITERATIONS : DEFAULT_ITERATIONS : void 0;
   const kdf = iterations !== void 0 ? kdfDescription(iterations) : void 0;
   const compatibility = iterations !== void 0 ? legacy ? COMPATIBILITY.legacy : COMPATIBILITY.default : void 0;
@@ -1410,8 +1479,8 @@ async function runExport(ctx, a) {
   const cfg = await ctx.config();
   const only = a.profiles?.length ? await Promise.all(a.profiles.map((p) => ctx.resolveAddress(p))) : void 0;
   const state = await collectState(ctx, { only, refresh: a.refresh === true });
-  if (!state.profiles.length && !state.keys.length) throw new UpError9("BAD_ARGS", "there is nothing to back up yet: no profile and no key on this machine", { hint: "set up the profile first (up start)" });
-  if (mode !== "public" && !state.keys.length) throw new UpError9("NO_SIGNER", "none of the agent's keys is in a key store here, so there are no keys to back up", { hint: "a backup without keys is --mode public" });
+  if (!state.profiles.length && !state.keys.length) throw new UpError10("BAD_ARGS", "there is nothing to back up yet: no profile and no key on this machine", { hint: "set up the profile first (up start)" });
+  if (mode !== "public" && !state.keys.length) throw new UpError10("NO_SIGNER", "none of the agent's keys is in a key store here, so there are no keys to back up", { hint: "a backup without keys is --mode public" });
   const built = buildBackup(ctx, cfg, state, mode);
   const appCompatible = built.appIncompatible.length === 0 && (iterations === void 0 || iterations === LEGACY_ITERATIONS);
   assertNoKeyMaterial("an account name, alias or label of the backup", built.file);
@@ -1454,12 +1523,12 @@ async function runExport(ctx, a) {
     return { data: { dryRun: true, mode, path: dest, profiles, keys: built.keys.map((k) => k.address), chains: built.chains, ...iterations !== void 0 ? { iterations, legacy, kdf, handling: BACKUP_HANDLING } : {}, appCompatible }, text: `Dry run: a ${mode} backup of ${plural(profiles.length, "profile", "profiles")} and ${plural(built.keys.length, "key", "keys")} would be written to ${dest}${kdf ? ` (${kdf})` : ""}.`, warnings };
   }
   const password = mode === "encrypted" ? supplied?.password ?? generatedPassword : void 0;
-  if (mode === "encrypted" && !password) throw new UpError9("INTERNAL", "the approved export has no password; nothing was written", { hint: "run the same command again without --approval to get a new EXPORT code" });
+  if (mode === "encrypted" && !password) throw new UpError10("INTERNAL", "the approved export has no password; nothing was written", { hint: "run the same command again without --approval to get a new EXPORT code" });
   const hint = password ? checkHint(a.hint, password) : void 0;
   const secretKeys = [];
   for (const k of built.keys) {
-    const backend = internalBackend4(k.backend);
-    if (!backend.exportForBackup) throw new UpError9("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
+    const backend = internalBackend6(k.backend);
+    if (!backend.exportForBackup) throw new UpError10("NOT_SUPPORTED", `the ${k.backend} key store cannot export keys for a backup`);
     secretKeys.push({ address: k.address, privateKey: await backend.exportForBackup(k.address) });
   }
   const secrets = mode === "encrypted" ? { encrypted: true, ...hint ? { passwordHint: hint } : {}, encryptionType: ENCRYPTION_TYPE, iterations, data: await encryptSecrets(secretKeys, password, iterations) } : { encrypted: false, data: [] };
@@ -1468,14 +1537,14 @@ async function runExport(ctx, a) {
   await verifyRoundTrip(text, built, secretKeys, password, iterations);
   assertNoKeyMaterial("an account name, alias, hint or the destination of the backup", { file: built.file, hint, path: dest });
   await appendIndex(ctx.home, { at: (/* @__PURE__ */ new Date()).toISOString(), event: "reserved", file: dest }).catch(() => {
-    throw new UpError9("INTERNAL", "the backups index cannot be written, so no backup was made; nothing was written", { hint: `check that ${paths4.backups(ctx.home)} is writable and not full` });
+    throw new UpError10("INTERNAL", "the backups index cannot be written, so no backup was made; nothing was written", { hint: `check that ${paths4.backups(ctx.home)} is writable and not full` });
   });
   let written;
   try {
     written = await writeBackup(dest, text);
   } catch (e) {
     const exists = await lstat3(dest).then(() => true, () => false);
-    const ours = exists && !(e instanceof UpError9 && /already exists/.test(e.message));
+    const ours = exists && !(e instanceof UpError10 && /already exists/.test(e.message));
     await appendIndex(ctx.home, { at: (/* @__PURE__ */ new Date()).toISOString(), event: ours ? "committed" : "cancelled", file: dest }).catch(() => {
     });
     throw e;
@@ -1588,7 +1657,7 @@ ${issues.map((i) => `- ${i.message}`).join("\n")}`, warnings: [] };
     try {
       opened = await openBackup(f.text, void 0);
     } catch (e) {
-      issues.push({ level: "error", code: "bad-key", message: e instanceof UpError9 ? e.message : "a key in the file is not valid" });
+      issues.push({ level: "error", code: "bad-key", message: e instanceof UpError10 ? e.message : "a key in the file is not valid" });
     }
   }
   const keyedBy = (idx) => idx !== void 0;
@@ -1623,7 +1692,7 @@ ${issues.map((i) => `- ${i.message}`).join("\n")}`, warnings: [] };
     ...it.decoded.reason ? { reason: it.decoded.reason } : {},
     rederivesProfile: it.decoded.rederives,
     canonicalFactory: it.decoded.canonicalFactory,
-    initialControllers: it.decoded.initialControllers.map((c) => ({ address: c.address, isUniversalReceiver: c.isUrd, permissions: c.permissions, hasKey: it.item.initialControllers.some((x) => sameAddress4(x.address, c.address) && keyedBy(x.privateKeyIndex)) })),
+    initialControllers: it.decoded.initialControllers.map((c) => ({ address: c.address, isUniversalReceiver: c.isUrd, permissions: c.permissions, hasKey: it.item.initialControllers.some((x) => sameAddress5(x.address, c.address) && keyedBy(x.privateKeyIndex)) })),
     canRebuildLocalManifest: Boolean(it.manifest)
   }));
   const text = [
@@ -1676,8 +1745,8 @@ async function runImport(ctx, a) {
   let analyses = analyseAccounts(opened, new Set(known.keys()));
   if (a.profiles?.length) {
     const wanted2 = await Promise.all(a.profiles.map((p) => ctx.resolveAddress(p)));
-    for (const w of wanted2) if (!analyses.some((x) => sameAddress4(x.account.address, w))) throw new UpError9("BAD_ARGS", `the backup has no profile ${w}`, { hint: "list them with: up backup inspect <file>" });
-    analyses = analyses.filter((x) => wanted2.some((w) => sameAddress4(w, x.account.address)));
+    for (const w of wanted2) if (!analyses.some((x) => sameAddress5(x.account.address, w))) throw new UpError10("BAD_ARGS", `the backup has no profile ${w}`, { hint: "list them with: up backup inspect <file>" });
+    analyses = analyses.filter((x) => wanted2.some((w) => sameAddress5(w, x.account.address)));
   }
   for (const x of analyses) assertProfileRecordClean(x);
   const decisions = [];
@@ -1685,7 +1754,7 @@ async function runImport(ctx, a) {
   const chosen = analyses.filter((_, i) => decisions[i].restorable);
   const skipped = analyses.map((x, i) => ({ x, d: decisions[i] })).filter((p) => !p.d.restorable);
   const wanted = /* @__PURE__ */ new Map();
-  for (const k of opened.keys) if (a["all-keys"] === true || chosen.some((x) => x.fileKeys.some((y) => sameAddress4(y.address, k.address)))) wanted.set(k.address.toLowerCase(), k);
+  for (const k of opened.keys) if (a["all-keys"] === true || chosen.some((x) => x.fileKeys.some((y) => sameAddress5(y.address, k.address)))) wanted.set(k.address.toLowerCase(), k);
   const keysToRestore = [...wanted.values()];
   const needStore = keysToRestore.some((k) => !known.has(k.address.toLowerCase()));
   const backend = needStore ? await chooseBackend(a.backend) : void 0;
@@ -1726,10 +1795,10 @@ async function runImport(ctx, a) {
   if (ctx.flags.dryRun) return { data: { dryRun: true, ...plan }, text: `Dry run: ${plural(chosen.length, "profile", "profiles")} and ${plural(keysToRestore.length, "key", "keys")} would be restored from ${plan.file}.` };
   const keyResults = keysToRestore.length ? await restoreKeys(ctx, keysToRestore, backend, opened.parsed.backupDate, known, activeAddress) : [];
   const restoredKeys = keyResults.filter((r) => r.status === "restored").map((r) => r.address);
-  const notRestored = opened.keys.filter((k) => !keyResults.some((r) => sameAddress4(r.address, k.address))).map((k) => k.address);
-  const manifests = chosen.map((x) => ({ analysis: x, manifest: x.items.find((i) => i.manifest)?.manifest, decision: decisions.find((d) => sameAddress4(d.address, x.account.address)) }));
+  const notRestored = opened.keys.filter((k) => !keyResults.some((r) => sameAddress5(r.address, k.address))).map((k) => k.address);
+  const manifests = chosen.map((x) => ({ analysis: x, manifest: x.items.find((i) => i.manifest)?.manifest, decision: decisions.find((d) => sameAddress5(d.address, x.account.address)) }));
   const records = await writeProfileRecords(ctx, manifests, { file: f.file, sha256: f.sha256, backupDate: opened.parsed.backupDate, restoredKeys, skippedKeys: notRestored });
-  const activeResult = activeAddress ? keyResults.find((r) => sameAddress4(r.address, activeAddress)) : void 0;
+  const activeResult = activeAddress ? keyResults.find((r) => sameAddress5(r.address, activeAddress)) : void 0;
   const configResult = await applyImportConfig(ctx, {
     defaultProfile: chosen[0]?.account.address,
     chains: [...new Set(chosen.flatMap((x) => x.chains))],
@@ -1771,10 +1840,13 @@ async function runImport(ctx, a) {
 export {
   BACKUP_HANDLING,
   collectProfiles,
+  hostGuardCheck,
+  keyBindingCheck,
   runExport,
   runImport,
   runInspect,
   runKeyBackup,
+  runKeyRebind,
   runList,
   runVerify
 };

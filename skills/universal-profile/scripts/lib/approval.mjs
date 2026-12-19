@@ -1,7 +1,7 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s41 } from "./app.mjs";
+// Built from source fingerprint b7df2ed3a7f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s10, $s11, $s12, $s13, $s14, $s17, $s42 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -11,28 +11,28 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, s
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appendFile } from "node:fs/promises";
-const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s13;
-const { ensureDir, paths: paths2 } = $s10;
-const { toJson } = $s11;
-const { UpError: UpError3 } = $s9;
-const { writeFileAtomic, isJsonObject } = $s10;
-const { withLock: withLock2 } = $s12;
-const { releaseKeys } = $s11;
-const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s16;
-const { x402Suspension } = $s41;
+const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s14;
+const { ensureDir, paths: paths2 } = $s11;
+const { toJson } = $s12;
+const { UpError: UpError3 } = $s10;
+const { writeFileAtomic, isJsonObject } = $s11;
+const { withLock: withLock2 } = $s13;
+const { releaseKeys } = $s12;
+const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s17;
+const { x402Suspension } = $s42;
 
 // src/core/policy-eval.ts
 import { readdir, unlink } from "node:fs/promises";
 import { decodeFunctionData, parseAbi as parseAbi2, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
-const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s13;
-const { paths, readJson, writeJson } = $s10;
-const { UpError: UpError2 } = $s9;
-const { withLock } = $s12;
+const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s14;
+const { paths, readJson, writeJson } = $s11;
+const { UpError: UpError2 } = $s10;
+const { withLock } = $s13;
 
 // src/core/token-guard.ts
 import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
-const { budgetFor } = $s13;
-const { UpError } = $s9;
+const { budgetFor } = $s14;
+const { UpError } = $s10;
 var TOKEN_SAFE_SELECTORS = new Set(
   [
     "function revokeOperator(address,address,bool,bytes)",
@@ -492,6 +492,7 @@ var VERB_APPROVAL_KINDS = {
   "backup import": "KEYSTORE",
   "key activate": "KEYSTORE",
   "key new-candidate": "KEYSTORE",
+  "key rebind": "KEYSTORE",
   // TODO(session C, WP4 F5): `init --backend <not auto>` and `start --backend/--host` need a KEYSTORE code;
   // `auto` stays free. Until then both create the first key without consent, as in 1.x.
   init: "KEYSTORE",

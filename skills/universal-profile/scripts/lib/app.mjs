@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint b7df2ed3a7f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -3879,7 +3879,8 @@ var init_linux_secret_service = __esm({
 import { readFile as readFile3, rm as rm3 } from "node:fs/promises";
 import { existsSync as existsSync8 } from "node:fs";
 import { join as join5 } from "node:path";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { createHash, randomBytes as randomBytes2 } from "node:crypto";
+import { realpathSync as realpathSync2 } from "node:fs";
 function parseHasTpm2(stdout) {
   const first = stdout.trim().split("\n")[0]?.trim().toLowerCase();
   return first === "yes" || first === "no" || first === "partial" ? first : null;
@@ -3887,12 +3888,24 @@ function parseHasTpm2(stdout) {
 function credentialName(id) {
   return `up-signer-${id}`;
 }
+function homeBinding(home) {
+  let real = home;
+  try {
+    real = realpathSync2(home);
+  } catch {
+  }
+  return createHash("sha256").update(`up-home\0${real}`).digest("hex").slice(0, 16);
+}
+function boundCredentialName(id, home) {
+  return `${credentialName(id)}-${homeBinding(home)}`;
+}
 var SYSTEMD_CREDS_BIN, MIN_SYSTEMD_VERSION, LinuxSystemdCredsBackend;
 var init_linux_systemd_creds = __esm({
   "src/signer/linux-systemd-creds.ts"() {
     init_errors();
     init_home();
     init_base();
+    init_secret_guard();
     init_env();
     init_proc();
     SYSTEMD_CREDS_BIN = "systemd-creds";
@@ -3905,8 +3918,10 @@ var init_linux_systemd_creds = __esm({
       dirFn;
       timeoutMs;
       which;
+      homeFn;
       constructor(opts = {}) {
         super();
+        this.homeFn = opts.home ?? upHome;
         this.which = opts.which ?? ((n) => resolveSystemBinary(n));
         this.run = opts.run ?? runProcess;
         this.platform = opts.platform ?? process.platform;
@@ -3948,10 +3963,7 @@ var init_linux_systemd_creds = __esm({
         }
         return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
       }
-      /**
-       * Whether this machine has a usable TPM2 chip (WP4 F11). Without one, `--with-key=auto` uses only the host key in
-       * /var/lib/systemd, so a full copy of the disk holds everything needed to decrypt the key. Null when unknown.
-       */
+      /** F11: a TPM2 chip? Without one a full disk copy holds everything needed to decrypt. Null: unknown. */
       async tpm2() {
         if (this.platform !== "linux") return null;
         const bin = this.which(SYSTEMD_CREDS_BIN);
@@ -3966,26 +3978,73 @@ var init_linux_systemd_creds = __esm({
         this.assertPlatform();
         const f = this.file(id);
         if (existsSync8(f)) throw new UpError("INTERNAL", `a credential file for ${id} already exists; refusing to overwrite it`);
-        const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${credentialName(id)}`, "-", "-"], { input: privateKey, timeoutMs: this.timeoutMs });
+        const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${boundCredentialName(id, this.homeFn())}`, "-", "-"], { input: privateKey, timeoutMs: this.timeoutMs });
         if (r.error || r.code !== 0 || r.stdout.length === 0) throw this.mapError(r, "encrypt", [privateKey]);
         await ensureDir(this.dirFn(), 448);
         await writeFileAtomic(f, r.stdout, 384);
       }
-      async readSecret(id) {
+      decrypt(blob, name) {
+        return this.run(this.bin(), ["decrypt", "--user", `--name=${name}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
+      }
+      /** Opens bound to this folder, only with the 1.x name, or only for another folder; throws when it does not open. */
+      async binding(id) {
+        const blob = await this.blob(id);
+        const opens = async (name) => {
+          const r = await this.decrypt(blob, name);
+          return !r.error && r.code === 0;
+        };
+        if (await opens(boundCredentialName(id, this.homeFn()))) return "bound";
+        if (await opens(credentialName(id))) return "unbound";
+        const any = await this.decrypt(blob, "");
+        if (!any.error && any.code === 0) return "elsewhere";
+        throw this.mapError(any, "decrypt");
+      }
+      /** key rebind: re-encrypt for this folder's name (same key; the old file is kept as .bak). */
+      async rebind(id, fromHome) {
         this.assertPlatform();
-        const f = this.file(id);
-        let blob;
+        const blob = await this.blob(id);
+        const names = [boundCredentialName(id, this.homeFn()), credentialName(id), ...fromHome ? [boundCredentialName(id, fromHome)] : [], ""];
+        for (const [i, name] of names.entries()) {
+          const r = await this.decrypt(blob, name);
+          if (r.error || r.code !== 0) continue;
+          if (i === 0) return { from: "bound" };
+          const key = r.stdout.toString("utf8").trim();
+          registerSecret(key);
+          const enc = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${boundCredentialName(id, this.homeFn())}`, "-", "-"], { input: key, timeoutMs: this.timeoutMs });
+          if (enc.error || enc.code !== 0 || enc.stdout.length === 0) throw this.mapError(enc, "encrypt", [key]);
+          const check = await this.decrypt(enc.stdout, boundCredentialName(id, this.homeFn()));
+          if (check.error || check.code !== 0 || check.stdout.toString("utf8").trim() !== key) throw new UpError("SIGNER_LOCKED", "the rebound credential did not read back; nothing was changed");
+          const f = this.file(id);
+          await writeFileAtomic(`${f}.${i === 1 ? "unbound" : homeBinding(fromHome ?? "elsewhere")}.bak`, blob, 384);
+          await writeFileAtomic(f, enc.stdout, 384);
+          return { from: i === 1 ? "unbound" : "elsewhere" };
+        }
+        throw new UpError("SIGNER_LOCKED", `the credential for ${id} does not open on this machine for any known folder`, { hint: "pass --from <the state folder it was made in>; or restore the key from its backup" });
+      }
+      async blob(id) {
+        this.assertPlatform();
         try {
-          blob = await readFile3(f);
+          return await readFile3(this.file(id));
         } catch (e) {
-          if (e.code === "ENOENT") {
-            throw new UpError("NO_SIGNER", `no systemd credential for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its systemd credential file") });
-          }
+          if (e.code === "ENOENT") throw new UpError("NO_SIGNER", `no systemd credential for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its systemd credential file") });
           throw new UpError("SIGNER_LOCKED", `cannot read the credential file for ${id} (${e.code ?? "error"})`);
         }
-        const r = await this.run(this.bin(), ["decrypt", "--user", `--name=${credentialName(id)}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
-        if (r.error || r.code !== 0) throw this.mapError(r, "decrypt");
-        return r.stdout.toString("utf8").trim();
+      }
+      async readSecret(id) {
+        const blob = await this.blob(id);
+        const r = await this.decrypt(blob, boundCredentialName(id, this.homeFn()));
+        if (!r.error && r.code === 0) return r.stdout.toString("utf8").trim();
+        if (r.error) throw this.mapError(r, "decrypt");
+        const legacy = await this.decrypt(blob, credentialName(id));
+        if (!legacy.error && legacy.code === 0) return legacy.stdout.toString("utf8").trim();
+        const any = await this.decrypt(blob, "");
+        if (!any.error && any.code === 0) {
+          registerSecret(any.stdout.toString("utf8").trim());
+          throw new UpError("KEY_BOUND_ELSEWHERE", `the key ${id} is bound to another state folder, not to ${this.homeFn()}; it is not used from here`, {
+            hint: "use the state folder the key was made in (UP_HOME); if this folder really is its new home (it was moved), the human approves: up key rebind (KEYSTORE code)"
+          });
+        }
+        throw this.mapError(r, "decrypt");
       }
       async deleteSecret(id) {
         await rm3(this.file(id), { force: true });
@@ -4549,7 +4608,7 @@ __export(signer_exports, {
   setBackendsForTests: () => setBackendsForTests,
   tpm2Of: () => tpm2Of
 });
-import { realpathSync as realpathSync2, readFileSync as readFileSync7 } from "node:fs";
+import { realpathSync as realpathSync3, readFileSync as readFileSync7 } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve as resolve4 } from "node:path";
 import { getAddress as getAddress7, isAddress as isAddress4 } from "./vendor-viem.mjs";
@@ -4674,7 +4733,7 @@ function custodyWarnings(backendId, home = upHome()) {
     const abs = resolve4(home);
     let real = abs;
     try {
-      real = realpathSync2(abs);
+      real = realpathSync3(abs);
     } catch {
     }
     let procMounts = null;
@@ -4686,7 +4745,7 @@ function custodyWarnings(backendId, home = upHome()) {
     }
     let tmp;
     try {
-      tmp = realpathSync2(tmpdir());
+      tmp = realpathSync3(tmpdir());
     } catch {
       tmp = tmpdir();
     }
@@ -7913,7 +7972,7 @@ init_errors();
 init_home();
 import { getAddress as getAddress8, isAddress as isAddress5 } from "./vendor-viem.mjs";
 import { existsSync as existsSync12, accessSync, constants, readFileSync as readFileSync8, readdirSync as readdirSync2 } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { join as join8 } from "node:path";
 
 // src/core/node-floor.ts
@@ -7932,7 +7991,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "2f67f5e0adb2" : "source";
+var SOURCE = true ? "b7df2ed3a7f6" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8122,7 +8181,7 @@ function checkInstalledScripts(root) {
       out.missing.push(rel);
       continue;
     }
-    const sha = (b) => createHash("sha256").update(b).digest("hex");
+    const sha = (b) => createHash2("sha256").update(b).digest("hex");
     if (sha(buf) !== m?.sha256 && !(buf.includes(13) && sha(buf.toString("utf8").replace(/\r\n/g, "\n")) === m?.sha256)) out.modified.push(rel);
   }
   const walk = (dir, prefix) => {
@@ -8196,6 +8255,13 @@ defineVerb({
         const b = internalBackend2(k.backend);
         if (!await b.has(k.address).catch(() => true)) checks.push({ name: k.name, ok: false, detail: `the agent's key ${k.address} is missing from ${k.backend}`, remedy: missingKeyHint2(k.backend) });
       }
+    } catch {
+    }
+    try {
+      const { hostGuardCheck, keyBindingCheck } = await import("./backup.mjs");
+      const binding = await keyBindingCheck(cfg);
+      if (binding) checks.push(binding);
+      checks.push(hostGuardCheck(ctx.home));
     } catch {
     }
     const chainReports = [];
@@ -8492,6 +8558,7 @@ __export(verbs_exports2, {
   keyBackendVerb: () => keyBackendVerb,
   keyBackupVerb: () => keyBackupVerb,
   keyNewCandidateVerb: () => keyNewCandidateVerb,
+  keyRebindVerb: () => keyRebindVerb,
   keyVerbs: () => keyVerbs,
   readCandidates: () => readCandidates,
   updateCandidates: () => updateCandidates,
@@ -8608,6 +8675,22 @@ function checkHint(hint, password) {
 }
 
 // src/core/context.ts
+var context_exports = {};
+__export(context_exports, {
+  DEFAULT_CONFIG: () => DEFAULT_CONFIG,
+  applyChangedFields: () => applyChangedFields,
+  checksum: () => checksum,
+  configKeys: () => configKeys,
+  createContext: () => createContext,
+  digestArgs: () => digestArgs,
+  humanRequired: () => humanRequired,
+  plannedRelayWindow: () => plannedRelayWindow,
+  preloadConfig: () => preloadConfig,
+  preserveKeyInventory: () => preserveKeyInventory,
+  readConfigFile: () => readConfigFile,
+  upgradeConfig: () => upgradeConfig,
+  withinApproved: () => withinApproved
+});
 init_home();
 init_lock();
 init_errors();
@@ -9474,7 +9557,20 @@ async function activateForChain(ctx, args, address, chainId) {
     ].filter(Boolean).join("\n")
   };
 }
-var keyVerbs = [initVerb, keyAddressVerb, keyBackendVerb, keyBackupVerb, keyNewCandidateVerb, keyActivateVerb];
+var keyRebindVerb = defineVerb({
+  name: "key rebind",
+  group: "key",
+  summary: "Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.",
+  description: "Only systemd-creds keys are bound in 2.0.0 (the credential name carries a hash of the folder's real path); keys in other stores are not bound, and plain key files cannot be: whoever can copy the file has the key. Re-encrypts the credential for this folder; the key itself is unchanged and the previous file is kept as a .bak. A rebound key no longer loads in 1.1.x.",
+  risk: "secret",
+  params: [
+    { name: "address", type: "string", positional: 0, description: "The key (default: the agent's default key)." },
+    { name: "from", type: "string", description: "The state folder the key was bound to, if the system cannot tell." }
+  ],
+  examples: ['up key rebind --approval "KEYSTORE <code from their reply>"'],
+  run: (ctx, args) => import("./backup.mjs").then((m) => m.runKeyRebind(ctx, args))
+});
+var keyVerbs = [initVerb, keyAddressVerb, keyBackendVerb, keyBackupVerb, keyNewCandidateVerb, keyActivateVerb, keyRebindVerb];
 
 // src/backup/verbs.ts
 init_verbs();
@@ -13701,10 +13797,10 @@ import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddre
 // src/erc4337/bytecode.ts
 init_assets();
 init_errors();
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress32, getContractAddress as getContractAddress2, keccak256 as keccak25616 } from "./vendor-viem.mjs";
 function sha256Hex(code) {
-  return createHash2("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
+  return createHash3("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
 }
 function create2Address(factory, salt, initCode) {
   return getContractAddress2({ opcode: "CREATE2", from: factory, salt, bytecode: initCode });
@@ -19024,46 +19120,47 @@ init_safe_fetch();
 export {
   codec_exports as $s0,
   detect_exports as $s1,
-  home_exports as $s10,
-  json_exports as $s11,
-  lock_exports as $s12,
-  policy_exports as $s13,
-  profile_record_exports as $s14,
-  safe_text_exports as $s15,
-  secret_guard_exports as $s16,
-  blockies_exports as $s17,
-  media_exports as $s18,
-  qr_exports as $s19,
+  errors_exports as $s10,
+  home_exports as $s11,
+  json_exports as $s12,
+  lock_exports as $s13,
+  policy_exports as $s14,
+  profile_record_exports as $s15,
+  safe_text_exports as $s16,
+  secret_guard_exports as $s17,
+  blockies_exports as $s18,
+  media_exports as $s19,
   http_exports as $s2,
-  inputs_exports as $s20,
-  abis_exports as $s21,
-  allowed_exports as $s22,
-  authorize_site_exports as $s23,
-  authorize_store_exports as $s24,
-  constants_exports as $s25,
-  lsp23_exports as $s26,
-  multichain_exports as $s27,
-  permissions_exports as $s28,
-  profile_exports as $s29,
+  qr_exports as $s20,
+  inputs_exports as $s21,
+  abis_exports as $s22,
+  allowed_exports as $s23,
+  authorize_site_exports as $s24,
+  authorize_store_exports as $s25,
+  constants_exports as $s26,
+  lsp23_exports as $s27,
+  multichain_exports as $s28,
+  permissions_exports as $s29,
   proxy_exports as $s3,
-  read_exports2 as $s30,
-  schemas_exports as $s31,
-  verbs_sign_exports as $s32,
-  signer_exports as $s33,
-  inventory_exports as $s34,
-  local_signer_exports as $s35,
-  select_exports as $s36,
-  verbs_exports2 as $s37,
-  lsp26_exports as $s38,
-  assets_exports2 as $s39,
+  profile_exports as $s30,
+  read_exports2 as $s31,
+  schemas_exports as $s32,
+  verbs_sign_exports as $s33,
+  signer_exports as $s34,
+  inventory_exports as $s35,
+  local_signer_exports as $s36,
+  select_exports as $s37,
+  verbs_exports2 as $s38,
+  lsp26_exports as $s39,
   read_exports as $s4,
-  safe_fetch_exports as $s40,
-  suspension_exports as $s41,
+  assets_exports2 as $s40,
+  safe_fetch_exports as $s41,
+  suspension_exports as $s42,
   signature_exports as $s5,
   password_exports as $s6,
   registry_exports as $s7,
   assets_exports as $s8,
-  errors_exports as $s9,
+  context_exports as $s9,
   GLOBAL_PARAMS,
   allVerbs,
   handleMcpMessage,

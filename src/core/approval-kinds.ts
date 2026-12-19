@@ -61,6 +61,7 @@ export const VERB_APPROVAL_KINDS: Readonly<Record<string, VerbApprovalKind>> = {
   "backup import": "KEYSTORE",
   "key activate": "KEYSTORE",
   "key new-candidate": "KEYSTORE",
+  "key rebind": "KEYSTORE",
   // TODO(session C, WP4 F5): `init --backend <not auto>` and `start --backend/--host` need a KEYSTORE code;
   // `auto` stays free. Until then both create the first key without consent, as in 1.x.
   init: "KEYSTORE",

@@ -366,7 +366,7 @@ const EXPECTED_KINDS: Record<string, string> = {
   "policy set": "LIMIT",
   "policy preset": "LEVEL",
   ...Object.fromEntries(["bundler set", "chains rpc set", "config set", "relayer add", "relayer remove", "profile link", "profile join"].map((n) => [n, "CONFIG"])),
-  ...Object.fromEntries(["backup import", "key activate", "key new-candidate", "init", "start"].map((n) => [n, "KEYSTORE"])),
+  ...Object.fromEntries(["backup import", "key activate", "key new-candidate", "key rebind", "init", "start"].map((n) => [n, "KEYSTORE"])),
   "backup export": "EXPORT",
   "key backup": "EXPORT",
   // no consent by design (caches, an index, a link file, a quota login): listed explicitly

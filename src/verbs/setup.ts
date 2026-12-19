@@ -137,6 +137,13 @@ defineVerb({
         if (!(await b.has(k.address).catch(() => true))) checks.push({ name: k.name, ok: false, detail: `the agent's key ${k.address} is missing from ${k.backend}`, remedy: missingKeyHint(k.backend) });
       }
     } catch {}
+    // key storage (WP4): is the key bound to this folder (F7), and which host guard can be seen (never "safe")
+    try {
+      const { hostGuardCheck, keyBindingCheck } = await import("../backup/run.ts");
+      const binding = await keyBindingCheck(cfg);
+      if (binding) checks.push(binding);
+      checks.push(hostGuardCheck(ctx.home));
+    } catch {}
     const chainReports: unknown[] = [];
     if (!a.offline) {
       for (const id of cfg.chains ?? (cfg.defaultChain ? [cfg.defaultChain] : [])) {

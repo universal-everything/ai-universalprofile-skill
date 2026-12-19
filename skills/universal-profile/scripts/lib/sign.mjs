@@ -1,20 +1,20 @@
 // Universal Profile skill — message and typed-data signing (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s13, $s25, $s27, $s28, $s29, $s32 } from "./app.mjs";
+// Built from source fingerprint b7df2ed3a7f6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s10, $s14, $s26, $s28, $s29, $s30, $s33 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/lsp/sign-run.ts
 import { getAddress, hashMessage, hashTypedData, isHex } from "./vendor-viem.mjs";
-const { UpError } = $s9;
-const { loadPolicy } = $s13;
-const { ERC1271_MAGIC, extensionKey } = $s25;
-const { hasPermission } = $s28;
-const { getData } = $s29;
-const { preflightProfileOnChain } = $s27;
-const { isValidSignature1271, parseTypedData } = $s32;
+const { UpError } = $s10;
+const { loadPolicy } = $s14;
+const { ERC1271_MAGIC, extensionKey } = $s26;
+const { hasPermission } = $s29;
+const { getData } = $s30;
+const { preflightProfileOnChain } = $s28;
+const { isValidSignature1271, parseTypedData } = $s33;
 function typedDataWarnings(td) {
   const w = [];
   const pt = String(td.primaryType);
