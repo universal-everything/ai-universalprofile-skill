@@ -29,6 +29,14 @@ export interface SystemdCredsOptions {
   which?: WhichFn;
 }
 
+export type Tpm2State = "yes" | "no" | "partial";
+
+/** The first line of `systemd-creds has-tpm2`: yes, no or partial (null when it says something else). */
+export function parseHasTpm2(stdout: string): Tpm2State | null {
+  const first = stdout.trim().split("\n")[0]?.trim().toLowerCase();
+  return first === "yes" || first === "no" || first === "partial" ? first : null;
+}
+
 export function credentialName(id: string): string {
   return `up-signer-${id}`;
 }
@@ -87,6 +95,18 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
       return probeResult(this, level, false, `systemd ${version}: canary decryption failed (${stderrSummary(dec, [canary]) || dec.error?.message || `exit ${dec.code}`})`);
     }
     return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
+  }
+
+  /**
+   * Whether this machine has a usable TPM2 chip (WP4 F11). Without one, `--with-key=auto` uses only the host key in
+   * /var/lib/systemd, so a full copy of the disk holds everything needed to decrypt the key. Null when unknown.
+   */
+  async tpm2(): Promise<Tpm2State | null> {
+    if (this.platform !== "linux") return null;
+    const bin = this.which(SYSTEMD_CREDS_BIN);
+    if (!bin) return null;
+    const r = await this.run(bin, ["has-tpm2"], { timeoutMs: 10_000 });
+    return r.error ? null : parseHasTpm2(r.stdout.toString("utf8")); // a non-zero exit only means "not fully"
   }
 
   private file(id: string): string {

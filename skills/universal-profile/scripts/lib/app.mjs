@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 11b31eb97ef0 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 2f67f5e0adb2 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -3604,7 +3604,8 @@ function detectContainer(d, hints) {
 async function detectVm(d, wsl, hints) {
   if (wsl) return null;
   if (d.platform === "linux") {
-    const r = await d.run("systemd-detect-virt", ["--vm"], { timeoutMs: 5e3 });
+    const bin = resolveSystemBinary("systemd-detect-virt", d.exists);
+    const r = bin ? await d.run(bin, ["--vm"], { timeoutMs: 5e3 }) : { code: null, stdout: Buffer.alloc(0), stderr: "", error: { code: "ENOENT", message: "not in the system folders" } };
     if (!r.error) {
       const v = r.stdout.toString("utf8").trim();
       if (r.code === 0 && v && v !== "none") {
@@ -3638,7 +3639,9 @@ async function detectVm(d, wsl, hints) {
 }
 async function detectSystemd(d, hints) {
   if (d.platform !== "linux") return null;
-  const r = await d.run("systemd-creds", ["--version"], { timeoutMs: 5e3 });
+  const bin = resolveSystemBinary("systemd-creds", d.exists);
+  if (!bin) return null;
+  const r = await d.run(bin, ["--version"], { timeoutMs: 5e3 });
   if (r.error || r.code !== 0) return null;
   const v = parseSystemdVersion(r.stdout.toString("utf8"));
   if (v !== null) hints.push(`systemd ${v}`);
@@ -3877,6 +3880,10 @@ import { readFile as readFile3, rm as rm3 } from "node:fs/promises";
 import { existsSync as existsSync8 } from "node:fs";
 import { join as join5 } from "node:path";
 import { randomBytes as randomBytes2 } from "node:crypto";
+function parseHasTpm2(stdout) {
+  const first = stdout.trim().split("\n")[0]?.trim().toLowerCase();
+  return first === "yes" || first === "no" || first === "partial" ? first : null;
+}
 function credentialName(id) {
   return `up-signer-${id}`;
 }
@@ -3940,6 +3947,17 @@ var init_linux_systemd_creds = __esm({
           return probeResult(this, level, false, `systemd ${version}: canary decryption failed (${stderrSummary(dec, [canary]) || dec.error?.message || `exit ${dec.code}`})`);
         }
         return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
+      }
+      /**
+       * Whether this machine has a usable TPM2 chip (WP4 F11). Without one, `--with-key=auto` uses only the host key in
+       * /var/lib/systemd, so a full copy of the disk holds everything needed to decrypt the key. Null when unknown.
+       */
+      async tpm2() {
+        if (this.platform !== "linux") return null;
+        const bin = this.which(SYSTEMD_CREDS_BIN);
+        if (!bin) return null;
+        const r = await this.run(bin, ["has-tpm2"], { timeoutMs: 1e4 });
+        return r.error ? null : parseHasTpm2(r.stdout.toString("utf8"));
       }
       file(id) {
         return join5(this.dirFn(), `${id}.cred`);
@@ -4528,7 +4546,8 @@ __export(signer_exports, {
   probeAll: () => probeAll,
   protectionOf: () => protectionOf,
   selectAutoBackend: () => selectAutoBackend,
-  setBackendsForTests: () => setBackendsForTests
+  setBackendsForTests: () => setBackendsForTests,
+  tpm2Of: () => tpm2Of
 });
 import { realpathSync as realpathSync2, readFileSync as readFileSync7 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -4683,22 +4702,25 @@ function controllerCustodyWarnings(cfg, home) {
   for (const k of localControllers(cfg)) for (const w of custodyWarnings(k.backend, home)) if (!out.includes(w)) out.push(w);
   return out;
 }
-function plainProtection(p) {
+async function tpm2Of(id) {
+  const b = internalBackend(id);
+  return typeof b.tpm2 === "function" ? b.tpm2().catch(() => null) : void 0;
+}
+function plainProtection(p, opts = {}) {
   switch (p.backend) {
     case "macos-keychain":
-      return "Protected by your Mac's login keychain (encrypted; usable while you are logged in).";
+      return "My key is encrypted with your Mac login. Other people and a stolen Mac can't read it. Programs running under your account, including my own terminal, could.";
     case "linux-systemd-creds":
-      return "Encrypted by systemd and tied to this user account and this machine.";
+      return "My key is encrypted and tied to this user and this machine. Programs running as this user, including my own terminal, could still ask the system to open it." + (opts.tpm2 === "no" || opts.tpm2 === "partial" ? " This machine has no security chip, so a full copy of its disk contains everything needed to open it." : "");
     case "linux-secret-service":
-      return "Protected by your desktop keyring (encrypted; usable while your session is unlocked).";
+      return "My key is in your desktop keyring, encrypted with your login. Any program in your session can read it while you are logged in.";
     case "windows-dpapi":
-      return "Encrypted by Windows for your user account on this computer.";
     case "wsl-dpapi":
-      return "Encrypted by Windows for your user account (used from WSL).";
+      return "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could.";
     case "vm-protected-file":
-      return "Stored in a private file inside this agent's VM, readable only by the agent's user.";
+      return "My key is a plain file inside this VM. The VM keeps other people out. It does not keep it from me.";
     case "protected-file":
-      return "Stored in a private file only your user account can read (not encrypted).";
+      return "My key is a plain file that only this user can read. It is not encrypted. Anyone or anything that can read this user's files, including me, a backup or a disk snapshot, can copy it.";
     case "memory":
       return "Test mode: held in memory only and lost when the process ends.";
     case "remote-signer":
@@ -7910,7 +7932,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "11b31eb97ef0" : "source";
+var SOURCE = true ? "2f67f5e0adb2" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -9208,12 +9230,14 @@ var keyBackendVerb = defineVerb({
     const [probes, env] = await Promise.all([probeAll(), environment()]);
     const activeId = cfg.controller?.backend;
     const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
-    const active = activeId ? { address: cfg.controller.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), custodyWarnings: custody } : null;
+    const tpm2 = activeId ? await tpm2Of(activeId) : void 0;
+    const active = activeId ? { address: cfg.controller.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), honest: "", ...tpm2 !== void 0 ? { tpm2 } : {}, custodyWarnings: custody } : null;
+    if (active) active.honest = plainProtection(active.protection, { tpm2 });
     const perChain2 = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
     const chainCustody = perChain2.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
     const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
     const lines = [];
-    lines.push(active ? `Active: ${active.backend} — ${plainProtection(active.protection)}` : "Active: none (run: up init)");
+    lines.push(active ? `Active: ${active.backend} — ${active.honest}` : "Active: none (run: up init)");
     lines.push(...perChainLines(ctx, cfg));
     for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
     const warnings = [];

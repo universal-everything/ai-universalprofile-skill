@@ -26,7 +26,7 @@ import { readConfigFile } from "../core/context.ts";
 import { writeInitialPolicy } from "../core/policy.ts";
 import { inventoryFile, readInventory, recordKey } from "./inventory.ts";
 import { missingKeyHint } from "./base.ts";
-import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll } from "./index.ts";
+import { BACKEND_IDS, chooseBackend, custodyWarnings, environment, internalBackend, plainProtection, probeAll, tpm2Of } from "./index.ts";
 import { chainControllerList, controllerFor } from "./select.ts";
 
 // ---------------------------------------------------------------------------
@@ -388,12 +388,14 @@ export const keyBackendVerb = defineVerb({
     const [probes, env] = await Promise.all([probeAll(), environment()]);
     const activeId = cfg.controller?.backend;
     const custody = activeId ? custodyWarnings(activeId, ctx.home) : [];
-    const active = activeId ? { address: cfg.controller!.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), custodyWarnings: custody } : null;
+    const tpm2 = activeId ? await tpm2Of(activeId) : undefined;
+    const active = activeId ? { address: cfg.controller!.address, backend: activeId, protection: internalBackend(activeId).protectionInfo(), honest: "", ...(tpm2 !== undefined ? { tpm2 } : {}), custodyWarnings: custody } : null;
+    if (active) active.honest = plainProtection(active.protection, { tpm2 });
     const perChain = chainControllerList(cfg).map((k) => ({ chainId: k.chainId, address: k.address, backend: k.backend }));
     const chainCustody = perChain.flatMap((k) => custodyWarnings(k.backend, ctx.home)).filter((w, i, all) => !custody.includes(w) && all.indexOf(w) === i);
     const relevant = probes.filter((p) => p.available || p.id === activeId || !["memory", "remote-signer"].includes(p.id));
     const lines: string[] = [];
-    lines.push(active ? `Active: ${active.backend} — ${plainProtection(active.protection)}` : "Active: none (run: up init)");
+    lines.push(active ? `Active: ${active.backend} — ${active.honest}` : "Active: none (run: up init)");
     lines.push(...perChainLines(ctx, cfg));
     for (const p of relevant) lines.push(`${p.id === activeId ? "*" : " "} ${p.id.padEnd(21)} ${(p.available ? "available" : "unavailable").padEnd(11)} ${p.level.padEnd(17)} ${p.reason}`);
     const warnings: string[] = [];

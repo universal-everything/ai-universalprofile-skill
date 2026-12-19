@@ -243,23 +243,36 @@ export function controllerCustodyWarnings(cfg: UpConfig, home?: string): string[
   return out;
 }
 
-/** One line, plain words, no jargon — shown by `up init` and `up key backend`. */
-export function plainProtection(p: ProtectionInfo): string {
+/** systemd-creds only: whether the machine has a TPM2 chip (WP4 F11); undefined for every other store. */
+export async function tpm2Of(id: string): Promise<"yes" | "no" | "partial" | null | undefined> {
+  const b = internalBackend(id) as InternalBackend & { tpm2?: () => Promise<"yes" | "no" | "partial" | null> };
+  return typeof b.tpm2 === "function" ? b.tpm2().catch(() => null) : undefined;
+}
+
+/**
+ * One honest sentence per store, plain words, no jargon (WP4 F12, the Mythos report's section 3.3): shown by `up init`,
+ * `up key backend` and `up start`, and what the agent says when asked "how safe is your key?". It names what the store
+ * does not protect against: programs running as the same user, the agent's own tools included. For systemd-creds,
+ * `tpm2` (from `systemd-creds has-tpm2`, F11) says whether a copy of the disk is enough to open the key.
+ */
+export function plainProtection(p: ProtectionInfo, opts: { tpm2?: "yes" | "no" | "partial" | null } = {}): string {
   switch (p.backend) {
     case "macos-keychain":
-      return "Protected by your Mac's login keychain (encrypted; usable while you are logged in).";
+      return "My key is encrypted with your Mac login. Other people and a stolen Mac can't read it. Programs running under your account, including my own terminal, could.";
     case "linux-systemd-creds":
-      return "Encrypted by systemd and tied to this user account and this machine.";
+      return (
+        "My key is encrypted and tied to this user and this machine. Programs running as this user, including my own terminal, could still ask the system to open it." +
+        (opts.tpm2 === "no" || opts.tpm2 === "partial" ? " This machine has no security chip, so a full copy of its disk contains everything needed to open it." : "")
+      );
     case "linux-secret-service":
-      return "Protected by your desktop keyring (encrypted; usable while your session is unlocked).";
+      return "My key is in your desktop keyring, encrypted with your login. Any program in your session can read it while you are logged in.";
     case "windows-dpapi":
-      return "Encrypted by Windows for your user account on this computer.";
     case "wsl-dpapi":
-      return "Encrypted by Windows for your user account (used from WSL).";
+      return "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could.";
     case "vm-protected-file":
-      return "Stored in a private file inside this agent's VM, readable only by the agent's user.";
+      return "My key is a plain file inside this VM. The VM keeps other people out. It does not keep it from me.";
     case "protected-file":
-      return "Stored in a private file only your user account can read (not encrypted).";
+      return "My key is a plain file that only this user can read. It is not encrypted. Anyone or anything that can read this user's files, including me, a backup or a disk snapshot, can copy it.";
     case "memory":
       return "Test mode: held in memory only and lost when the process ends.";
     case "remote-signer":
