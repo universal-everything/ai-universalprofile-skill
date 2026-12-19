@@ -202,6 +202,11 @@ export function explainSignature(input: SignatureInput): Explanation {
       if (chain !== undefined && Number(chain) !== L.chainId) dangers.push({ id: "X-SIG5", tone: "caution", text: `It is for another network than the one I'm using (${L.chainName}).` });
       if (dangers.some((d) => d.tone === "danger")) severity = "danger";
       reason = "it lets someone else move tokens later";
+      // A payment the skill's own x402 verb builds is a payment, not an open-ended right: one fixed amount to one
+      // fixed recipient, usable for at most an hour, from my own account on this network. That is as routine as a
+      // send ("send 1 LYX to Marie"), so inside the limits it just runs. Anything else about it keeps the caution.
+      const short = g0.deadline !== undefined && Number(g0.deadline) > now && Number(g0.deadline) - now <= 3600;
+      if (input.payFor && grants.length === 1 && g0.recipient && short && !dangers.length) severity = "routine";
     } else {
       // any other structure: say that it cannot be read, and show its top-level fields without interpreting them
       severity = "danger";
@@ -219,12 +224,13 @@ export function explainSignature(input: SignatureInput): Explanation {
   const tone = { danger: 0, caution: 1, info: 2 } as const;
   const ordered = [...dangers].sort((a, b) => tone[a.tone] - tone[b.tone]);
   const top = ordered.find((d) => d.tone !== "info");
-  const sayShort = done ? `Done: I ${core}.` : `${SEVERITY_EMOJI[severity]} I'd ${core}.${top && severity !== "notable" ? ` ${top.text}` : ""}`.trim();
+  const routine = severity === "routine";
+  const sayShort = done ? (routine ? `Done ✅ I ${core}.` : `Done: I ${core}.`) : routine ? `I'll ${core}. Off it goes!` : `${SEVERITY_EMOJI[severity]} I'd ${core}.${top && severity !== "notable" ? ` ${top.text}` : ""}`.trim();
   const long = [sayShort, "", done ? "What it means:" : "What it lets someone do:", ...effects.map((e) => `- ${e}`)];
   if (ordered.length && !done) long.push("", "What could go wrong:", ...ordered.map((d) => `- ${d.text}`));
   if (!done) long.push("", `Can it be undone? No. ${REVERSIBLE_NOTE}`);
   return {
     severity, emoji: SEVERITY_EMOJI[severity], headline, what: core, effects, dangers: ordered, reversible: "no", reversibleNote: REVERSIBLE_NOTE, sayShort, sayLong: long.join("\n"),
-    confirmFirst: !done, ...(done ? {} : { confirmReason: reason }), simulation: { method: "none", exact: true, caveats: [] }, stateChanges: [], done,
+    confirmFirst: !done && !routine, ...(done || routine ? {} : { confirmReason: reason }), simulation: { method: "none", exact: true, caveats: [] }, stateChanges: [], done,
   };
 }

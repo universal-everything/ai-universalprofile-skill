@@ -1,7 +1,7 @@
 // The sentences a human reads when a code is needed (UX review M1, M2, M3, S2, S3, S4, S6, N2, N3) and the answer to
 // "what may you do on your own?" (M7). The first block is the doc test M1 asks for: no sentence the skill tells the
 // agent to show word for word may contain wei, brackets, a bare function selector, a file name or "chain <id>".
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,8 +21,13 @@ const TOKEN = getAddress("0x1000000000000000000000000000000000000033");
 const LYX = 10n ** 18n;
 let home: string;
 beforeEach(() => {
+  // these tests are about the sentences: no preview request leaves the machine (the simulation has its own tests)
+  process.env.UP_SIMULATE = "off";
   home = mkdtempSync(join(tmpdir(), "up-say-"));
   writeFileSync(join(home, "config.json"), JSON.stringify({ version: 1, defaultChain: 42 }));
+});
+afterAll(() => {
+  delete process.env.UP_SIMULATE;
 });
 const words: Words = { chain: (id) => ({ "42": "LUKSO", "8453": "Base" })[String(id)] ?? `network ${id}`, symbol: (id) => ({ "42": "LYX", "8453": "ETH", "*": "LYX" })[String(id)] ?? "coins", defaultChain: 42, tokens: { [TOKEN.toLowerCase()]: { symbol: "USDC", decimals: 6, standard: "ERC20" } } };
 const send = (over: Partial<ConsentRequest> = {}): ConsentRequest => ({ verb: "exec send", risk: "write", chainId: 42, profile: PROFILE, signer: KEY, summary: {}, calls: [{ to: TO, value: 5n * LYX, data: "0x", operation: 0 }], ...over });

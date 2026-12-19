@@ -52,12 +52,25 @@ describe("plain messages", () => {
 describe("typed data that moves or grants tokens", () => {
   it("x402 / ERC-3009 TransferWithAuthorization: who gets how much, until when, and that anyone can submit it", () => {
     const e = explainSignature({ request: { type: "typed-data", domain: { verifyingContract: USDC, chainId: 8453 }, primaryType: "TransferWithAuthorization", message: { from: PROFILE, to: SELLER, value: "500000", validAfter: "0", validBefore: String(NOW + 300), nonce: `0x${"01".repeat(32)}` } }, lookup, now: NOW, payFor: "news.example.com" });
-    expect(e).toMatchObject({ severity: "caution", headline: "Pay 0.5 USDC to news.example.com", confirmFirst: true, reversible: "no", confirmReason: "it lets someone else move tokens later" });
+    // a payment built by the skill's own x402 verb: one fixed amount to one fixed recipient, for five minutes. As
+    // routine as a send: inside the limits it just runs (the owner's rule), and the result says what was paid.
+    expect(e).toMatchObject({ severity: "routine", headline: "Pay 0.5 USDC to news.example.com", confirmFirst: false, reversible: "no" });
+    expect(e.confirmReason).toBeUndefined();
     expect(e.what).toBe("pay 0.5 USDC to 0x1000…0033 for news.example.com");
     expect(e.effects[0]).toBe("Whoever holds this signature can move 0.5 USDC from my profile to 0x1000…0033, until 2027-01-15 08:05 UTC (5 minutes from now).");
     expect(e.effects[1]).toBe("Anyone who gets hold of the signature can submit it, but the money can only go to that recipient.");
     expect(e.reversibleNote).toMatch(/can't be taken back once it is handed over/);
-    expect(e.sayShort).toBe("⚠️ I'd pay 0.5 USDC to 0x1000…0033 for news.example.com.");
+    expect(e.sayShort).toBe("I'll pay 0.5 USDC to 0x1000…0033 for news.example.com. Off it goes!");
+  });
+  it("the same structure outside the x402 verb, or one that stays valid for long, is not routine", () => {
+    const message = { from: PROFILE, to: SELLER, value: "500000", validAfter: "0", validBefore: String(NOW + 300) };
+    const raw = typed("TransferWithAuthorization", message);
+    expect(raw).toMatchObject({ severity: "caution", confirmFirst: true, confirmReason: "it lets someone else move tokens later" });
+    expect(raw.sayShort).toMatch(/^⚠️ I'd sign a transfer authorisation that lets someone move 0\.5 USDC from my profile to 0x1000…0033/);
+    const long = explainSignature({ request: { type: "typed-data", domain: { verifyingContract: USDC, chainId: 8453 }, primaryType: "TransferWithAuthorization", message: { ...message, validBefore: String(NOW + 7 * 86_400) } }, lookup, now: NOW, payFor: "news.example.com" });
+    expect(long).toMatchObject({ severity: "caution", confirmFirst: true });
+    const otherPayer = explainSignature({ request: { type: "typed-data", domain: { verifyingContract: USDC, chainId: 8453 }, primaryType: "TransferWithAuthorization", message: { ...message, from: SELLER } }, lookup, now: NOW, payFor: "news.example.com" });
+    expect(otherPayer.severity).toBe("caution");
   });
   it("EIP-2612 Permit: the spender, the amount, the deadline; unlimited and open-ended are dangers", () => {
     const finite = typed("Permit", { owner: PROFILE, spender: SELLER, value: 25_000_000n, nonce: 0, deadline: NOW + 3600 });

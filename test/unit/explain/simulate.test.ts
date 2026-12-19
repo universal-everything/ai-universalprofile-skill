@@ -116,6 +116,17 @@ describe("running it: eth_simulateV1, then eth_call, then nothing", () => {
     expect(r.report).toMatchObject({ method: "none" });
     expect(r.report.caveats).toEqual(["I could not reach the network to check this, so its effects are not verified."]);
   });
+  it("UP_SIMULATE=off (an operator's switch): no request at all, and the report says that nothing was previewed", async () => {
+    process.env.UP_SIMULATE = "off";
+    try {
+      const r = await runSimulation(ctx(() => [{ calls: [{ status: "0x1", logs: [] }] }]), 4201, plan);
+      expect(asked).toEqual([]);
+      expect(r.report).toMatchObject({ method: "none", exact: true });
+      expect(r.report.caveats).toEqual(["Previews are switched off here, so I can only tell you what the call says, not what it really does."]);
+    } finally {
+      delete process.env.UP_SIMULATE;
+    }
+  });
   it("is read-only by construction: it never asks for anything that signs or sends", async () => {
     await runSimulation(ctx(() => [{ calls: [{ status: "0x1", logs: [] }] }]), 4201, plan);
     const src = readFileSync(new URL("../../../src/explain/simulate.ts", import.meta.url), "utf8");

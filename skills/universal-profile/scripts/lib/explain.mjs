@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 7cba3f6fcefa (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 38dca6f5b266 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s33, $s34, $s35, $s43 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -2054,6 +2054,8 @@ function explainSignature(input) {
       if (chain !== void 0 && Number(chain) !== L3.chainId) dangers.push({ id: "X-SIG5", tone: "caution", text: `It is for another network than the one I'm using (${L3.chainName}).` });
       if (dangers.some((d) => d.tone === "danger")) severity = "danger";
       reason = "it lets someone else move tokens later";
+      const short = g0.deadline !== void 0 && Number(g0.deadline) > now && Number(g0.deadline) - now <= 3600;
+      if (input.payFor && grants.length === 1 && g0.recipient && short && !dangers.length) severity = "routine";
     } else {
       severity = "danger";
       const fields = Object.keys(r.message).slice(0, 8).map((k) => safeLabel(k, 24)).filter(Boolean);
@@ -2069,7 +2071,8 @@ function explainSignature(input) {
   const tone = { danger: 0, caution: 1, info: 2 };
   const ordered = [...dangers].sort((a, b) => tone[a.tone] - tone[b.tone]);
   const top = ordered.find((d) => d.tone !== "info");
-  const sayShort = done ? `Done: I ${core}.` : `${SEVERITY_EMOJI[severity]} I'd ${core}.${top && severity !== "notable" ? ` ${top.text}` : ""}`.trim();
+  const routine = severity === "routine";
+  const sayShort = done ? routine ? `Done ✅ I ${core}.` : `Done: I ${core}.` : routine ? `I'll ${core}. Off it goes!` : `${SEVERITY_EMOJI[severity]} I'd ${core}.${top && severity !== "notable" ? ` ${top.text}` : ""}`.trim();
   const long = [sayShort, "", done ? "What it means:" : "What it lets someone do:", ...effects.map((e) => `- ${e}`)];
   if (ordered.length && !done) long.push("", "What could go wrong:", ...ordered.map((d) => `- ${d.text}`));
   if (!done) long.push("", `Can it be undone? No. ${REVERSIBLE_NOTE}`);
@@ -2084,8 +2087,8 @@ function explainSignature(input) {
     reversibleNote: REVERSIBLE_NOTE,
     sayShort,
     sayLong: long.join("\n"),
-    confirmFirst: !done,
-    ...done ? {} : { confirmReason: reason },
+    confirmFirst: !done && !routine,
+    ...done || routine ? {} : { confirmReason: reason },
     simulation: { method: "none", exact: true, caveats: [] },
     stateChanges: [],
     done
