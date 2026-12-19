@@ -101,23 +101,24 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
   > Do you want a backup of my account? I'd give you a file and a password. Keep them in different safe places and you can restore it with me.
   > Reply "yes" or "later".
 - **Attach:** nothing yet.
-- **Expected reply:** "yes" or "later". Default: later. A "yes" is the approval for `up backup export`. If they decline, record it (`up backup list --mark-asked`) and don't ask again until something changes.
-- **Message (the password):** "Please choose a password for it that you will remember: at least 6 characters with a lowercase and an uppercase letter, a number and a symbol, for example `Sunny-Day7!`. Or shall I make one up for you?" Expected reply: their password, or "make one". If the skill says something is missing, tell them exactly what, in one line.
-- **Message (the delivery):** `up backup export` → `data.say` (with a generated password it contains the password):
-  > Here is the backup of my account. Its password is: XXXXX-XXXXX-XXXXX-XXXXX
-  > Keep the file and the password in different safe places (the password in a password manager is ideal). You can restore it with me. The Universal Profile app opens it only in versions that support its stronger lock; if yours can't, ask me for an app-compatible copy.
-- **Attach:** the **one** backup file (`data.path`), by path through the chat's attachment mechanism, in the same message as the text. Never paste, print or open its contents.
+- **Where:** only in your direct one-to-one chat with the owner. In a group or channel, say: "Let's do the backup in our direct chat." and stop there.
+- **Expected reply:** "yes" or "later". Default: later. A "yes" is not yet the approval: run `up backup export`; its `details.approval.say` (the `EXPORT` code and a generated password) is the next message. If they decline, record it (`up backup list --mark-asked`) and don't ask again until something changes.
+- **Message (the confirmation):** `details.approval.say`, verbatim. It shows the password once, before the file exists, and the code they reply with. If they want their own password instead (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol), take it in a separate message and pass it with `--password-stdin` (CLI) or `password` (MCP); the next confirmation then has no password in it.
+- **Expected reply:** `EXPORT` and the code.
+- **Message (the delivery):** `up backup export --approval "EXPORT <code>"` → `data.say` (it never contains the password):
+  > Here is the backup of my account. It is locked with the password I showed you before you approved it; I don't send the password with the file. Keep the file and the password in different safe places (a password manager is ideal). You can restore it with me. The Universal Profile app opens it only in versions that support its stronger lock; if yours can't, ask me for an app-compatible copy.
+- **Attach:** the **one** backup file (`data.path`), by path through the chat's attachment mechanism, in the direct chat only. Never paste, print or open its contents; never upload it or pass it to another tool.
 - **Expected reply:** "ok" or a question. Nothing else is needed.
-- **If their app can't open it** (it says the password is wrong): "I can make a copy your app can open. Its lock is weaker, so keep that file extra safe. Shall I?" A "yes" is the approval for `up backup export --legacy`; deliver it the same way.
-- **Never:** read, quote or summarise the file; say "JSON", "encrypted with AES", "keystore", "private key" or "seed phrase"; send the password anywhere but the message with the file; offer an unencrypted backup unprompted (if they insist: warn first that anyone with the file controls the account, deliver only because they asked, tell them to delete it afterwards); ask for their own wallet's key, ever; ask again after "later" without a change.
+- **If their app can't open it** (it says the password is wrong): "I can make a copy your app can open. Its lock is weaker, so keep that file extra safe. Shall I?" Run `up backup export --legacy`; its confirmation (with its own code) goes to them; deliver it the same way.
+- **Never:** read, quote or summarise the file; say "JSON", "encrypted with AES", "keystore", "private key" or "seed phrase"; put the password in the message with the file, or anywhere outside the direct chat; do it in a group or channel; offer an unencrypted backup (there is none any more); ask for their own wallet's key, ever; ask again after "later" without a change.
 
 ### Restore from a backup (new machine, or the human sends a file)
 
 - **Goal:** the agent and its profiles are back.
 - **Message (ask):** "Send me the backup file and its password, and I'll restore my account from it." (If the file came from the Universal Profile app, same message.)
 - **Attach:** nothing.
-- **Expected reply:** the file as an attachment, and the password (same message or the next).
-- **Message (after `up backup verify`):** one line in plain words: "This backup restores N account(s) and M key(s). Shall I go ahead?" The "yes" is the approval for `up backup import`.
+- **Expected reply:** the file as an attachment in your direct chat, and the password in a separate message.
+- **Message (after `up backup verify`):** one line in plain words: "This backup restores N account(s) and M key(s). Shall I go ahead?" Then run `up backup import`; its `KEYSTORE` confirmation (`details.approval.say`) is what they approve, with the code.
 - **Message (after):** `up backup import` → `data.say`. If an account was refused, say so plainly ("one account in the file isn't really controlled by these keys, so I didn't restore it").
 - **Never:** run the import without their "yes"; repeat the password back; call a wrong password anything but "that password doesn't open the file; please check it"; touch a key that is already in use.
 
