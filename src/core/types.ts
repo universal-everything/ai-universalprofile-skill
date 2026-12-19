@@ -2,6 +2,7 @@
 // helpers in src/core and src/chain. Changing a type here is an API change for
 // every verb module — keep it stable.
 import type { Address, Hex, PublicClient, TransactionSerializable, TypedDataDefinition, LocalAccount } from "viem";
+import type { Explanation } from "../explain/types.ts";
 
 export type { Address, Hex };
 
@@ -204,6 +205,11 @@ export interface Registry {
 export interface RpcManager {
   publicClient(chainId: number): PublicClient;
   request<T = unknown>(chainId: number, method: string, params?: unknown[]): Promise<T>;
+  /**
+   * One request to the endpoint `request` uses, without failover and without demoting it: for optional methods a
+   * node may not offer (eth_simulateV1). Throws the node's own error.
+   */
+  ask?<T = unknown>(chainId: number, method: string, params?: unknown[], timeoutMs?: number): Promise<T>;
   ranked(chainId: number): RpcEndpoint[];
   verify(chainId: number): Promise<RpcHealth[]>;
 }
@@ -264,6 +270,8 @@ export interface Decision {
   digest: string;
   /** preview only: the code issued for the previewed action, when it would need one. */
   approval?: ApprovalOffer;
+  /** What the action does and what could go wrong (session D1): the output layer shows it as `data.explain`. */
+  explain?: Explanation;
   /** via code, EXPORT with passwordSource "generated" only: the password generated when the code was issued (registered with the output guard). */
   generatedPassword?: string;
   /**
@@ -322,6 +330,12 @@ export interface ConsentRequest {
   needsHuman?: string;
   /** Replaces the preview in the audit log, e.g. for x402 pay. */
   auditSummary?: Record<string, unknown>;
+  /**
+   * The verb's own explanation of the action (a signature request, a payment): shown as `explain` and used for the
+   * approval sentence. Without it the decision explains write and admin actions itself (explain/run.ts). Display
+   * only: it is never part of the digest.
+   */
+  explain?: Explanation;
 }
 
 export interface Flags {
@@ -364,6 +378,10 @@ export interface VerbContext {
   consent(req: ConsentRequest): Promise<Decision>;
   /** Codes issued by --dry-run previews during this run (the output layer shows them as data.approval). */
   issuedApprovals?(): ApprovalOffer[];
+  /** The explained decisions and the receipts of this run (the output layer shows them as data.explain). */
+  explained?(): { decisions: { explain: Explanation; verb: string; digest: string; chainId?: number; via: string }[]; receipts: { chainId: number; receipt: any }[] };
+  /** Notes the receipt of something this run sent, so the result can say what happened (decoded like a simulation). */
+  noteReceipt?(chainId: number, receipt: unknown): void;
   /** Resolve chain from args/flags/config default. */
   chainId(arg?: string | number): number;
   /**

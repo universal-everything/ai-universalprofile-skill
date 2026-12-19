@@ -168,8 +168,21 @@ export function createRpcManager(home: string, registry: Registry, getConfig: ()
     });
   }
 
+  /** One request to the endpoint in use: no failover and no demotion (an optional method is not an unhealthy node). */
+  async function ask<T>(chainId: number, method: string, params: unknown[] = [], timeoutMs = TIMEOUT_MS): Promise<T> {
+    const inUse = async () => (await endpoints(chainId)).find((e) => verified.has(`${chainId}:${e.url}`));
+    let ep = await inUse();
+    if (!ep) {
+      await request(chainId, "eth_chainId");
+      ep = await inUse();
+    }
+    if (!ep) throw new UpError("RPC_UNAVAILABLE", `no RPC endpoint in use for chain ${chainId}`);
+    return (await rawRpc(ep.url, method, params, timeoutMs)) as T;
+  }
+
   return {
     request,
+    ask,
     ranked: (chainId) => {
       try {
         return registry.chain(chainId).rpcs;

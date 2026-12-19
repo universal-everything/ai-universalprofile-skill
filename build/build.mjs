@@ -9,6 +9,7 @@
 //   scripts/lib/backup.mjs     the backup verbs' code, loaded on demand by app.mjs (see step 2)
 //   scripts/lib/authorize.mjs  the authorization-link verbs' code, loaded on demand by app.mjs (see step 2)
 //   scripts/lib/tokens.mjs     token transfer planning and holdings discovery, loaded on demand by app.mjs (see step 2)
+//   scripts/lib/explain.mjs    simulation, the consequence explainer, plain sentences and the activity summary (see step 2)
 //   scripts/lib/vendor-viem.mjs, vendor-erc725.mjs, vendor-qrcode.mjs
 //
 // Third-party packages are bundled into separate vendor files so that every
@@ -146,6 +147,7 @@ const LAZY = [
   { entry: "src/core/approval.ts", file: "approval.mjs", what: "approval codes" },
   { entry: "src/verbs/autonomy-run.ts", file: "autonomy.mjs", what: "policy v2, autonomy levels and presets" },
   { entry: "src/lsp/sign-run.ts", file: "sign.mjs", what: "message and typed-data signing" },
+  { entry: "src/explain/run.ts", file: "explain.mjs", what: "explain before you act: simulation, consequences, plain sentences, the activity summary" },
 ];
 const srcDir = join(root, "src") + sep;
 // __UP_TEST_KEYS__ false: the shipped bundles have no in-memory test key store and never read UP_TEST_EPHEMERAL_KEY
