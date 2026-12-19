@@ -51,7 +51,7 @@ export async function runKeyBackup(ctx: VerbContext, args: Record<string, any>):
       backend: c.backend,
       path: file,
       format: `Ethereum keystore v3 (scrypt n=${kdf.n} r=${kdf.r} p=${kdf.p}, aes-128-ctr)`,
-      password: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
+      passwordMode: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
       note: "anyone with this file AND the passphrase controls the key; prefer a second human controller for recovery",
     },
   });

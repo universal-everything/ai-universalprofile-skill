@@ -543,7 +543,7 @@ Covers every profile and every key the agent has (--profiles narrows the profile
 | `--bot-name` | string |  | Your own display name as the human sees it in this chat (e.g. "Alice"): the default file name starts with it. Pass it every time; if omitted, the host's UP_AGENT_NAME is used, else the name has no prefix. A public label only, never a key or password; unsafe characters are removed. |
 | `--mode` | string (encrypted\|public) |  | encrypted (keys locked with a password, default) or public (no keys at all). Default: `"encrypted"`. |
 | `--profiles` | string[] |  | Only these profiles (addresses or aliases). Default: every profile on this machine. The keys are always all of the agent's keys. |
-| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
 | `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
 | `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--hint` | string |  | A hint for the password (up to 255 characters). It is stored unencrypted in the file and must not contain the password. |
@@ -570,7 +570,7 @@ Needs the human's KEYSTORE code. The human sends the file as a chat attachment i
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
 | `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
 | `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--profiles` | string[] |  | Only these profiles of the file (addresses). Default: every profile that can be restored. |
@@ -622,7 +622,7 @@ The checks of backup import, changing nothing. Key addresses are derived from th
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
 | `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
 | `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--online` | boolean |  | Also check each profile on its networks (needs network access). Default: `false`. |
@@ -1193,7 +1193,7 @@ Only encrypted backups exist; the raw key is never shown. Needs the human's EXPO
 | --- | --- | --- | --- |
 | `--path` | string | yes | Where to write the keystore JSON (must not exist; parent directory must exist). Recorded in the backups index. |
 | `--encrypted` | boolean |  | Always on (accepted for 1.x commands). Default: `true`. |
-| `--password` | string |  | MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
 | `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 
 Examples:

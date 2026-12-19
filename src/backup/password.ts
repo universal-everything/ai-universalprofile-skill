@@ -66,7 +66,7 @@ const SOURCES: Record<PasswordVerb, readonly PasswordChoice["source"][]> = {
 };
 
 export const PASSWORD_PARAMS = [
-  { name: "password", type: "string" as const, description: "MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin." },
+  { name: "password", type: "string" as const, description: "MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin." },
   { name: "password-env", type: "string" as const, description: "CLI: name of an environment variable holding the password (read once, then removed)." },
   { name: "password-stdin", type: "boolean" as const, description: "CLI: read the password from standard input." },
 ];
@@ -95,7 +95,7 @@ export async function choosePassword(verb: PasswordVerb, args: PasswordArgs): Pr
   if (!given) return undefined;
   const source: PasswordChoice["source"] = args.password !== undefined ? "argument" : args["password-env"] !== undefined ? "env" : "stdin";
   if (!SOURCES[verb].includes(source)) throw new UpError("BAD_ARGS", `${verb} does not take a password from ${source === "env" ? "an environment variable" : source}`, { hint: verb === "key backup" ? "omit it to have one generated and shown in the EXPORT confirmation, or pipe the human's own with --password-stdin (CLI) or pass password (MCP)" : "use --password-stdin (CLI) or password (MCP)" });
-  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP (standard input carries the protocol)`, { hint: "pass password" });
+  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP${source === "stdin" ? " (standard input carries the protocol)" : ""}`, { hint: "pass password" });
   let password: string;
   if (source === "argument") password = args.password!;
   else if (source === "env") {

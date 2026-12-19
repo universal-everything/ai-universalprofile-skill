@@ -13,6 +13,7 @@ import { readIndex } from "../../../src/backup/store.ts";
 import { runCli } from "../../../src/cli/main.ts";
 import { preloadConfig } from "../../../src/core/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
+import { toJson } from "../../../src/core/json.ts";
 import { assertNotKeyMaterialPath, clearSecretsForTests, flushAfterOutput, guardOutput } from "../../../src/core/secret-guard.ts";
 import { coerceArgs, getVerb } from "../../../src/core/verbs.ts";
 import { decryptKeystoreV3 } from "../../../src/signer/keystore-v3.ts";
@@ -58,6 +59,10 @@ describe("key backup (F3)", () => {
     // the response that showed it is written: from then on the guard withholds any output that carries it
     flushAfterOutput(JSON.stringify(asked.toJSON()));
     expect(guardOutput(`it is ${pw}`, false)).toContain("output withheld");
+    // as printed (CLI and MCP redact fields named like secrets): the confirmation says where the password comes from
+    const shown = JSON.parse(toJson(asked.toJSON()));
+    expect(shown.details.confirmation.passwordMode).toMatch(/generated now and shown to you once in this confirmation/);
+    expect(JSON.stringify(shown)).not.toContain("[redacted]");
 
     const r = await run("key backup", { path }, offer.reply);
     expect(r.data).toMatchObject({ path, verified: true, passwordSource: "generated", handling: BACKUP_HANDLING, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });

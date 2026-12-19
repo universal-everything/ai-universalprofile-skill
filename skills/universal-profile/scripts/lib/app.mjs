@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d7fcdc4278dd (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 88677396cd91 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8052,7 +8052,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "d7fcdc4278dd" : "source";
+var SOURCE = true ? "88677396cd91" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8684,7 +8684,7 @@ var SOURCES = {
   "backup verify": ["argument", "env", "stdin"]
 };
 var PASSWORD_PARAMS = [
-  { name: "password", type: "string", description: "MCP only: the password the human chose and told you in your direct chat (backup: 6+ characters with a lowercase and an uppercase letter, a number and a symbol). Omit to have one generated. On the command line use --password-stdin." },
+  { name: "password", type: "string", description: "MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin." },
   { name: "password-env", type: "string", description: "CLI: name of an environment variable holding the password (read once, then removed)." },
   { name: "password-stdin", type: "boolean", description: "CLI: read the password from standard input." }
 ];
@@ -8705,7 +8705,7 @@ async function choosePassword(verb, args) {
   if (!given) return void 0;
   const source = args.password !== void 0 ? "argument" : args["password-env"] !== void 0 ? "env" : "stdin";
   if (!SOURCES[verb].includes(source)) throw new UpError("BAD_ARGS", `${verb} does not take a password from ${source === "env" ? "an environment variable" : source}`, { hint: verb === "key backup" ? "omit it to have one generated and shown in the EXPORT confirmation, or pipe the human's own with --password-stdin (CLI) or pass password (MCP)" : "use --password-stdin (CLI) or password (MCP)" });
-  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP (standard input carries the protocol)`, { hint: "pass password" });
+  if (source !== "argument" && viaMcp()) throw new UpError("BAD_ARGS", `--password-${source} is not available over MCP${source === "stdin" ? " (standard input carries the protocol)" : ""}`, { hint: "pass password" });
   let password;
   if (source === "argument") password = args.password;
   else if (source === "env") {

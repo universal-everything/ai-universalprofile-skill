@@ -144,7 +144,7 @@ export async function runExport(ctx: VerbContext, a: Record<string, any>): Promi
       keyCount: built.keys.length,
       format: `LSP-30 version 2, ${legacy ? "LEGACY lock: " : ""}${kdf}`,
       ...(compatibility ? { compatibility } : {}),
-      password: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
+      passwordMode: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
       note: "anyone with the file AND the password controls these keys",
       warnings,
     };

@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint d7fcdc4278dd (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 88677396cd91 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -904,7 +904,7 @@ async function openBackup(text, password) {
   let seedPhraseEntries = 0;
   let decryption;
   if (s.kind === "encrypted") {
-    if (!password) throw new UpError6("BAD_ARGS", "this backup is password protected: its password is needed", { hint: "ask the human for the password and pass it with --password (or --password-env / --password-stdin)", details: { passwordHint: s.hint ?? null } });
+    if (!password) throw new UpError6("BAD_ARGS", "this backup is password protected: its password is needed", { hint: "ask the human for the file's password in your direct chat; pass it with --password-stdin or --password-env (CLI) or password (MCP)", details: { passwordHint: s.hint ?? null } });
     const opened = await decryptSecrets(s.data, password, s.iterations);
     keys = opened.keys;
     seedPhraseEntries = opened.seedPhraseEntries;
@@ -1303,7 +1303,7 @@ async function runKeyBackup(ctx, args) {
       backend: c.backend,
       path: file,
       format: `Ethereum keystore v3 (scrypt n=${kdf.n} r=${kdf.r} p=${kdf.p}, aes-128-ctr)`,
-      password: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
+      passwordMode: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
       note: "anyone with this file AND the passphrase controls the key; prefer a second human controller for recovery"
     }
   });
@@ -1673,7 +1673,7 @@ async function runExport(ctx, a) {
       keyCount: built.keys.length,
       format: `LSP-30 version 2, ${legacy ? "LEGACY lock: " : ""}${kdf}`,
       ...compatibility ? { compatibility } : {},
-      password: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
+      passwordMode: supplied ? "chosen by the human" : "generated now and shown to you once in this confirmation; never sent with the file",
       note: "anyone with the file AND the password controls these keys",
       warnings
     };

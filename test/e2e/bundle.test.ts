@@ -140,6 +140,8 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     const asked = await upOnce(["backup", "export", "--bot-name", "E2E"]);
     expect(asked.ok).toBe(false);
     expect(asked.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" }, handling: { request: { allowed: ["direct-chat-with-owner"] } } } });
+    expect(asked.error.details.confirmation.passwordMode).toMatch(/generated now/); // as printed: not "[redacted]"
+    expect(asked.raw).not.toContain("[redacted]");
     const pw = /The backup password will be (\S+) \(write it down/.exec(asked.error.details.approval.say)?.[1];
     expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
     // a new process, as when the human replies: the code alone carries the password to the export
