@@ -1,7 +1,7 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s13, $s20, $s25, $s29, $s30, $s38, $s41 } from "./app.mjs";
+// Built from source fingerprint c8c30830301e (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s9, $s10, $s11, $s13, $s20, $s25, $s28, $s29, $s30, $s38, $s41 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -28,7 +28,8 @@ const { parseValue } = $s20;
 const { lsp26Registry } = $s38;
 const { tryRead, getBalance, hasCode } = $s30;
 const { readControllerPermissions, readControllers } = $s29;
-const { ADMIN_PERMISSIONS, PERMISSIONS } = $s25;
+const { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } = $s25;
+const { getPreset } = $s28;
 var LOOK_CEILINGS = { ...INITIAL_POLICY, level: "look", maxTxPerDay: 0 };
 var UINT = /^(0|[1-9][0-9]{0,77})$/;
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -122,6 +123,23 @@ function presetPolicy(level, o = {}) {
   }
   if (!isPolicyV2(out)) throw bad("the preset options give an invalid policy");
   return out;
+}
+function levelPreset(level, opts) {
+  const P = PERMISSIONS;
+  const reader = getPreset("agent-reader");
+  if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
+  if (level === "social") {
+    const follow = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e"].map((selector) => ({ callTypes: CALLTYPE.CALL, address: lsp26Registry().address, standard: "0xffffffff", selector }));
+    return { ...reader, name: "level social", permissions: P.CALL | P.SETDATA | P.EXECUTE_RELAY_CALL, summary: "Social: follow/unfollow on the follower registry and the profile metadata key.", allowedCalls: follow, allowedDataKeys: [DATA_KEYS.LSP3Profile], notes: ["Worst case: unwanted follows or a changed profile picture."] };
+  }
+  if (level === "ask-me") {
+    const value = (opts.allowTargets ?? []).some((t) => /VALUE/i.test(String(t.callTypes ?? "VALUE")));
+    return { ...reader, name: "level ask-me", permissions: P.CALL | P.STATICCALL | P.EXECUTE_RELAY_CALL | (value ? P.TRANSFERVALUE : 0n) | (opts.allowedDataKeys?.length ? P.SETDATA : 0n), summary: "Ask me: only the contracts and data keys you tick; no token-wide CALL.", allowedCalls: [], allowedDataKeys: [], notes: ["Worst case: whatever the ticked contracts allow, if the agent goes around the skill.", "Tick contracts with --allow-targets and data keys with --allowed-keys; with none, the agent can call nothing."] };
+  }
+  if (level === "own-account") return { ...getPreset("agent-owner"), notes: ["Worst case: everything in this profile, and the profile itself."] };
+  throw new UpError("BAD_ARGS", level === "budget" ? "level budget needs no permission on the human's profile" : `unknown level "${level}" (look, social, ask-me, budget, own-account)`, {
+    hint: "Budget: the agent acts from its own profile; fund it, or give it an LSP7 allowance from your wallet (authorizeOperator); then up policy preset budget"
+  });
 }
 var V2_FIELDS = /* @__PURE__ */ new Set(["version", "level", "chains", "targets", "selectors", "maxValuePerTx", "maxValuePerDay", "maxTxPerDay", "tokenBudgets", "signing", "maxRelayValiditySeconds", "allowAdmin", "x402MonthlyUSDC", "x402MaxPerPaymentUSDC", "budget"]);
 var lc = (xs) => xs.map((x) => String(x).toLowerCase());
@@ -263,57 +281,6 @@ async function runPolicyPreset(ctx, a) {
   await savePolicy(ctx.home, next);
   return { data: { level, worstCase: WORST_CASE[level], policy: next }, text: `autonomy level ${LEVEL_NAMES[level]} saved. Worst case: ${WORST_CASE[level]}` };
 }
-function parseSiwe(message) {
-  const lines = message.replace(/\r\n/g, "\n").split("\n");
-  const head = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^\s/?#]+) wants you to sign in with your Ethereum account:$/.exec(lines[0] ?? "");
-  if (!head || !/^0x[0-9a-fA-F]{40}$/.test(lines[1] ?? "") || lines[2] !== "") return void 0;
-  let i = 3;
-  if (lines[i] !== void 0 && !lines[i].startsWith("URI: ")) {
-    if (lines[i + 1] !== "") return void 0;
-    i += 2;
-  }
-  const field = (name) => {
-    const m = new RegExp(`^${name}: (.+)$`).exec(lines[i] ?? "");
-    if (m) i++;
-    return m?.[1];
-  };
-  const uri = field("URI");
-  const version = field("Version");
-  const chainId = field("Chain ID");
-  const nonce = field("Nonce");
-  const issuedAt = field("Issued At");
-  if (!uri || version !== "1" || !chainId || !/^\d+$/.test(chainId) || !nonce || !/^[a-zA-Z0-9]{8,}$/.test(nonce) || !issuedAt || Number.isNaN(Date.parse(issuedAt))) return void 0;
-  for (const name of ["Expiration Time", "Not Before", "Request ID"]) field(name);
-  if (lines[i] === "Resources:") {
-    i++;
-    while (lines[i]?.startsWith("- ")) i++;
-  }
-  if (lines.slice(i).some((l) => l !== "")) return void 0;
-  try {
-    new URL(uri);
-  } catch {
-    return void 0;
-  }
-  return { domain: head[2].toLowerCase(), address: lines[1], uri, version, chainId: Number(chainId), nonce };
-}
-async function signMessageRule(home, message, chainId) {
-  const { policy } = await current(home);
-  const text = typeof message === "string" ? message : void 0;
-  const siwe = text === void 0 ? void 0 : parseSiwe(text);
-  const domains = policy.signing.siweDomains.map((d) => d.toLowerCase());
-  const need = "only well-formed sign-in (EIP-4361) messages for the domains in policy.signing.siweDomains are signed without the human's code";
-  if (!siwe) return `this is not a sign-in (EIP-4361) message: ${need}`;
-  if (domains.includes("*")) return void 0;
-  if (!domains.includes(siwe.domain)) return `sign-in for ${siwe.domain}, which is not in policy.signing.siweDomains: ${need}`;
-  if (chainId !== void 0 && siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
-  let host = "";
-  try {
-    host = new URL(siwe.uri).host.toLowerCase();
-  } catch {
-  }
-  if (host !== siwe.domain) return `the sign-in message's URI host (${host || siwe.uri}) is not its domain ${siwe.domain}`;
-  return void 0;
-}
 var ERC20 = parseAbi(["function balanceOf(address) view returns (uint256)", "function authorizedAmountFor(address operator, address tokenOwner) view returns (uint256)"]);
 function describeLimits(p) {
   const alone = [];
@@ -419,8 +386,8 @@ export {
   conversionNotes,
   describeLimits,
   isPolicyV2,
+  levelPreset,
   looseningReasons,
-  parseSiwe,
   parseTokenBudget,
   policyFromFile,
   presetOptions,
@@ -428,6 +395,5 @@ export {
   runAutonomyShow,
   runPolicyPreset,
   runPolicySet,
-  runPolicyShow,
-  signMessageRule
+  runPolicyShow
 };

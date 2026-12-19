@@ -21,7 +21,9 @@ import { parseValue } from "../exec/inputs.ts";
 import { lsp26Registry } from "../social/lsp26.ts";
 import { tryRead, getBalance, hasCode } from "../lsp/read.ts";
 import { readControllerPermissions, readControllers } from "../lsp/profile.ts";
-import { ADMIN_PERMISSIONS, PERMISSIONS } from "../lsp/constants.ts";
+import { ADMIN_PERMISSIONS, CALLTYPE, DATA_KEYS, PERMISSIONS } from "../lsp/constants.ts";
+import { getPreset, type Preset } from "../lsp/permissions.ts";
+import type { RecommendationOptions } from "../lsp/controllers.ts";
 
 // ---------------------------------------------------------------------------
 // Reading a policy file (plan 4.1): conversion and the fail-closed cases (loadPolicy in core/policy.ts calls these)
@@ -160,6 +162,29 @@ export function presetPolicy(level: Level, o: PresetOptions = {}): DelegationPol
   }
   if (!isPolicyV2(out)) throw bad("the preset options give an invalid policy");
   return out;
+}
+
+/**
+ * The on-chain preset of an autonomy level for the human's profile (NEW-1): Look = STATICCALL on token contracts, no
+ * SIGN; Social = the follower registry and the LSP3 profile key; Ask me = only the targets and keys the human ticks,
+ * no token-wide CALL. Budget and Own account ask for nothing on the human's profile (BAD_ARGS with the way to go).
+ */
+export function levelPreset(level: string, opts: RecommendationOptions): Omit<Preset, "name"> & { name: string } {
+  const P = PERMISSIONS;
+  const reader = getPreset("agent-reader");
+  if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
+  if (level === "social") {
+    const follow = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e"].map((selector) => ({ callTypes: CALLTYPE.CALL, address: lsp26Registry().address, standard: "0xffffffff" as Hex, selector: selector as Hex }));
+    return { ...reader, name: "level social", permissions: P.CALL | P.SETDATA | P.EXECUTE_RELAY_CALL, summary: "Social: follow/unfollow on the follower registry and the profile metadata key.", allowedCalls: follow, allowedDataKeys: [DATA_KEYS.LSP3Profile], notes: ["Worst case: unwanted follows or a changed profile picture."] };
+  }
+  if (level === "ask-me") {
+    const value = (opts.allowTargets ?? []).some((t) => /VALUE/i.test(String(t.callTypes ?? "VALUE")));
+    return { ...reader, name: "level ask-me", permissions: P.CALL | P.STATICCALL | P.EXECUTE_RELAY_CALL | (value ? P.TRANSFERVALUE : 0n) | (opts.allowedDataKeys?.length ? P.SETDATA : 0n), summary: "Ask me: only the contracts and data keys you tick; no token-wide CALL.", allowedCalls: [], allowedDataKeys: [], notes: ["Worst case: whatever the ticked contracts allow, if the agent goes around the skill.", "Tick contracts with --allow-targets and data keys with --allowed-keys; with none, the agent can call nothing."] };
+  }
+  if (level === "own-account") return { ...getPreset("agent-owner"), notes: ["Worst case: everything in this profile, and the profile itself."] };
+  throw new UpError("BAD_ARGS", level === "budget" ? "level budget needs no permission on the human's profile" : `unknown level "${level}" (look, social, ask-me, budget, own-account)`, {
+    hint: "Budget: the agent acts from its own profile; fund it, or give it an LSP7 allowance from your wallet (authorizeOperator); then up policy preset budget",
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -321,77 +346,6 @@ export async function runPolicyPreset(ctx: VerbContext, a: Record<string, any>):
   if (ctx.flags.dryRun) return { data: { dryRun: true, level, worstCase: WORST_CASE[level], policy: next } };
   await savePolicy(ctx.home, next);
   return { data: { level, worstCase: WORST_CASE[level], policy: next }, text: `autonomy level ${LEVEL_NAMES[level]} saved. Worst case: ${WORST_CASE[level]}` };
-}
-
-// ---------------------------------------------------------------------------
-// sign message: the sign-in rule (SKILL-11)
-// ---------------------------------------------------------------------------
-
-export interface SiweFields {
-  domain: string;
-  address: string;
-  uri: string;
-  version: string;
-  chainId: number;
-  nonce: string;
-}
-
-/** Parses a well-formed EIP-4361 message (its required lines in order); undefined for anything else. */
-export function parseSiwe(message: string): SiweFields | undefined {
-  const lines = message.replace(/\r\n/g, "\n").split("\n");
-  const head = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^\s/?#]+) wants you to sign in with your Ethereum account:$/.exec(lines[0] ?? "");
-  if (!head || !/^0x[0-9a-fA-F]{40}$/.test(lines[1] ?? "") || lines[2] !== "") return undefined;
-  let i = 3;
-  if (lines[i] !== undefined && !lines[i].startsWith("URI: ")) {
-    if (lines[i + 1] !== "") return undefined; // a statement line, then an empty line
-    i += 2;
-  }
-  const field = (name: string) => {
-    const m = new RegExp(`^${name}: (.+)$`).exec(lines[i] ?? "");
-    if (m) i++;
-    return m?.[1];
-  };
-  const uri = field("URI");
-  const version = field("Version");
-  const chainId = field("Chain ID");
-  const nonce = field("Nonce");
-  const issuedAt = field("Issued At");
-  if (!uri || version !== "1" || !chainId || !/^\d+$/.test(chainId) || !nonce || !/^[a-zA-Z0-9]{8,}$/.test(nonce) || !issuedAt || Number.isNaN(Date.parse(issuedAt))) return undefined;
-  for (const name of ["Expiration Time", "Not Before", "Request ID"]) field(name);
-  if (lines[i] === "Resources:") {
-    i++;
-    while (lines[i]?.startsWith("- ")) i++;
-  }
-  if (lines.slice(i).some((l) => l !== "")) return undefined;
-  try {
-    new URL(uri);
-  } catch {
-    return undefined;
-  }
-  return { domain: head[2].toLowerCase(), address: lines[1], uri, version, chainId: Number(chainId), nonce };
-}
-
-/**
- * Why a message to sign needs the human's code (undefined: it passes on the policy). Without a code only a well-formed
- * EIP-4361 message passes whose domain is in signing.siweDomains, whose chain id is the signing chain and whose URI
- * host is the domain; "*" (converted 1.x files) accepts any well-formed EIP-4361 message without those checks.
- */
-export async function signMessageRule(home: string, message: string | { raw: Hex }, chainId: number | undefined): Promise<string | undefined> {
-  const { policy } = await current(home);
-  const text = typeof message === "string" ? message : undefined;
-  const siwe = text === undefined ? undefined : parseSiwe(text);
-  const domains = policy.signing.siweDomains.map((d) => d.toLowerCase());
-  const need = "only well-formed sign-in (EIP-4361) messages for the domains in policy.signing.siweDomains are signed without the human's code";
-  if (!siwe) return `this is not a sign-in (EIP-4361) message: ${need}`;
-  if (domains.includes("*")) return undefined;
-  if (!domains.includes(siwe.domain)) return `sign-in for ${siwe.domain}, which is not in policy.signing.siweDomains: ${need}`;
-  if (chainId !== undefined && siwe.chainId !== chainId) return `the sign-in message is for chain ${siwe.chainId}, not the signing chain ${chainId}`;
-  let host = "";
-  try {
-    host = new URL(siwe.uri).host.toLowerCase();
-  } catch {}
-  if (host !== siwe.domain) return `the sign-in message's URI host (${host || siwe.uri}) is not its domain ${siwe.domain}`;
-  return undefined;
 }
 
 // ---------------------------------------------------------------------------

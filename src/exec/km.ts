@@ -13,7 +13,7 @@ import { sendTx, simulate } from "../chain/tx.ts";
 import { KM_ABI } from "../lsp/abis.ts";
 import { requireKeyManager } from "../lsp/profile.ts";
 import type { ExecOutcome, ExecTransport, ExecRequest } from "./transport.ts";
-import { controllerValueContext, confirmationBlock, consentForRequest, decodeReceiptEvents, encodeUpExecute, totalValue, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
+import { controllerValueContext, confirmationBlock, consentForRequest, releaseUnsent, decodeReceiptEvents, encodeUpExecute, totalValue, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
 
 export function buildKmEntry(req: ExecRequest, fundFromController: boolean): { data: Hex; value: bigint; function: string } {
   const calls = req.calls ?? [];
@@ -51,9 +51,9 @@ export const kmTransport: ExecTransport = {
     // 1) simulate the exact entry call as the controller (decodes LSP6 errors)
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: keyManager, data: entry.data, value: entry.value });
     // 2) consent before any signature (call value paid by the controller needs the human's own words)
-    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
+    const decision = await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
     // 3) sign + send (sendTx re-simulates, estimates, checks the EOA balance) — or stop in dry-run
-    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value });
+    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value }).catch((e) => releaseUnsent(decision, e));
     if (tx.status === "dry-run") return { path: "km", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {

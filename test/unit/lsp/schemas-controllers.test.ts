@@ -167,7 +167,7 @@ describe("ABI fragments match the bundled upstream ABIs", () => {
 });
 
 describe("signature guards (pure)", async () => {
-  const { isBlindHashMessage, isValueMovingTypedData, EXTENSION_4337_KEY } = await import("../../../src/lsp/verbs-sign.ts");
+  const { isBlindHashMessage, isValueMovingTypedData, EXTENSION_4337_KEY } = await import("../../../src/lsp/sign-run.ts");
   it("blind-hash detection", () => {
     expect(isBlindHashMessage({ raw: ("0x" + "11".repeat(32)) as Hex })).toBe(true);
     expect(isBlindHashMessage({ raw: ("0x" + "11".repeat(31)) as Hex })).toBe(false);

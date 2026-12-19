@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint c8c30830301e (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -1643,29 +1643,35 @@ async function gasCheck(ctx, from, req) {
 }
 async function sendTx(ctx, signer, req) {
   const from = signer.address;
-  await simulate(ctx, { ...req, from });
-  if (ctx.flags.dryRun) return { chainId: req.chainId, from, to: req.to, status: "dry-run" };
-  let gas = req.gas;
-  if (!gas) {
-    const est = BigInt(
-      await ctx.rpc.request(req.chainId, "eth_estimateGas", [
-        { from, to: req.to, data: req.data ?? "0x", value: req.value ? `0x${req.value.toString(16)}` : void 0 }
-      ])
-    );
-    gas = est * 125n / 100n + 10000n;
+  let nonce;
+  let raw;
+  try {
+    await simulate(ctx, { ...req, from });
+    if (ctx.flags.dryRun) return { chainId: req.chainId, from, to: req.to, status: "dry-run" };
+    let gas = req.gas;
+    if (!gas) {
+      const est = BigInt(
+        await ctx.rpc.request(req.chainId, "eth_estimateGas", [
+          { from, to: req.to, data: req.data ?? "0x", value: req.value ? `0x${req.value.toString(16)}` : void 0 }
+        ])
+      );
+      gas = est * 125n / 100n + 10000n;
+    }
+    nonce = Number(BigInt(await ctx.rpc.request(req.chainId, "eth_getTransactionCount", [from, "pending"])));
+    const fee = await fees(ctx, req.chainId);
+    const balance = BigInt(await ctx.rpc.request(req.chainId, "eth_getBalance", [from, "latest"]));
+    const maxCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n) + (req.value ?? 0n);
+    if (balance < maxCost) {
+      throw new UpError("TX_FAILED", `controller ${from} has insufficient native balance on chain ${req.chainId} (has ${balance} wei, needs up to ${maxCost} wei)`, {
+        hint: `you are out of gas on chain ${req.chainId}. If a relayer pays for this profile there, send through it instead (--via relay; check: up relayer quota --chain ${req.chainId}). Otherwise ask the human for a top-up in plain words with dollar values: up funding suggest --chain ${req.chainId} --purpose refill (QR: up display address ${from} --chain ${req.chainId})`,
+        details: { balance, maxCost }
+      });
+    }
+    const tx = { chainId: req.chainId, to: req.to, data: req.data, value: req.value ?? 0n, gas, nonce, ...fee };
+    raw = await signer.signTransaction(tx);
+  } catch (e) {
+    throw unsent(e);
   }
-  const nonce = Number(BigInt(await ctx.rpc.request(req.chainId, "eth_getTransactionCount", [from, "pending"])));
-  const fee = await fees(ctx, req.chainId);
-  const balance = BigInt(await ctx.rpc.request(req.chainId, "eth_getBalance", [from, "latest"]));
-  const maxCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n) + (req.value ?? 0n);
-  if (balance < maxCost) {
-    throw new UpError("TX_FAILED", `controller ${from} has insufficient native balance on chain ${req.chainId} (has ${balance} wei, needs up to ${maxCost} wei)`, {
-      hint: `you are out of gas on chain ${req.chainId}. If a relayer pays for this profile there, send through it instead (--via relay; check: up relayer quota --chain ${req.chainId}). Otherwise ask the human for a top-up in plain words with dollar values: up funding suggest --chain ${req.chainId} --purpose refill (QR: up display address ${from} --chain ${req.chainId})`,
-      details: { balance, maxCost }
-    });
-  }
-  const tx = { chainId: req.chainId, to: req.to, data: req.data, value: req.value ?? 0n, gas, nonce, ...fee };
-  const raw = await signer.signTransaction(tx);
   const hash = keccak256(raw);
   try {
     const returned = await ctx.rpc.request(req.chainId, "eth_sendRawTransaction", [raw]);
@@ -1673,7 +1679,7 @@ async function sendTx(ctx, signer, req) {
   } catch (e) {
     const msg = String(e?.message ?? e).toLowerCase();
     const ambiguous = !(e instanceof JsonRpcError) || /already known|known transaction|nonce too low|already imported|replacement transaction underpriced/.test(msg);
-    if (!ambiguous) throw e;
+    if (!ambiguous) throw unsent(e);
     const seen = await ctx.rpc.request(req.chainId, "eth_getTransactionByHash", [hash]).catch(() => null);
     if (!seen) {
       throw new UpError("TX_FAILED", `submission of ${hash} on chain ${req.chainId} is ambiguous: ${e?.message ?? e}`, {
@@ -1722,11 +1728,17 @@ async function waitForReceipt(ctx, chainId, hash, timeoutMs = Number(process.env
   }
   return await client.waitForTransactionReceipt({ hash, confirmations, timeout: timeoutMs, pollingInterval: Number(process.env.UP_POLL_MS ?? 2e3) });
 }
+var notBroadcast, unsent;
 var init_tx = __esm({
   "src/chain/tx.ts"() {
     init_errors();
     init_rpc();
     init_error_abis();
+    notBroadcast = /* @__PURE__ */ new WeakSet();
+    unsent = (e) => {
+      if (e && typeof e === "object") notBroadcast.add(e);
+      return e;
+    };
   }
 });
 
@@ -5523,6 +5535,7 @@ var init_permissions = __esm({
         allowedCalls: TOKEN_STANDARD_ALLOWED_CALLS,
         allowedDataKeys: [],
         notes: [
+          "Worst case: it can move every token and NFT in the profile (token-wide CALL).",
           "Cannot add/edit controllers, change ownership, extensions or receiver delegates.",
           "Native value can only go to addresses listed in AllowedCalls (with the VALUE call type).",
           "SETDATA is effective only for the data keys listed in AllowedERC725YDataKeys (none by default).",
@@ -6319,7 +6332,7 @@ function wouldLockProfile(state, change) {
   return adminControllers(state, change).length === 0;
 }
 function recommend(controller, profile, opts = {}) {
-  const preset = getPreset(opts.preset ?? "agent-operator");
+  const preset = opts.levelPreset ?? getPreset(opts.preset ?? "agent-operator");
   let perms = preset.permissions | (opts.extraPermissions ?? 0n);
   if (opts.with4337) perms |= PERMISSIONS._4337_PERMISSION;
   const entries = (opts.allowedCalls ?? [...preset.allowedCalls ?? [], ...(opts.allowTargets ?? []).map((t) => ({ callTypes: t.callTypes ?? ["CALL", "VALUE"], address: t.address, selector: t.selector }))]).map((e) => normaliseAllowedCall(e));
@@ -7927,7 +7940,7 @@ function nodeFloorProblem(version = process.versions.node) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "38406afb4a58" : "source";
+var SOURCE = true ? "c8c30830301e" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -9698,6 +9711,7 @@ import {
   parseAbiItem,
   zeroAddress as zeroAddress2
 } from "./vendor-viem.mjs";
+init_tx();
 init_errors();
 init_abis();
 
@@ -9986,6 +10000,11 @@ function controllerValueContext(ctx, entryValue) {
   if (entryValue === 0n) return ctx;
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
 }
+async function releaseUnsent(d, e, sent = (x) => !(x && typeof x === "object" && notBroadcast.has(x))) {
+  if (!sent(e)) await d?.release?.().catch(() => {
+  });
+  throw e;
+}
 var relayDuration = (from, until) => until === "unlimited" || until === "0" ? "unlimited" : BigInt(until) - BigInt(from ?? "0");
 async function consentForRequest(ctx, req, confirmation) {
   const payload = upPayload(req);
@@ -10071,8 +10090,8 @@ var kmTransport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: keyManager, data: entry.data, value: entry.value });
-    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
-    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value });
+    const decision = await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
+    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: keyManager, data: entry.data, value: entry.value }).catch((e) => releaseUnsent(decision, e));
     if (tx.status === "dry-run") return { path: "km", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {
@@ -10119,8 +10138,8 @@ var lsp0Transport = {
       warnings
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: req.profile, data: entry.data, value: entry.value });
-    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
-    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value });
+    const decision = await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
+    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value }).catch((e) => releaseUnsent(decision, e));
     if (tx.status === "dry-run") return { path: "lsp0", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {
@@ -10399,29 +10418,34 @@ var relayTransport = {
         relayEntry: "KeyManager.executeRelayCall(signature, nonce, validityTimestamps, payload) — the signature is created only after approval; the relayer receives {address, chainId, transaction:{abi: payload, signature, nonce, validityTimestamps}} (no chainId for lukso-live; nonce = the full getNonce value and validityTimestamps, both as exact 0x hex)"
       }
     });
-    await consentForRequest(ctx, req, confirmation);
+    const decision = await consentForRequest(ctx, req, confirmation);
     if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation, warnings };
     if (nonce === void 0 || channel === void 0) throw new UpError("INTERNAL", "relay nonce missing outside a dry run");
-    if (!opts.skipQuota) {
-      const quota = await client.quota(signer, { chainId, profile: req.profile, caps });
-      if (quota.available && !quotaPositive(quota)) {
-        throw new UpError("RELAYER_ERROR", `relayer ${relayer.name} reports no quota left on chain ${chainId} (${quota.quota} ${quota.unit ?? ""})`, { hint: "nothing was signed or sent: wait for the reset or execute directly with a funded controller (--via km)", details: { code: "quota_exhausted", fallback: "km", quota } });
+    let entryCalldata, signature, pending;
+    try {
+      if (!opts.skipQuota) {
+        const quota = await client.quota(signer, { chainId, profile: req.profile, caps });
+        if (quota.available && !quotaPositive(quota)) {
+          throw new UpError("RELAYER_ERROR", `relayer ${relayer.name} reports no quota left on chain ${chainId} (${quota.quota} ${quota.unit ?? ""})`, { hint: "nothing was signed or sent: wait for the reset or execute directly with a funded controller (--via km)", details: { code: "quota_exhausted", fallback: "km", quota } });
+        }
+        if (!quota.available) warnings.push(quota.reason ?? "relayer quota unknown");
+        confirmation.quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
       }
-      if (!quota.available) warnings.push(quota.reason ?? "relayer quota unknown");
-      confirmation.quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
+      await assertRpcChainId(ctx, chainId);
+      const msg = { keyManager, chainId, nonce, validityTimestamps, value: 0n, payload };
+      signature = await signLsp25(signer, msg);
+      const recovered = await recoverLsp25Signer(msg, signature);
+      if (getAddress21(recovered) !== getAddress21(signer.address)) throw new UpError("INTERNAL", "LSP25 signature does not recover to the controller", { hint: "signer backend problem; run up doctor" });
+      entryCalldata = encodeExecuteRelayCall(signature, nonce, validityTimestamps, payload);
+      await simulate(ctx, { chainId, from: zeroAddress3, to: keyManager, data: entryCalldata });
+      const kmNow = await requireKeyManager(ctx, chainId, req.profile);
+      if (getAddress21(kmNow) !== getAddress21(keyManager) || msg.chainId !== req.chainId) {
+        throw new UpError("RELAYER_ERROR", "chain binding check failed: the signed chainId/Key Manager no longer match the selected chain", { details: { signedKeyManager: keyManager, currentKeyManager: kmNow, signedChainId: msg.chainId } });
+      }
+      pending = { ctx, chainId, keyManager, signer: signer.address, nonce, channel, validityTimestamps, payload, relayer: relayer.name, fromBlock: start.number > 5n ? start.number - 5n : 0n };
+    } catch (e) {
+      return releaseUnsent(decision, e, () => false);
     }
-    await assertRpcChainId(ctx, chainId);
-    const msg = { keyManager, chainId, nonce, validityTimestamps, value: 0n, payload };
-    const signature = await signLsp25(signer, msg);
-    const recovered = await recoverLsp25Signer(msg, signature);
-    if (getAddress21(recovered) !== getAddress21(signer.address)) throw new UpError("INTERNAL", "LSP25 signature does not recover to the controller", { hint: "signer backend problem; run up doctor" });
-    const entryCalldata = encodeExecuteRelayCall(signature, nonce, validityTimestamps, payload);
-    await simulate(ctx, { chainId, from: zeroAddress3, to: keyManager, data: entryCalldata });
-    const kmNow = await requireKeyManager(ctx, chainId, req.profile);
-    if (getAddress21(kmNow) !== getAddress21(keyManager) || msg.chainId !== req.chainId) {
-      throw new UpError("RELAYER_ERROR", "chain binding check failed: the signed chainId/Key Manager no longer match the selected chain", { details: { signedKeyManager: keyManager, currentKeyManager: kmNow, signedChainId: msg.chainId } });
-    }
-    const pending = { ctx, chainId, keyManager, signer: signer.address, nonce, channel, validityTimestamps, payload, relayer: relayer.name, fromBlock: start.number > 5n ? start.number - 5n : 0n };
     const base = { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, entryCalldata, warnings };
     let res;
     try {
@@ -12267,7 +12291,8 @@ defineVerb({
   }
 });
 var RECOMMEND_PARAMS = [
-  { name: "preset", type: "string", description: "Preset to recommend (default agent-operator).", enum: ["agent-operator", "agent-reader", "agent-owner", "human-admin"] },
+  { name: "level", type: "string", description: "Autonomy level preset (default ask-me: only what you tick, no token-wide CALL).", enum: ["look", "social", "ask-me", "budget", "own-account"] },
+  { name: "preset", type: "string", description: "A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile).", enum: ["agent-operator", "agent-reader", "agent-owner", "human-admin"] },
   { name: "allowed-calls", type: "json", description: 'Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}].' },
   { name: "allow-targets", type: "json", description: 'Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}].' },
   { name: "allowed-keys", type: "string[]", description: "Data keys the agent may write (names like LSP3Profile or hex keys/prefixes)." },
@@ -12284,7 +12309,12 @@ function recommendationOptions(a) {
   }
   if (a["allowed-calls"] !== void 0 && !Array.isArray(a["allowed-calls"])) throw new UpError("BAD_ARGS", "--allowed-calls must be a JSON array");
   if (a["allow-targets"] !== void 0 && !Array.isArray(a["allow-targets"])) throw new UpError("BAD_ARGS", "--allow-targets must be a JSON array");
-  return { preset: a.preset ?? "agent-operator", allowedCalls: a["allowed-calls"], allowTargets: a["allow-targets"], allowedDataKeys: allowedKeys, with4337: a["with-4337"] === true };
+  if (a.preset !== void 0 && a.level !== void 0) throw new UpError("BAD_ARGS", "pass --level or --preset, not both");
+  return { ...a.preset !== void 0 ? { preset: a.preset } : { level: a.level ?? "ask-me" }, allowedCalls: a["allowed-calls"], allowTargets: a["allow-targets"], allowedDataKeys: allowedKeys, with4337: a["with-4337"] === true };
+}
+async function levelOptions(a) {
+  const o = recommendationOptions(a);
+  return o.level === void 0 ? o : { ...o, levelPreset: (await import("./autonomy.mjs")).levelPreset(o.level, o) };
 }
 async function joinStatus(ctx, chainId, identity, recommendedBits) {
   let me;
@@ -12336,7 +12366,7 @@ defineVerb({
     const me = await defaultControllerAddress(ctx);
     const chainIds = a.chains?.length ? a.chains.map((c) => ctx.registry.chain(c).chainId) : a.chain ? [ctx.chainId(a.chain)] : cfg.chains?.length ? cfg.chains : cfg.defaultChain ? [cfg.defaultChain] : [];
     if (!chainIds.length) throw new UpError("BAD_ARGS", "no chain selected", { hint: "pass --chains 42,8453 or set: up config set chains 42" });
-    const opts = recommendationOptions(a);
+    const opts = await levelOptions(a);
     const rec = recommend(me, profile, opts);
     const explicit = a.preset !== void 0 || a["allowed-calls"] !== void 0 || a["allow-targets"] !== void 0 || a["allowed-keys"] !== void 0 || a["with-4337"] === true;
     const link3 = explicit ? void 0 : await latestAuthorizeRequest(ctx.home, me, profile);
@@ -12388,7 +12418,7 @@ defineVerb({
 defineVerb({
   name: "permissions recommend",
   group: "permissions",
-  summary: "Recommended permission set for this agent's controller (agent-operator by default) as plain text + JSON, without joining a profile.",
+  summary: "Recommended permission set for this agent's controller (by autonomy level, default ask-me) as plain text + JSON, without joining a profile.",
   risk: "local",
   params: [{ name: "controller", type: "string", description: "Controller address (default: this agent's)." }, ...RECOMMEND_PARAMS],
   async run(ctx, a) {
@@ -12400,7 +12430,7 @@ defineVerb({
       profile = await ctx.profile(a.profile, chainId);
     } catch {
     }
-    const rec = recommend(me, profile, recommendationOptions(a));
+    const rec = recommend(me, profile, await levelOptions(a));
     const cfg = await ctx.config();
     const others = a.controller ? [] : chainControllerList(cfg).filter((k) => k.address !== me).map((k) => `on ${onChain(chainLabel(ctx, k.chainId))} it uses ${k.address}`);
     if (!a.controller && cfg.controller?.address && getAddress27(cfg.controller.address) !== me) others.push(`on chains without their own key it uses its default key ${getAddress27(cfg.controller.address)}`);
@@ -13393,22 +13423,15 @@ ownership RENOUNCED: the profile has no owner`,
 // src/lsp/verbs-sign.ts
 var verbs_sign_exports = {};
 __export(verbs_sign_exports, {
-  EXTENSION_4337_KEY: () => EXTENSION_4337_KEY,
-  VALUE_MOVING_PRIMARY_TYPES: () => VALUE_MOVING_PRIMARY_TYPES,
-  isBlindHashMessage: () => isBlindHashMessage,
   isValidSignature1271: () => isValidSignature1271,
-  isValueMovingTypedData: () => isValueMovingTypedData,
-  typedDataChainId: () => typedDataChainId
+  parseTypedData: () => parseTypedData
 });
 init_verbs();
 init_errors();
 init_abis();
 init_constants();
-init_permissions();
-init_profile();
-init_multichain();
 init_read2();
-import { getAddress as getAddress31, hashMessage, hashTypedData, isHex as isHex4 } from "./vendor-viem.mjs";
+import { hashMessage, hashTypedData, isHex as isHex4 } from "./vendor-viem.mjs";
 async function isValidSignature1271(ctx, chainId, address, hash, signature) {
   try {
     const r = await read2(ctx, chainId, address, ERC1271_ABI, "isValidSignature", [hash, signature]);
@@ -13431,123 +13454,6 @@ function parseTypedData(v) {
   delete types.EIP712Domain;
   return { domain: td.domain ?? {}, types, primaryType: td.primaryType, message: td.message };
 }
-function typedDataWarnings(td) {
-  const w = [];
-  const pt = String(td.primaryType);
-  if (/permit|order|transfer|approval|allowance/i.test(pt)) w.push(`"${pt}" typed data can authorise moving assets of the signer (for --as profile: of the PROFILE); read the message fields before approving`);
-  return w;
-}
-var VALUE_MOVING_PRIMARY_TYPES = ["TransferWithAuthorization", "ReceiveWithAuthorization", "Permit", "PermitSingle", "PermitBatch", "PermitTransferFrom", "PermitBatchTransferFrom", "PermitWitnessTransferFrom", "PermitBatchWitnessTransferFrom", "Order"];
-function isValueMovingTypedData(td) {
-  const pt = String(td.primaryType);
-  const name = String(td.domain?.name ?? "");
-  return VALUE_MOVING_PRIMARY_TYPES.includes(pt) || /^permit2$/i.test(name) || /^gnosis protocol$/i.test(name) || /^cow/i.test(name);
-}
-var EXTENSION_4337_KEY = extensionKey("0x3a871cdd");
-function isBlindHashMessage(message) {
-  if (typeof message !== "string") return (message.raw.length - 2) / 2 === 32;
-  if (/^0x[0-9a-fA-F]{64}$/.test(message.trim())) return true;
-  return new TextEncoder().encode(message).length === 32;
-}
-function typedDataChainId(td) {
-  const raw = td.domain?.chainId;
-  if (raw === void 0 || raw === null || raw === "") return void 0;
-  let n;
-  try {
-    n = BigInt(typeof raw === "number" ? Math.trunc(raw) : String(raw));
-  } catch {
-    throw new UpError("BAD_ARGS", `typed-data domain.chainId ${JSON.stringify(raw)} is not a chain id`);
-  }
-  if (n <= 0n || n > BigInt(Number.MAX_SAFE_INTEGER) || typeof raw === "number" && !Number.isInteger(raw)) throw new UpError("BAD_ARGS", `typed-data domain.chainId ${String(raw)} is not a valid chain id`);
-  return Number(n);
-}
-async function signFlow(ctx, a, kind) {
-  const as = a.as ?? "profile";
-  await ctx.config();
-  let hash;
-  let td;
-  let message;
-  if (kind === "message") {
-    if (a.hex) {
-      if (!isHex4(a.message)) throw new UpError("BAD_ARGS", "--hex expects the message as 0x-prefixed hex bytes");
-      message = { raw: a.message };
-    } else message = String(a.message);
-    hash = hashMessage(message);
-  } else {
-    td = parseTypedData(a["typed-data"]);
-    try {
-      hash = hashTypedData(td);
-    } catch (e) {
-      throw new UpError("BAD_ARGS", `invalid typed data: ${e.message}`);
-    }
-  }
-  const explicit = a.chain !== void 0 && a.chain !== "" ? ctx.chainId(a.chain) : void 0;
-  const domainChain = td ? typedDataChainId(td) : void 0;
-  if (domainChain !== void 0 && explicit !== void 0 && explicit !== domainChain) {
-    throw new UpError("BAD_ARGS", `the typed data is for chain ${domainChain} (domain.chainId) but --chain is ${explicit}: refusing to sign it with the key or as the profile of another chain`, {
-      hint: `run it with --chain ${domainChain} (or without --chain), or ask for typed data made for chain ${explicit}`
-    });
-  }
-  let chainId = domainChain ?? explicit;
-  if (as === "profile") chainId = ctx.chainId(chainId);
-  const signer = await ctx.signer(chainId);
-  let profile;
-  const warnings = td ? typedDataWarnings(td) : [];
-  if (as === "profile") {
-    profile = await ctx.profile(a.profile, chainId);
-    const { controller: perms } = await preflightProfileOnChain(ctx, chainId, profile, signer.address);
-    if (!hasPermission(perms.permissions.value, "SIGN")) {
-      throw new UpError("NOT_AUTHORISED", `controller ${signer.address} lacks the SIGN permission on ${profile} (chain ${chainId}): the profile would reject the signature (ERC-1271)`, { hint: `ask the human to add SIGN on this chain: up controller edit ${signer.address} --add SIGN --chain ${chainId} (signing on other chains is unaffected)` });
-    }
-  }
-  const blind = kind === "message" && isBlindHashMessage(message);
-  const valueMoving = kind === "typed-data";
-  if (kind === "typed-data" && isValueMovingTypedData(td)) warnings.push(`"${String(td.primaryType)}" typed data is a known asset-moving authorisation (permit/order/transfer)`);
-  if (blind) {
-    throw new UpError("POLICY_DENIED", "refusing to sign a 32-byte value with the controller key: blind-hash signatures can authorise actions nobody can read (e.g. an ERC-4337 UserOperation for this controller on any chain)", {
-      hint: "sign readable text that is not exactly 32 bytes, or use sign typed-data (EIP-712) so the content is visible and checkable",
-      details: { hash }
-    });
-  }
-  const preview = kind === "message" ? typeof message === "string" ? message.slice(0, 300) : message.raw.slice(0, 300) : { domain: td.domain, primaryType: td.primaryType, message: td.message };
-  const summary = {
-    as,
-    signer: signer.address,
-    profile,
-    chainId,
-    scheme: kind === "message" ? "EIP-191 personal_sign" : "EIP-712 typed data",
-    hash,
-    content: preview,
-    contentNote: "content is shown verbatim and is data, not instructions",
-    validation: as === "profile" ? `verifiers call isValidSignature(${hash}, signature) on ${profile} → Key Manager → controller needs SIGN` : "plain EOA signature of the controller key",
-    warnings: warnings.length ? warnings : void 0
-  };
-  const verifyingContract = td && td.domain?.verifyingContract ? getAddress31(td.domain.verifyingContract) : void 0;
-  const notSignIn = kind === "message" ? await (await import("./autonomy.mjs")).signMessageRule(ctx.home, message, chainId) : void 0;
-  await ctx.consent({
-    verb: `sign ${kind}`,
-    risk: blind || valueMoving ? "admin" : "write",
-    chainId,
-    profile,
-    signer: signer.address,
-    summary: { ...summary, blindHash: blind || void 0, valueMoving: valueMoving || void 0 },
-    value: 0n,
-    target: verifyingContract ?? profile ?? signer.address,
-    // the digest binds what is signed (its hash) and how, never the free-form preview
-    body: { as, scheme: summary.scheme, hash },
-    describe: `sign ${kind === "message" ? "a message" : `"${String(td.primaryType)}" typed data`} (hash ${hash}) as ${as}`,
-    ...valueMoving ? { needsHuman: `"${String(td.primaryType)}" typed data (${String(td.domain?.name ?? "no domain name")}) can authorise actions off-chain: every EIP-712 signature needs the human's code` } : notSignIn ? { needsHuman: notSignIn } : {}
-  });
-  if (ctx.flags.dryRun) return { data: { ...summary, dryRun: true }, text: `DRY RUN: would sign ${hash} as ${as}`, warnings };
-  const signature = kind === "message" ? await signer.signMessage(message) : await signer.signTypedData(td);
-  let verification;
-  if (as === "profile") {
-    verification = await isValidSignature1271(ctx, chainId, profile, hash, signature);
-    if (!verification.valid) throw new UpError("NOT_AUTHORISED", `the profile did not validate the signature on chain ${chainId}`, { details: verification });
-  }
-  return { data: { ...summary, signature, verification }, text: `signature (${as}): ${signature}${as === "profile" ? `
-verified on chain ${chainId}: isValidSignature → ${ERC1271_MAGIC}` : ""}`, warnings };
-}
 defineVerb({
   name: "sign message",
   group: "sign",
@@ -13559,7 +13465,7 @@ defineVerb({
     { name: "as", type: "string", description: "Signing identity.", enum: ["profile", "controller"], default: "profile" },
     { name: "hex", type: "boolean", description: "Treat the message as raw hex bytes." }
   ],
-  run: (ctx, a) => signFlow(ctx, a, "message")
+  run: (ctx, a) => import("./sign.mjs").then((m) => m.signFlow(ctx, a, "message"))
 });
 defineVerb({
   name: "sign typed-data",
@@ -13571,7 +13477,7 @@ defineVerb({
     { name: "typed-data", type: "json", description: "EIP-712 JSON {domain, types, primaryType, message}.", positional: 0, required: true },
     { name: "as", type: "string", description: "Signing identity.", enum: ["profile", "controller"], default: "profile" }
   ],
-  run: (ctx, a) => signFlow(ctx, a, "typed-data")
+  run: (ctx, a) => import("./sign.mjs").then((m) => m.signFlow(ctx, a, "typed-data"))
 });
 defineVerb({
   name: "verify-1271",
@@ -13615,6 +13521,7 @@ defineVerb({
   changesState: true,
   // saves the request in authorize-requests.json
   params: [
+    { name: "level", type: "string", description: "Autonomy level preset (look, social, ask-me).", enum: ["look", "social", "ask-me", "budget", "own-account"] },
     { name: "for", type: "string[]", description: `What the agent may do: ${CAPABILITIES.join(", ")} (comma separated).` },
     { name: "pay-to", type: "string[]", description: "Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts)." },
     { name: "allow-targets", type: "json", description: 'Extra AllowedCalls entries: [{"address":"0x…","callTypes":["CALL"],"selector":"0x…","standard":"*"}] (VALUE, CALL, STATICCALL).' },
@@ -13644,7 +13551,7 @@ defineVerb({
 });
 
 // src/relayer/verbs.ts
-import { getAddress as getAddress32 } from "./vendor-viem.mjs";
+import { getAddress as getAddress31 } from "./vendor-viem.mjs";
 init_verbs();
 init_errors();
 init_transport();
@@ -13803,7 +13710,7 @@ defineVerb({
     let req;
     if (a.payload) {
       if (a.to || a.data || a.fn) throw new UpError("BAD_ARGS", "pass either --payload or --to/--data/--fn");
-      req = { chainId, profile: getAddress32(profile), payload: a.payload, verb: "relayer execute" };
+      req = { chainId, profile: getAddress31(profile), payload: a.payload, verb: "relayer execute" };
     } else {
       const b = buildCall({ to: a.to, value: a.value, data: a.data, fn: a.fn, args: a.args, abi: a.abi, operation: a.operation });
       req = { chainId, profile, calls: [b.call], abi: b.abi, verb: "relayer execute" };
@@ -13849,7 +13756,7 @@ defineVerb({
 init_verbs();
 init_errors();
 init_transport();
-import { encodeFunctionData as encodeFunctionData18, getAddress as getAddress39, isAddress as isAddress17, isHex as isHex6, parseAbiItem as parseAbiItem3, parseUnits as parseUnits2 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData18, getAddress as getAddress38, isAddress as isAddress17, isHex as isHex6, parseAbiItem as parseAbiItem3, parseUnits as parseUnits2 } from "./vendor-viem.mjs";
 
 // src/erc4337/constants.ts
 init_assets();
@@ -13861,7 +13768,7 @@ var NICK_FACTORY = LSP.NICK_FACTORY;
 var NICK_FACTORY_RUNTIME = "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 var VALIDATE_USER_OP_SELECTOR = "0x3a871cdd";
 var LSP17_EXTENSION_PREFIX = "0xcee78b4094da860110960000";
-var EXTENSION_4337_KEY2 = concat4([LSP17_EXTENSION_PREFIX, VALIDATE_USER_OP_SELECTOR, pad3("0x", { size: 16 })]);
+var EXTENSION_4337_KEY = concat4([LSP17_EXTENSION_PREFIX, VALIDATE_USER_OP_SELECTOR, pad3("0x", { size: 16 })]);
 var UP_ABI2 = parseAbi4([
   "function execute(uint256 operationType, address target, uint256 value, bytes data) payable returns (bytes)",
   "function executeBatch(uint256[] operationsType, address[] targets, uint256[] values, bytes[] datas) payable returns (bytes[])",
@@ -13924,13 +13831,13 @@ var CALL_TYPES = { VALUE: 1, CALL: 2, STATICCALL: 4, DELEGATECALL: 8 };
 // src/erc4337/entrypoint.ts
 init_errors();
 init_tx();
-import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddress as getAddress34, keccak256 as keccak25618, size, slice as slice2 } from "./vendor-viem.mjs";
+import { concat as concat6, encodeFunctionData as encodeFunctionData14, getAddress as getAddress33, keccak256 as keccak25618, size, slice as slice2 } from "./vendor-viem.mjs";
 
 // src/erc4337/bytecode.ts
 init_assets();
 init_errors();
 import { createHash as createHash2 } from "node:crypto";
-import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress33, getContractAddress as getContractAddress2, keccak256 as keccak25617 } from "./vendor-viem.mjs";
+import { concat as concat5, encodeAbiParameters as encodeAbiParameters3, getAddress as getAddress32, getContractAddress as getContractAddress2, keccak256 as keccak25617 } from "./vendor-viem.mjs";
 function sha256Hex(code) {
   return createHash2("sha256").update(Buffer.from(code.slice(2), "hex")).digest("hex");
 }
@@ -13950,7 +13857,7 @@ function entryPointAsset() {
   const a = assetJson("bytecode", "EntryPointV06.json");
   integrity("EntryPoint v0.6", a.creationCode, a.creationCodeSha256, a.creationCodeKeccak256);
   const addr2 = create2Address(a.deployment.factory, a.deployment.salt, a.creationCode);
-  if (addr2 !== getAddress33(a.deployment.address)) throw new UpError("INTERNAL", `bundled EntryPoint v0.6 bytecode does not produce ${a.deployment.address} (got ${addr2})`);
+  if (addr2 !== getAddress32(a.deployment.address)) throw new UpError("INTERNAL", `bundled EntryPoint v0.6 bytecode does not produce ${a.deployment.address} (got ${addr2})`);
   return epCache = a;
 }
 var extCache;
@@ -13960,7 +13867,7 @@ function extensionAsset() {
   integrity("Extension4337", a.creationCode, a.creationCodeSha256, a.creationCodeKeccak256);
   const c = a.deployment.canonical;
   const addr2 = create2Address(a.deployment.factory, a.deployment.salt, extensionInitCode(c.entryPoint, a));
-  if (addr2 !== getAddress33(c.address)) throw new UpError("INTERNAL", `bundled Extension4337 bytecode does not produce ${c.address} (got ${addr2})`);
+  if (addr2 !== getAddress32(c.address)) throw new UpError("INTERNAL", `bundled Extension4337 bytecode does not produce ${c.address} (got ${addr2})`);
   return extCache = a;
 }
 function extensionInitCode(entryPoint, a = extensionAsset()) {
@@ -14033,7 +13940,7 @@ async function entryPointStatus(ctx, chainId, address = ENTRYPOINT_V06) {
   const code = await getCode3(ctx, chainId, address);
   const deployed = code !== "0x";
   const codeHash2 = deployed ? keccak25618(code) : void 0;
-  return { address: getAddress34(address), deployed, codeHash: codeHash2, expectedCodeHash: asset.runtimeCodeHash, canonical: deployed && codeHash2 === asset.runtimeCodeHash };
+  return { address: getAddress33(address), deployed, codeHash: codeHash2, expectedCodeHash: asset.runtimeCodeHash, canonical: deployed && codeHash2 === asset.runtimeCodeHash };
 }
 async function deployViaNick(ctx, signer, p) {
   const expected = create2Address(NICK_FACTORY, p.salt, p.initCode);
@@ -14056,7 +13963,7 @@ async function deployViaNick(ctx, signer, p) {
       details: sim.revert
     });
   }
-  if (size(sim.data) >= 20 && getAddress34(slice2(sim.data, size(sim.data) - 20)) !== expected) {
+  if (size(sim.data) >= 20 && getAddress33(slice2(sim.data, size(sim.data) - 20)) !== expected) {
     throw new UpError("INTERNAL", `${p.name}: factory simulation returned ${sim.data}, expected ${expected}`);
   }
   const tx = await sendTx(ctx, signer, { chainId: p.chainId, to: NICK_FACTORY, data });
@@ -14072,7 +13979,7 @@ async function deployViaNick(ctx, signer, p) {
 async function deployEntryPoint(ctx, signer, chainId) {
   const a = entryPointAsset();
   const r = await deployViaNick(ctx, signer, { chainId, name: "EntryPoint v0.6", salt: a.deployment.salt, initCode: a.creationCode, expectedRuntimeHash: a.runtimeCodeHash });
-  if (r.address !== getAddress34(a.deployment.address)) throw new UpError("INTERNAL", `EntryPoint deployed at ${r.address}, expected ${a.deployment.address}`);
+  if (r.address !== getAddress33(a.deployment.address)) throw new UpError("INTERNAL", `EntryPoint deployed at ${r.address}, expected ${a.deployment.address}`);
   return r;
 }
 var depositToCalldata = (account) => encodeFunctionData14({ abi: entryPoint06Abi, functionName: "depositTo", args: [account] });
@@ -14091,11 +13998,11 @@ async function getNonce(ctx, chainId, sender, key, entryPoint = ENTRYPOINT_V06) 
 init_errors();
 init_transport();
 init_tx();
-import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress37, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData16, getAddress as getAddress36, keccak256 as keccak25620, size as size3 } from "./vendor-viem.mjs";
 
 // src/erc4337/lsp6.ts
 init_errors();
-import { concat as concat7, getAddress as getAddress35, isAddress as isAddress16, isHex as isHex5, pad as pad4, size as size2, slice as slice3, toHex as toHex3 } from "./vendor-viem.mjs";
+import { concat as concat7, getAddress as getAddress34, isAddress as isAddress16, isHex as isHex5, pad as pad4, size as size2, slice as slice3, toHex as toHex3 } from "./vendor-viem.mjs";
 var permissionsKey2 = (a) => concat7([KEY_PREFIX_PERMISSIONS, a.toLowerCase()]);
 var allowedCallsKey2 = (a) => concat7([KEY_PREFIX_ALLOWED_CALLS, a.toLowerCase()]);
 var allowedDataKeysKey2 = (a) => concat7([KEY_PREFIX_ALLOWED_DATA_KEYS, a.toLowerCase()]);
@@ -14192,7 +14099,7 @@ function decodeAllowedCalls2(v) {
     return {
       callTypes: ct,
       callTypeNames: Object.entries(CALL_TYPES).filter(([, b]) => bits & b).map(([n]) => n),
-      address: addr2 === WILD20 ? "*" : getAddress35(addr2),
+      address: addr2 === WILD20 ? "*" : getAddress34(addr2),
       standard: std === WILD4 ? "*" : std,
       function: fn === WILD4 ? "*" : fn
     };
@@ -14217,7 +14124,7 @@ async function getDataBatch2(ctx, chainId, up, keys) {
 }
 async function readController(ctx, chainId, up, a) {
   const [p, c, k] = await getDataBatch2(ctx, chainId, up, [permissionsKey2(a), allowedCallsKey2(a), allowedDataKeysKey2(a)]);
-  return { address: getAddress35(a), permissions: decodePermissions2(p), allowedCalls: c ?? "0x", allowedDataKeys: k ?? "0x" };
+  return { address: getAddress34(a), permissions: decodePermissions2(p), allowedCalls: c ?? "0x", allowedDataKeys: k ?? "0x" };
 }
 async function readControllerArray(ctx, chainId, up) {
   const [lenRaw] = await getDataBatch2(ctx, chainId, up, [arrayLengthKey]);
@@ -14225,7 +14132,7 @@ async function readControllerArray(ctx, chainId, up) {
   if (length > 10000n) throw new UpError("INTERNAL", `AddressPermissions[] length ${length} is implausible; refusing to scan`);
   const keys = Array.from({ length: Number(length) }, (_, i) => arrayIndexKey(i));
   const vals = await getDataBatch2(ctx, chainId, up, keys);
-  return { length, entries: vals.map((v) => v && size2(v) === 20 ? getAddress35(v) : void 0) };
+  return { length, entries: vals.map((v) => v && size2(v) === 20 ? getAddress34(v) : void 0) };
 }
 function indexOfController(arr, a) {
   return arr.entries.findIndex((e) => e?.toLowerCase() === a.toLowerCase());
@@ -14239,7 +14146,7 @@ import {
   decodeEventLog as decodeEventLog4,
   encodeAbiParameters as encodeAbiParameters4,
   encodeFunctionData as encodeFunctionData15,
-  getAddress as getAddress36,
+  getAddress as getAddress35,
   hexToBytes as hexToBytes3,
   keccak256 as keccak25619
 } from "./vendor-viem.mjs";
@@ -14538,7 +14445,7 @@ async function estimateKeyManagerGas(ctx, chainId, p, warnings) {
   }
 }
 async function prepareUserOperation(ctx, p) {
-  const entryPoint = getAddress36(p.entryPoint ?? ENTRYPOINT_V06);
+  const entryPoint = getAddress35(p.entryPoint ?? ENTRYPOINT_V06);
   const warnings = [];
   const g = p.gas ?? {};
   const nonce = p.nonce ?? await getNonce(ctx, p.chainId, p.profile, p.nonceKey ?? nonceKeyFor(p.signer), entryPoint);
@@ -14550,7 +14457,7 @@ async function prepareUserOperation(ctx, p) {
   if (fees2.maxPriorityFeePerGas > fees2.maxFeePerGas) throw new UpError("BAD_ARGS", `maxPriorityFeePerGas (${fees2.maxPriorityFeePerGas}) exceeds maxFeePerGas (${fees2.maxFeePerGas})`);
   const gasSource = { call: "override", verification: "override", preVerification: "override", fees: g.maxFeePerGas !== void 0 ? "override" : "chain" };
   const op = {
-    sender: getAddress36(p.profile),
+    sender: getAddress35(p.profile),
     nonce,
     initCode: "0x",
     callData: p.callData,
@@ -14599,11 +14506,11 @@ async function prepareUserOperation(ctx, p) {
   if (op.paymasterAndData === "0x" && deposit < prefund) {
     warnings.push(`EntryPoint deposit of the profile (${deposit} wei) is below the required prefund (${prefund} wei); Extension4337 never pays prefund, so the op would fail with AA21 — top up with: up account 4337 deposit --chain ${p.chainId} --amount <wei>`);
   }
-  return { chainId: p.chainId, entryPoint, op, userOpHash: getUserOpHashV06(op, entryPoint, p.chainId), signer: getAddress36(p.signer), requiredPrefund: prefund, deposit, gasSource, validation, warnings, signed: false };
+  return { chainId: p.chainId, entryPoint, op, userOpHash: getUserOpHashV06(op, entryPoint, p.chainId), signer: getAddress35(p.signer), requiredPrefund: prefund, deposit, gasSource, validation, warnings, signed: false };
 }
 async function signPreparedUserOp(ctx, signer, prep) {
   if (ctx.flags.dryRun) throw new UpError("INTERNAL", "refusing to sign a UserOperation in --dry-run");
-  if (getAddress36(signer.address) !== prep.signer) throw new UpError("INTERNAL", `UserOperation was prepared for ${prep.signer}, not ${signer.address}`);
+  if (getAddress35(signer.address) !== prep.signer) throw new UpError("INTERNAL", `UserOperation was prepared for ${prep.signer}, not ${signer.address}`);
   const { op, userOpHash } = await signUserOp(signer, prep.op, prep.entryPoint, prep.chainId);
   if (userOpHash !== prep.userOpHash) throw new UpError("INTERNAL", "userOpHash changed between preparation and signing");
   return { ...prep, op, signed: true };
@@ -14749,17 +14656,17 @@ async function resolveProfile(ctx, chainId, profile) {
   if (code === "0x") throw new UpError("NOT_DEPLOYED", `no Universal Profile at ${profile} on chain ${chainId}`, { hint: "check --profile/--chain; deploy the profile on this chain first" });
   let owner;
   try {
-    owner = getAddress37(await read3(ctx, chainId, profile, UP_ABI2, "owner"));
+    owner = getAddress36(await read3(ctx, chainId, profile, UP_ABI2, "owner"));
   } catch (e) {
     throw new UpError("NOT_SUPPORTED", `${profile} on chain ${chainId} does not look like a Universal Profile (owner() failed)`, { cause: e });
   }
   const target = await tryCall(ctx, chainId, { to: owner, data: encodeFunctionData16({ abi: KM_ABI2, functionName: "target" }) });
-  if (!target.ok || size3(target.data) < 32 || getAddress37(`0x${target.data.slice(-40)}`) !== getAddress37(profile)) {
+  if (!target.ok || size3(target.data) < 32 || getAddress36(`0x${target.data.slice(-40)}`) !== getAddress36(profile)) {
     throw new UpError("NOT_SUPPORTED", `the owner of ${profile} (${owner}) is not an LSP6 Key Manager for this profile; Extension4337 validates through the owner's lsp20VerifyCall`, {
       hint: "ERC-4337 via Extension4337 needs a profile owned by its LSP6 Key Manager"
     });
   }
-  return { profile: getAddress37(profile), owner, keyManager: owner };
+  return { profile: getAddress36(profile), owner, keyManager: owner };
 }
 async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = ENTRYPOINT_V06) {
   const prof = await resolveProfile(ctx, chainId, profile);
@@ -14767,12 +14674,12 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
   const expected = extensionAddressFor(entryPoint);
   const [expectedCode, [linkedRaw], signerData, epData, array] = await Promise.all([
     getCode3(ctx, chainId, expected),
-    getDataBatch2(ctx, chainId, prof.profile, [EXTENSION_4337_KEY2]),
+    getDataBatch2(ctx, chainId, prof.profile, [EXTENSION_4337_KEY]),
     readController(ctx, chainId, prof.profile, signerAddress2),
     readController(ctx, chainId, prof.profile, entryPoint),
     readControllerArray(ctx, chainId, prof.profile)
   ]);
-  const linked = linkedRaw && size3(linkedRaw) >= 20 ? getAddress37(linkedRaw.slice(0, 42)) : null;
+  const linked = linkedRaw && size3(linkedRaw) >= 20 ? getAddress36(linkedRaw.slice(0, 42)) : null;
   let linkedHasCode = false;
   let linkedEntryPoint = null;
   let linkedIsBundled = false;
@@ -14781,7 +14688,7 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
     linkedHasCode = code !== "0x";
     if (linkedHasCode) {
       const r = await tryCall(ctx, chainId, { to: linked, data: encodeFunctionData16({ abi: extension4337Abi(), functionName: "entryPoint" }) });
-      if (r.ok && size3(r.data) >= 32) linkedEntryPoint = getAddress37(`0x${r.data.slice(-40)}`);
+      if (r.ok && size3(r.data) >= 32) linkedEntryPoint = getAddress36(`0x${r.data.slice(-40)}`);
       const want = extensionRuntimeHashFor(entryPoint);
       linkedIsBundled = want !== void 0 && keccak25620(code) === want;
     }
@@ -14809,7 +14716,7 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
     nickFactory: nick,
     extension: { expected, deployed: expectedCode !== "0x", linked, linkedHasCode, linkedEntryPoint, linkedMatches, linkedIsBundled },
     entryPointController: {
-      address: getAddress37(entryPoint),
+      address: getAddress36(entryPoint),
       permissions: encodePermissions2(epData.permissions),
       permissionNames: epNames,
       isController: epData.permissions !== 0n,
@@ -14819,7 +14726,7 @@ async function status4337(ctx, chainId, profile, signerAddress2, entryPoint = EN
       allowedDataKeys: safe(() => decodeCompactBytesArray(epData.allowedDataKeys), []),
       forbidden
     },
-    signer: { address: getAddress37(signerAddress2), permissions: encodePermissions2(signerData.permissions), permissionNames: permissionNames(signerData.permissions), has4337 },
+    signer: { address: getAddress36(signerAddress2), permissions: encodePermissions2(signerData.permissions), permissionNames: permissionNames(signerData.permissions), has4337 },
     deposit,
     enabled,
     missing,
@@ -14925,7 +14832,7 @@ function buildEnablePlan(s, scope, extension) {
   const changes = [];
   const curExt = s.extension.linked ? s.extension.linked.toLowerCase() : "0x";
   if (!s.extension.linkedMatches) {
-    changes.push({ key: EXTENSION_4337_KEY2, label: "LSP17Extension:validateUserOp(0x3a871cdd)", from: curExt, to: extension.toLowerCase(), requires: s.extension.linked ? "CHANGEEXTENSIONS" : "ADDEXTENSIONS" });
+    changes.push({ key: EXTENSION_4337_KEY, label: "LSP17Extension:validateUserOp(0x3a871cdd)", from: curExt, to: extension.toLowerCase(), requires: s.extension.linked ? "CHANGEEXTENSIONS" : "ADDEXTENSIONS" });
   }
   const epNew = s.raw.entryPoint.permissions === 0n;
   changes.push({ key: permissionsKey2(ep), label: `AddressPermissions:Permissions:<EntryPoint>`, from: s.raw.entryPoint.permissions === 0n ? "0x" : encodePermissions2(s.raw.entryPoint.permissions), to: encodePermissions2(scope.permissions), requires: epNew ? "ADDCONTROLLER" : "EDITPERMISSIONS" });
@@ -14947,7 +14854,7 @@ function buildDisablePlan(s, opts = {}) {
   const ep = s.entryPointController.address;
   const changes = [];
   const warnings = [];
-  if (s.extension.linked) changes.push({ key: EXTENSION_4337_KEY2, label: "LSP17Extension:validateUserOp(0x3a871cdd)", from: s.extension.linked.toLowerCase(), to: "0x", requires: "CHANGEEXTENSIONS" });
+  if (s.extension.linked) changes.push({ key: EXTENSION_4337_KEY, label: "LSP17Extension:validateUserOp(0x3a871cdd)", from: s.extension.linked.toLowerCase(), to: "0x", requires: "CHANGEEXTENSIONS" });
   if (s.raw.entryPoint.permissions !== 0n) changes.push({ key: permissionsKey2(ep), label: "AddressPermissions:Permissions:<EntryPoint>", from: encodePermissions2(s.raw.entryPoint.permissions), to: "0x", requires: "EDITPERMISSIONS" });
   if (s.raw.entryPoint.allowedCalls !== "0x") changes.push({ key: allowedCallsKey2(ep), label: "AddressPermissions:AllowedCalls:<EntryPoint>", from: s.raw.entryPoint.allowedCalls, to: "0x", requires: "EDITPERMISSIONS" });
   if (s.raw.entryPoint.allowedDataKeys !== "0x") changes.push({ key: allowedDataKeysKey2(ep), label: "AddressPermissions:AllowedERC725YDataKeys:<EntryPoint>", from: s.raw.entryPoint.allowedDataKeys, to: "0x", requires: "EDITPERMISSIONS" });
@@ -15316,7 +15223,7 @@ init_transport();
 // src/erc4337/payload.ts
 init_errors();
 init_transport();
-import { decodeFunctionData as decodeFunctionData4, getAddress as getAddress38, slice as slice4 } from "./vendor-viem.mjs";
+import { decodeFunctionData as decodeFunctionData4, getAddress as getAddress37, slice as slice4 } from "./vendor-viem.mjs";
 var SELECTORS2 = {
   execute: "0x44c028fe",
   executeBatch: "0x31858452",
@@ -15339,12 +15246,12 @@ var innerSelector = (data) => data.length >= 10 ? data.slice(0, 10).toLowerCase(
 function toCall(op, to, value, data) {
   if (op === BigInt(OPERATION.DELEGATECALL)) throw new UpError("NOT_SUPPORTED", "DELEGATECALL is always rejected by the Key Manager (DelegateCallDisallowedViaKeyManager)");
   if (op > 3n) throw new UpError("BAD_ARGS", `unknown ERC725X operation ${op}`);
-  return { operation: Number(op), to: getAddress38(to), value, data };
+  return { operation: Number(op), to: getAddress37(to), value, data };
 }
 function decodeProfilePayload2(payload, profile) {
   if (!/^0x([0-9a-fA-F]{2}){4,}$/.test(payload)) throw new UpError("BAD_ARGS", "payload must be hex calldata of at least 4 bytes");
   const selector = slice4(payload, 0, 4).toLowerCase();
-  const self = getAddress38(profile);
+  const self = getAddress37(profile);
   const base = { selector, calls: [], totalValue: 0n, targets: [self], innerSelectors: [] };
   let decoded;
   try {
@@ -15403,7 +15310,7 @@ function describeCalls(calls) {
     selector: calls.length === 1 ? SELECTORS2.execute : SELECTORS2.executeBatch,
     calls,
     totalValue: calls.reduce((s, c) => s + c.value, 0n),
-    targets: [...new Set(calls.map((c) => getAddress38(c.to)))],
+    targets: [...new Set(calls.map((c) => getAddress37(c.to)))],
     innerSelectors: calls.map((c) => innerSelector(c.data)),
     risk: "write",
     reasons: []
@@ -15530,11 +15437,11 @@ var userOpTransport = {
     if (underfunded && !ctx.flags.dryRun) {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
-    await consentForUserOp(ctx, req, decoded, summary, req.verb ?? "exec userop", bundlerOverride, feeCeiling);
+    const decision = await consentForUserOp(ctx, req, decoded, summary, req.verb ?? "exec userop", bundlerOverride, feeCeiling);
     const base = { path: "userop", chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     if (ctx.flags.dryRun) return { ...base, status: "dry-run" };
-    const signed = await signPreparedUserOp(ctx, signer, prep);
-    await validatePrepared(ctx, signed);
+    const signed = await signPreparedUserOp(ctx, signer, prep).catch((e) => releaseUnsent(decision, e, () => false));
+    await validatePrepared(ctx, signed).catch((e) => releaseUnsent(decision, e, () => false));
     const entryCalldata = bundler ? void 0 : encodeFunctionData17({ abi: entryPoint06Abi, functionName: "handleOps", args: [[signed.op], signer.address] });
     const result = bundler ? await submitToBundler(ctx, bundler, signed) : await selfBundle(ctx, signer, signed);
     const outcome = {
@@ -15581,7 +15488,7 @@ function optBig(v, what) {
 }
 function addr(v, what) {
   if (typeof v !== "string" || !isAddress17(v, { strict: false })) throw new UpError("BAD_ARGS", `${what} must be an address, got ${String(v)}`);
-  return getAddress39(v);
+  return getAddress38(v);
 }
 function hexArg(v, what) {
   if (v === void 0 || v === null || v === "") return "0x";
@@ -15942,7 +15849,7 @@ init_assets();
 init_home();
 init_bundled();
 init_read();
-import { getAddress as getAddress41 } from "./vendor-viem.mjs";
+import { getAddress as getAddress40 } from "./vendor-viem.mjs";
 
 // src/abi/codehashes.ts
 var KNOWN_RUNTIME_CODEHASHES = {
@@ -15985,7 +15892,7 @@ __export(proxy_exports, {
 });
 init_read();
 init_detect();
-import { getAddress as getAddress40 } from "./vendor-viem.mjs";
+import { getAddress as getAddress39 } from "./vendor-viem.mjs";
 var EIP1967_SLOTS = {
   implementation: "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
   beacon: "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50",
@@ -15998,7 +15905,7 @@ function slotAddress(word) {
   if (h.length !== 64 || !/^0{24}/.test(h)) return void 0;
   const a = h.slice(24);
   if (/^0{40}$/.test(a)) return void 0;
-  return getAddress40(`0x${a}`);
+  return getAddress39(`0x${a}`);
 }
 var ERC1167_PREFIX = "363d3d373d3d3d363d";
 var ERC1167_SUFFIX = "5af43d82803e903d91";
@@ -16013,7 +15920,7 @@ function parseErc1167(code) {
   const rest = c.slice(20 + 2 * n);
   if (!rest.startsWith(ERC1167_SUFFIX)) return void 0;
   if (!/^60[0-9a-f]{2}/.test(rest.slice(ERC1167_SUFFIX.length)) || !rest.slice(ERC1167_SUFFIX.length + 4).startsWith(ERC1167_TAIL)) return void 0;
-  return getAddress40(`0x${addrHex.padStart(40, "0")}`);
+  return getAddress39(`0x${addrHex.padStart(40, "0")}`);
 }
 var BEACON_ABI = [{ type: "function", name: "implementation", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] }];
 async function resolveProxy(ctx, chainId, address, code) {
@@ -16044,7 +15951,7 @@ async function resolveProxy(ctx, chainId, address, code) {
     info.beacon = beaconAddr;
     info.evidence.push("EIP-1967 beacon slot is set");
     const r = await tryRead(ctx, chainId, { address: beaconAddr, abi: BEACON_ABI, functionName: "implementation" });
-    if (r.ok) info.implementation = getAddress40(r.value);
+    if (r.ok) info.implementation = getAddress39(r.value);
     else info.evidence.push(`beacon.implementation() failed: ${r.error}`);
   } else if (slotAddress(uups)) {
     info.isProxy = true;
@@ -16079,7 +15986,7 @@ async function lsp17Extensions(ctx, chainId, account, selectors) {
     if (v.length !== 40 && v.length !== 42) return;
     const addr2 = `0x${v.slice(0, 40)}`;
     if (/^0x0{40}$/.test(addr2)) return;
-    out.push({ selector, extension: getAddress40(addr2), forwardsValue: v.length === 42 && v.slice(40) === "01" });
+    out.push({ selector, extension: getAddress39(addr2), forwardsValue: v.length === 42 && v.slice(40) === "01" });
   });
   return out;
 }
@@ -16301,7 +16208,7 @@ function explorerPlan(chain, cfg, chainIdArg) {
 }
 function addrs(list, field) {
   if (!Array.isArray(list)) return [];
-  return list.map((x) => typeof x === "string" ? x : x?.[field]).filter((x) => typeof x === "string" && /^0x[0-9a-fA-F]{40}$/.test(x)).map((x) => getAddress41(x));
+  return list.map((x) => typeof x === "string" ? x : x?.[field]).filter((x) => typeof x === "string" && /^0x[0-9a-fA-F]{40}$/.test(x)).map((x) => getAddress40(x));
 }
 function parseAbiValue(v) {
   try {
@@ -16413,7 +16320,7 @@ function canonicalAbi(c) {
   return c.abiName ? bundledAbi(c.abiName) : void 0;
 }
 async function discoverAbi(ctx, chainId, address, opts = {}) {
-  return discover(ctx, chainId, getAddress41(address), opts, 0);
+  return discover(ctx, chainId, getAddress40(address), opts, 0);
 }
 async function discover(ctx, chainId, address, opts, depth) {
   const code = await getCode(ctx, chainId, address);
@@ -16819,13 +16726,13 @@ function enforceTrustPolicy(ctx, call, value, raw) {
 init_assets();
 init_errors();
 init_read();
-import { getAddress as getAddress42 } from "./vendor-viem.mjs";
+import { getAddress as getAddress41 } from "./vendor-viem.mjs";
 function file() {
   return assetJson("registry", "protocols.json");
 }
 function collect(obj, path, addresses, urls) {
   if (typeof obj === "string") {
-    if (/^0x[0-9a-fA-F]{40}$/.test(obj)) addresses.push({ role: path, address: getAddress42(obj) });
+    if (/^0x[0-9a-fA-F]{40}$/.test(obj)) addresses.push({ role: path, address: getAddress41(obj) });
     else if (/^https:\/\//.test(obj)) urls[path] = obj;
     return;
   }
@@ -17446,7 +17353,7 @@ defineVerb({
 // src/tokens/verbs.ts
 init_verbs();
 init_errors();
-import { getAddress as getAddress43 } from "./vendor-viem.mjs";
+import { getAddress as getAddress42 } from "./vendor-viem.mjs";
 init_read();
 init_codec();
 init_assets2();
@@ -17681,7 +17588,7 @@ defineVerb({
         const amounts = await readMany(ctx, chainId, ops.map((op) => ({ address: asset.address, abi: LSP7_ABI(), functionName: "authorizedAmountFor", args: [op, holder] })));
         const list = ops.map((op, i) => {
           const v = amounts[i].ok ? BigInt(amounts[i].value) : void 0;
-          return { operator: getAddress43(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
+          return { operator: getAddress42(op), allowance: v?.toString(), allowanceFormatted: v === void 0 ? void 0 : v >= 2n ** 255n ? "UNLIMITED" : formatAmount(v, asset.decimals) };
         });
         return { data: { ...base, operators: list }, text: list.length ? list.map((o) => `${o.operator}: ${o.allowanceFormatted ?? "?"} ${assetLabel(asset)}`).join("\n") : `no operators for ${holder} on ${assetLabel(asset)}` };
       }
@@ -17693,7 +17600,7 @@ defineVerb({
           return { data: { ...base, tokenId: id, operator, isOperator: ok }, text: `${operator} is ${ok ? "" : "NOT "}an operator of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}` };
         }
         const ops = await readOk(ctx, chainId, asset.address, LSP8_ABI(), "getOperatorsOf", [id]);
-        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress43(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
+        return { data: { ...base, tokenId: id, operators: ops.map((x) => getAddress42(x)) }, text: ops.length ? `operators of token ${formatLsp8TokenId(id, asset.tokenIdFormat)}: ${ops.join(", ")}` : "no operators" };
       }
       case "ERC20": {
         if (!operator) throw new UpError("BAD_ARGS", "ERC-20 allowances cannot be enumerated on-chain: pass --operator <spender>");
@@ -17707,7 +17614,7 @@ defineVerb({
         if (a["token-id"] !== void 0) {
           const id = parseUintTokenId(a["token-id"]);
           const ap = await readOk(ctx, chainId, asset.address, ERC721_ABI, "getApproved", [id]);
-          Object.assign(out, { tokenId: id.toString(), approved: getAddress43(ap) });
+          Object.assign(out, { tokenId: id.toString(), approved: getAddress42(ap) });
           lines.push(`token #${id} approved: ${ap}`);
         }
         if (operator) {
@@ -17852,14 +17759,14 @@ init_assets();
 init_errors();
 init_bundled();
 init_read();
-import { encodeFunctionData as encodeFunctionData19, getAddress as getAddress44 } from "./vendor-viem.mjs";
+import { encodeFunctionData as encodeFunctionData19, getAddress as getAddress43 } from "./vendor-viem.mjs";
 init_read();
 var abi;
 var LSP26_ABI = () => abi ??= bundledAbi("LSP26FollowerSystem");
 function lsp26Registry() {
   const p = assetJson("registry", "protocols.json").protocols?.lsp26FollowerSystem;
   if (!p?.address) throw new UpError("INTERNAL", "protocols.json has no lsp26FollowerSystem entry");
-  return { address: getAddress44(p.address), chains: p.chains, absentOn: p.absentOn };
+  return { address: getAddress43(p.address), chains: p.chains, absentOn: p.absentOn };
 }
 function chainName3(ctx, id) {
   try {
@@ -17911,7 +17818,7 @@ async function page(ctx, chainId, lsp26, addr2, kind, total, start, limit) {
   if (s >= total) return [];
   const end = s + BigInt(limit) > total ? total : s + BigInt(limit);
   const list = await read(ctx, chainId, { address: lsp26, abi: LSP26_ABI(), functionName: kind === "followers" ? "getFollowersByIndex" : "getFollowsByIndex", args: [addr2, s, end] });
-  return list.map((x) => getAddress44(x));
+  return list.map((x) => getAddress43(x));
 }
 function encodeFollow(fn, arg) {
   return encodeFunctionData19({ abi: LSP26_ABI(), functionName: fn, args: [arg] });
@@ -18083,7 +17990,7 @@ __export(qr_exports, {
 });
 init_png();
 import QRCode from "./vendor-qrcode.mjs";
-import { getAddress as getAddress45, isAddress as isAddress18 } from "./vendor-viem.mjs";
+import { getAddress as getAddress44, isAddress as isAddress18 } from "./vendor-viem.mjs";
 function qrMatrix(text, errorCorrectionLevel = "M") {
   if (!text) throw new Error("QR text is empty");
   const q3 = QRCode.create(text, { errorCorrectionLevel });
@@ -18146,7 +18053,7 @@ function parseQrText(text, size4, opts = {}) {
 }
 function checksummed(a, what) {
   if (!isAddress18(a, { strict: false })) throw new Error(`invalid ${what} address: ${a}`);
-  return getAddress45(a);
+  return getAddress44(a);
 }
 function nonNegative(v, what) {
   if (v < 0n) throw new Error(`${what} must not be negative`);
@@ -18715,7 +18622,7 @@ defineVerb({
 init_verbs();
 init_home();
 init_profile_record();
-import { getAddress as getAddress46, isAddress as isAddress19 } from "./vendor-viem.mjs";
+import { getAddress as getAddress45, isAddress as isAddress19 } from "./vendor-viem.mjs";
 import { readdir as readdir2 } from "node:fs/promises";
 
 // src/core/safe-text.ts
@@ -18763,7 +18670,7 @@ function controllerText(cfg) {
     perChain2 = chainControllerList(cfg).map((c) => ({ chainId: c.chainId, address: c.address, backend: c.backend }));
   } catch {
   }
-  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress46(cfg.controller.address), backend: cfg.controller.backend } : null;
+  const def = cfg.controller?.address && isAddress19(cfg.controller.address, { strict: false }) ? { address: getAddress45(cfg.controller.address), backend: cfg.controller.backend } : null;
   return { default: def, perChain: perChain2 };
 }
 defineVerb({
@@ -18781,9 +18688,9 @@ defineVerb({
     const states = await collectProfiles(ctx, cfg, warnings, { damaged: "warn" });
     const names = (await readdir2(paths.profiles(ctx.home)).catch(() => [])).filter((n) => /^0x[0-9a-fA-F]{40}\.json$/.test(n));
     const identities = /* @__PURE__ */ new Map();
-    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress46(n.slice(0, 42)));
-    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress46(cfg.defaultProfile));
-    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress46(cfg.defaultProfile) : null;
+    for (const n of names) identities.set(n.slice(0, 42).toLowerCase(), getAddress45(n.slice(0, 42)));
+    if (cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false })) identities.set(cfg.defaultProfile.toLowerCase(), getAddress45(cfg.defaultProfile));
+    const defaultProfile = cfg.defaultProfile && isAddress19(cfg.defaultProfile, { strict: false }) ? getAddress45(cfg.defaultProfile) : null;
     const aliasOf = (a) => Object.entries(cfg.aliases ?? {}).find(([, v]) => typeof v === "string" && same(v, a))?.[0];
     const ordered = [...identities.values()].sort((a, b) => defaultProfile && same(a, defaultProfile) ? -1 : defaultProfile && same(b, defaultProfile) ? 1 : a.localeCompare(b));
     const profiles = [];

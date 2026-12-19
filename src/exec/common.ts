@@ -18,6 +18,7 @@ import {
 import { assetJson } from "../core/assets.ts";
 import type { Decision, VerbContext } from "../core/types.ts";
 import { humanRequired } from "../core/context.ts";
+import { notBroadcast } from "../chain/tx.ts";
 import { UpError } from "../core/errors.ts";
 import { KM_ABI, UP_ABI } from "../lsp/abis.ts";
 import { classifyDataKey } from "../lsp/schemas.ts";
@@ -287,6 +288,15 @@ export function confirmationBlock(
 export function controllerValueContext(ctx: VerbContext, entryValue: bigint): VerbContext {
   if (entryValue === 0n) return ctx;
   return humanRequired(ctx, "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance (drop it so the profile pays from its own balance)");
+}
+
+/**
+ * Gives back what an allowed action counted toward the day (Decision.release) when it failed before anything reached
+ * the network, then rethrows. `sent` says whether the error may come after the broadcast (then nothing is given back).
+ */
+export async function releaseUnsent(d: Decision | undefined, e: unknown, sent = (x: unknown) => !(x && typeof x === "object" && notBroadcast.has(x))): Promise<never> {
+  if (!sent(e)) await d?.release?.().catch(() => {});
+  throw e;
 }
 
 /** The relay window of a confirmation's lsp25 block: "unlimited" (until "unlimited" or 0), else until − from in seconds (approval.ts relayWindow refuses a negative one). */

@@ -1,6 +1,6 @@
 // Universal Profile skill — authorization-link verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 38406afb4a58 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint c8c30830301e (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s11, $s14, $s17, $s18, $s19, $s22, $s23, $s24, $s25, $s28, $s29, $s30, $s31, $s36, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -15,7 +15,7 @@ const { qrMatrix, qrPng } = $s19;
 const { writeMedia } = $s18;
 const { blockiePng } = $s17;
 const { describeAllowedCall: describeAllowedCall2 } = $s22;
-const { decodePermissions: decodePermissions2, explainPermissions } = $s28;
+const { decodePermissions: decodePermissions2, explainPermissions, TOKEN_INTERFACE_IDS: TOKEN_INTERFACE_IDS2 } = $s28;
 const { ADMIN_PERMISSIONS } = $s25;
 const { readControllerPermissions, resolveKeyManager } = $s29;
 const { hasCode } = $s30;
@@ -392,6 +392,25 @@ function humanAsks(req) {
   return asks;
 }
 var NOT_GRANTED = [...LINK_REFUSED_PERMISSIONS];
+function levelLink(a) {
+  const level = a.level;
+  if (level === void 0) return { capabilities: a.for, allowTargets: a["allow-targets"] };
+  const extra = (a.for?.length ?? 0) + (a["pay-to"]?.length ?? 0) + (a["allow-targets"]?.length ?? 0) + (a["allowed-keys"]?.length ?? 0) + (a.elevated?.length ?? 0);
+  if (level === "budget" || level === "own-account") {
+    throw new UpError2("BAD_ARGS", `level ${level} needs no permission on the human's profile`, {
+      hint: level === "budget" ? "Budget: the agent acts from its own profile; the human funds it, or gives it an LSP7 allowance from their wallet (authorizeOperator). Then: up policy preset budget" : "Own account: the agent's own profile (up profile create); nothing is asked on the human's profile"
+    });
+  }
+  if ((level === "look" || level === "social") && extra) throw new UpError2("BAD_ARGS", `level ${level} is a fixed preset: leave out --for, --pay-to, --allow-targets, --allowed-keys and --elevated (or use --level ask-me)`);
+  if (level === "look") return { capabilities: [], allowTargets: [...TOKEN_INTERFACE_IDS2.lsp7, ...TOKEN_INTERFACE_IDS2.lsp8].map((standard) => ({ callTypes: ["STATICCALL"], address: "*", standard, selector: "*" })) };
+  if (level === "social") return { capabilities: ["social", "profile"], allowTargets: [] };
+  if (level !== "ask-me") throw new UpError2("BAD_ARGS", `unknown level "${level}" (look, social, ask-me, budget, own-account)`);
+  const caps = a.for ?? [];
+  if (caps.includes("tokens") || caps.includes("nfts") || (a.elevated ?? []).some((e) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
+    throw new UpError2("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
+  }
+  return { capabilities: caps, allowTargets: a["allow-targets"] };
+}
 async function runAuthorizeLink(ctx, a) {
   const cfg = await ctx.config();
   const chainId = a.chain !== void 0 ? ctx.chainId(a.chain) : authorizeDefaultChainId2();
@@ -421,12 +440,13 @@ async function runAuthorizeLink(ctx, a) {
   if (a["allow-targets"] !== void 0 && !Array.isArray(a["allow-targets"])) throw new UpError2("BAD_ARGS", "--allow-targets must be a JSON array");
   const baseUrl = authorizeBaseUrl();
   if (baseUrl !== AUTHORIZE_WEBSITE2) warnings.push(`the link points to a local copy of the website (${baseUrl}, from UP_AUTHORIZE_URL): for testing only; give the human links to ${AUTHORIZE_WEBSITE2} only`);
+  const lv = levelLink(a);
   const req = buildAuthorizeRequest({
     controller: key.address,
     chainId,
-    capabilities: a.for,
+    capabilities: lv.capabilities,
     payTo: a["pay-to"],
-    allowTargets: a["allow-targets"],
+    allowTargets: lv.allowTargets,
     allowedKeys: a["allowed-keys"],
     elevated: a.elevated,
     relay: a.relay,
@@ -602,6 +622,7 @@ async function runCheckGrant(ctx, a) {
   };
 }
 export {
+  levelLink,
   runAuthorizeLink,
   runCheckGrant
 };

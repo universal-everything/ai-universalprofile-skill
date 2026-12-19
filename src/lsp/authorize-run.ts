@@ -9,7 +9,7 @@ import { qrMatrix, qrPng } from "../display/qr.ts";
 import { writeMedia } from "../display/media.ts";
 import { blockiePng } from "../display/blockies.ts";
 import { describeAllowedCall, type AllowedCall } from "./allowed.ts";
-import { decodePermissions, explainPermissions } from "./permissions.ts";
+import { decodePermissions, explainPermissions, TOKEN_INTERFACE_IDS } from "./permissions.ts";
 import { ADMIN_PERMISSIONS } from "./constants.ts";
 import { readControllerPermissions, resolveKeyManager } from "./profile.ts";
 import { hasCode } from "./read.ts";
@@ -53,6 +53,32 @@ function humanAsks(req: AuthorizeRequest): string[] {
 const NOT_GRANTED = [...LINK_REFUSED_PERMISSIONS];
 
 /** permissions authorize-link */
+/**
+ * --level (plan WP2 "Levels", NEW-1): the on-chain preset of an autonomy level for the human's own profile. Look asks
+ * for STATICCALL on token contracts only (no SIGN); Social for the follower registry and the profile picture data key;
+ * Ask me only for what is ticked (--allow-targets, --allowed-keys, --for without tokens/nfts: no token-wide CALL).
+ * Budget and Own account ask for nothing on the human's profile.
+ */
+export function levelLink(a: Record<string, any>): { capabilities?: string[]; allowTargets?: any[] } {
+  const level = a.level as string | undefined;
+  if (level === undefined) return { capabilities: a.for, allowTargets: a["allow-targets"] };
+  const extra = (a.for?.length ?? 0) + (a["pay-to"]?.length ?? 0) + (a["allow-targets"]?.length ?? 0) + (a["allowed-keys"]?.length ?? 0) + (a.elevated?.length ?? 0);
+  if (level === "budget" || level === "own-account") {
+    throw new UpError("BAD_ARGS", `level ${level} needs no permission on the human's profile`, {
+      hint: level === "budget" ? "Budget: the agent acts from its own profile; the human funds it, or gives it an LSP7 allowance from their wallet (authorizeOperator). Then: up policy preset budget" : "Own account: the agent's own profile (up profile create); nothing is asked on the human's profile",
+    });
+  }
+  if ((level === "look" || level === "social") && extra) throw new UpError("BAD_ARGS", `level ${level} is a fixed preset: leave out --for, --pay-to, --allow-targets, --allowed-keys and --elevated (or use --level ask-me)`);
+  if (level === "look") return { capabilities: [], allowTargets: [...TOKEN_INTERFACE_IDS.lsp7, ...TOKEN_INTERFACE_IDS.lsp8].map((standard) => ({ callTypes: ["STATICCALL"], address: "*", standard, selector: "*" })) };
+  if (level === "social") return { capabilities: ["social", "profile"], allowTargets: [] };
+  if (level !== "ask-me") throw new UpError("BAD_ARGS", `unknown level "${level}" (look, social, ask-me, budget, own-account)`);
+  const caps: string[] = a.for ?? [];
+  if (caps.includes("tokens") || caps.includes("nfts") || (a.elevated ?? []).some((e: string) => /SUPER_(CALL|TRANSFERVALUE)/i.test(e))) {
+    throw new UpError("BAD_ARGS", "level ask-me asks only for the contracts and data keys the human ticks: no token-wide CALL (--for tokens/nfts) and no SUPER_CALL/SUPER_TRANSFERVALUE", { hint: "list the exact contracts with --allow-targets" });
+  }
+  return { capabilities: caps, allowTargets: a["allow-targets"] };
+}
+
 export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>): Promise<VerbResult> {
   const cfg = await ctx.config();
   const chainId = a.chain !== undefined ? ctx.chainId(a.chain) : authorizeDefaultChainId();
@@ -83,12 +109,13 @@ export async function runAuthorizeLink(ctx: VerbContext, a: Record<string, any>)
   const baseUrl = authorizeBaseUrl();
   if (baseUrl !== AUTHORIZE_WEBSITE) warnings.push(`the link points to a local copy of the website (${baseUrl}, from UP_AUTHORIZE_URL): for testing only; give the human links to ${AUTHORIZE_WEBSITE} only`);
 
+  const lv = levelLink(a);
   const req = buildAuthorizeRequest({
     controller: key.address,
     chainId,
-    capabilities: a.for,
+    capabilities: lv.capabilities,
     payTo: a["pay-to"],
-    allowTargets: a["allow-targets"],
+    allowTargets: lv.allowTargets,
     allowedKeys: a["allowed-keys"],
     elevated: a.elevated,
     relay: a.relay,

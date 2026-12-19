@@ -55,12 +55,17 @@ describe("J2: join an existing profile", () => {
     expect(r.data.chains[0].otherControllers.map((c: any) => c.address)).toContain(human.address);
     expect(r.text).toMatch(/NOT AUTHORISED/);
     expect(r.text).toContain(agent.address);
-    expect(r.data.recommendation.preset).toBe("agent-operator");
+    // NEW-1: the default recommendation for a human's profile is the Ask me level (only what is ticked; no token-wide CALL)
+    expect(r.data.recommendation.preset).toBe("level ask-me");
+    expect(r.data.recommendation.allowedCalls.entries.every((c: any) => c.address.toLowerCase() === recA.toLowerCase())).toBe(true);
+    expect(r.data.recommendation.permissions.names).not.toContain("SIGN");
     expect((await actx.config()).defaultProfile).toBe(profile);
   });
 
   it("the human grants the recommended set (controller add from the human's side); join now reports AUTHORISED", async () => {
-    const rec = (await run(actx, "permissions recommend", { "allow-targets": [{ address: recA }] })).data;
+    // agent-operator stays available by name (with its worst case); this suite needs its SIGN and SETDATA
+    const rec = (await run(actx, "permissions recommend", { preset: "agent-operator", "allow-targets": [{ address: recA }] })).data;
+    expect(rec.notes.join(" ")).toMatch(/can move every token and NFT/);
     const g = await run(hctx, "controller add", { profile, address: agent.address, bits: rec.permissions.hex, "allowed-calls": rec.allowedCalls.entries });
     expect(g.data.verified.ok).toBe(true);
     const r = await run(actx, "profile join", { address: profile, alias: "boss" });

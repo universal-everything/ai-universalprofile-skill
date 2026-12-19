@@ -6,7 +6,7 @@ import { UpError } from "../../../src/core/errors.ts";
 import type { RpcManager } from "../../../src/core/types.ts";
 import { chainLabel, describeChainStatus, formatAmount, formatProfileStatus, nextStepsFor, onChain, readChainStatus, withChainContext, type ChainProfileStatus } from "../../../src/lsp/multichain.ts";
 import { writeProfileRecord } from "../../../src/core/profile-record.ts";
-import { typedDataChainId } from "../../../src/lsp/verbs-sign.ts";
+import { typedDataChainId } from "../../../src/lsp/sign-run.ts";
 import { fakeCtx, fakeRpc, tmpHome } from "../abi/support/fake.ts";
 
 const P = getAddress("0x1111111111111111111111111111111111111111");

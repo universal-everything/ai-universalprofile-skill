@@ -543,7 +543,8 @@ defineVerb({
 // ---------------------------------------------------------------------------
 
 export const RECOMMEND_PARAMS = [
-  { name: "preset", type: "string" as const, description: "Preset to recommend (default agent-operator).", enum: ["agent-operator", "agent-reader", "agent-owner", "human-admin"] },
+  { name: "level", type: "string" as const, description: "Autonomy level preset (default ask-me: only what you tick, no token-wide CALL).", enum: ["look", "social", "ask-me", "budget", "own-account"] },
+  { name: "preset", type: "string" as const, description: "A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile).", enum: ["agent-operator", "agent-reader", "agent-owner", "human-admin"] },
   { name: "allowed-calls", type: "json" as const, description: 'Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}].' },
   { name: "allow-targets", type: "json" as const, description: 'Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}].' },
   { name: "allowed-keys", type: "string[]" as const, description: "Data keys the agent may write (names like LSP3Profile or hex keys/prefixes)." },
@@ -561,7 +562,14 @@ export function recommendationOptions(a: Record<string, any>): RecommendationOpt
   }
   if (a["allowed-calls"] !== undefined && !Array.isArray(a["allowed-calls"])) throw new UpError("BAD_ARGS", "--allowed-calls must be a JSON array");
   if (a["allow-targets"] !== undefined && !Array.isArray(a["allow-targets"])) throw new UpError("BAD_ARGS", "--allow-targets must be a JSON array");
-  return { preset: a.preset ?? "agent-operator", allowedCalls: a["allowed-calls"], allowTargets: a["allow-targets"], allowedDataKeys: allowedKeys, with4337: a["with-4337"] === true };
+  if (a.preset !== undefined && a.level !== undefined) throw new UpError("BAD_ARGS", "pass --level or --preset, not both");
+  return { ...(a.preset !== undefined ? { preset: a.preset } : { level: a.level ?? "ask-me" }), allowedCalls: a["allowed-calls"], allowTargets: a["allow-targets"], allowedDataKeys: allowedKeys, with4337: a["with-4337"] === true };
+}
+
+/** recommendationOptions with the level's on-chain preset (lazy chunk lib/autonomy.mjs). */
+export async function levelOptions(a: Record<string, any>): Promise<RecommendationOptions> {
+  const o = recommendationOptions(a);
+  return o.level === undefined ? o : { ...o, levelPreset: (await import("../verbs/autonomy-run.ts")).levelPreset(o.level, o) };
 }
 
 interface ChainJoinStatus {
@@ -632,7 +640,7 @@ defineVerb({
     const me = await defaultControllerAddress(ctx);
     const chainIds: number[] = a.chains?.length ? (a.chains as string[]).map((c) => ctx.registry.chain(c).chainId) : a.chain ? [ctx.chainId(a.chain)] : cfg.chains?.length ? cfg.chains : cfg.defaultChain ? [cfg.defaultChain] : [];
     if (!chainIds.length) throw new UpError("BAD_ARGS", "no chain selected", { hint: "pass --chains 42,8453 or set: up config set chains 42" });
-    const opts = recommendationOptions(a);
+    const opts = await levelOptions(a);
     const rec = recommend(me, profile, opts);
     // after an authorization link (permissions authorize-link) the human approved exactly that request:
     // compare with it on its network instead of the general recommendation (unless options were given)
@@ -692,7 +700,7 @@ defineVerb({
 defineVerb({
   name: "permissions recommend",
   group: "permissions",
-  summary: "Recommended permission set for this agent's controller (agent-operator by default) as plain text + JSON, without joining a profile.",
+  summary: "Recommended permission set for this agent's controller (by autonomy level, default ask-me) as plain text + JSON, without joining a profile.",
   risk: "local",
   params: [{ name: "controller", type: "string", description: "Controller address (default: this agent's)." }, ...RECOMMEND_PARAMS],
   async run(ctx, a) {
@@ -703,7 +711,7 @@ defineVerb({
     try {
       profile = await ctx.profile(a.profile, chainId);
     } catch {}
-    const rec = recommend(me, profile, recommendationOptions(a));
+    const rec = recommend(me, profile, await levelOptions(a));
     // keys are per chain: say which chains need a different address authorised
     const cfg = await ctx.config();
     const others = a.controller ? [] : chainControllerList(cfg).filter((k) => k.address !== me).map((k) => `on ${onChain(chainLabel(ctx, k.chainId))} it uses ${k.address}`);

@@ -25,7 +25,7 @@ import { ensureRelayChannel, profileIdentityFor, relayChannelState, restoredWith
 import { clientFor, getCapabilities, listRelayers, selectRelayer } from "../relayer/registry.ts";
 import { quotaPositive, type QuotaResult, RelayerClient } from "../relayer/client.ts";
 import type { ExecOutcome, ExecRequest, ExecTransport } from "./transport.ts";
-import { confirmationBlock, consentForRequest, decodeReceiptEvents, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
+import { confirmationBlock, consentForRequest, decodeReceiptEvents, releaseUnsent, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
 
 const POLL_MS = () => Number(process.env.UP_POLL_MS ?? 2000);
 const TIMEOUT_MS = () => Number(process.env.UP_RECEIPT_TIMEOUT_MS ?? 180_000);
@@ -146,37 +146,42 @@ export const relayTransport: ExecTransport = {
       },
     });
 
-    await consentForRequest(ctx, req, confirmation);
+    const decision = await consentForRequest(ctx, req, confirmation);
     if (ctx.flags.dryRun) return { path: "relay", chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, status: "dry-run", confirmation, warnings };
     if (nonce === undefined || channel === undefined) throw new UpError("INTERNAL", "relay nonce missing outside a dry run");
 
-    // Quota (LSP15 login message) only after approval; nothing is signed for the call yet.
-    if (!opts.skipQuota) {
-      const quota: QuotaResult = await client.quota(signer, { chainId, profile: req.profile, caps });
-      if (quota.available && !quotaPositive(quota)) {
-        throw new UpError("RELAYER_ERROR", `relayer ${relayer.name} reports no quota left on chain ${chainId} (${quota.quota} ${quota.unit ?? ""})`, { hint: "nothing was signed or sent: wait for the reset or execute directly with a funded controller (--via km)", details: { code: "quota_exhausted", fallback: "km", quota } });
+    // nothing reaches the relayer before /execute: a failure up to there gives the day's counts back
+    let entryCalldata: Hex, signature: Hex, pending: PendingRelay;
+    try {
+      // Quota (LSP15 login message) only after approval; nothing is signed for the call yet.
+      if (!opts.skipQuota) {
+        const quota: QuotaResult = await client.quota(signer, { chainId, profile: req.profile, caps });
+        if (quota.available && !quotaPositive(quota)) {
+          throw new UpError("RELAYER_ERROR", `relayer ${relayer.name} reports no quota left on chain ${chainId} (${quota.quota} ${quota.unit ?? ""})`, { hint: "nothing was signed or sent: wait for the reset or execute directly with a funded controller (--via km)", details: { code: "quota_exhausted", fallback: "km", quota } });
+        }
+        if (!quota.available) warnings.push(quota.reason ?? "relayer quota unknown");
+        (confirmation as any).quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
       }
-      if (!quota.available) warnings.push(quota.reason ?? "relayer quota unknown");
-      (confirmation as any).quotaResult = { available: quota.available, quota: quota.quota, unit: quota.unit, scope: quota.scope, reason: quota.reason };
-    }
 
-    // Binding: the digest commits to chainId + keyManager; make sure both are those of the selected chain.
-    await assertRpcChainId(ctx, chainId);
-    const msg = { keyManager, chainId, nonce, validityTimestamps, value: 0n, payload };
-    const signature = await signLsp25(signer, msg);
-    const recovered = await recoverLsp25Signer(msg, signature);
-    if (getAddress(recovered) !== getAddress(signer.address)) throw new UpError("INTERNAL", "LSP25 signature does not recover to the controller", { hint: "signer backend problem; run up doctor" });
-    const entryCalldata = encodeExecuteRelayCall(signature, nonce, validityTimestamps, payload);
-    await simulate(ctx, { chainId, from: zeroAddress, to: keyManager, data: entryCalldata });
-    const kmNow = await requireKeyManager(ctx, chainId, req.profile);
-    if (getAddress(kmNow) !== getAddress(keyManager) || msg.chainId !== req.chainId) {
-      throw new UpError("RELAYER_ERROR", "chain binding check failed: the signed chainId/Key Manager no longer match the selected chain", { details: { signedKeyManager: keyManager, currentKeyManager: kmNow, signedChainId: msg.chainId } });
-    }
+      // Binding: the digest commits to chainId + keyManager; make sure both are those of the selected chain.
+      await assertRpcChainId(ctx, chainId);
+      const msg = { keyManager, chainId, nonce, validityTimestamps, value: 0n, payload };
+      signature = await signLsp25(signer, msg);
+      const recovered = await recoverLsp25Signer(msg, signature);
+      if (getAddress(recovered) !== getAddress(signer.address)) throw new UpError("INTERNAL", "LSP25 signature does not recover to the controller", { hint: "signer backend problem; run up doctor" });
+      entryCalldata = encodeExecuteRelayCall(signature, nonce, validityTimestamps, payload);
+      await simulate(ctx, { chainId, from: zeroAddress, to: keyManager, data: entryCalldata });
+      const kmNow = await requireKeyManager(ctx, chainId, req.profile);
+      if (getAddress(kmNow) !== getAddress(keyManager) || msg.chainId !== req.chainId) {
+        throw new UpError("RELAYER_ERROR", "chain binding check failed: the signed chainId/Key Manager no longer match the selected chain", { details: { signedKeyManager: keyManager, currentKeyManager: kmNow, signedChainId: msg.chainId } });
+      }
 
-    // From here on the signed call exists and may land on chain at any time within its validity window.
-    const pending: PendingRelay = { ctx, chainId, keyManager, signer: signer.address, nonce, channel, validityTimestamps, payload, relayer: relayer.name, fromBlock: start.number > 5n ? start.number - 5n : 0n };
+      // From here on the signed call exists and may land on chain at any time within its validity window.
+      pending = { ctx, chainId, keyManager, signer: signer.address, nonce, channel, validityTimestamps, payload, relayer: relayer.name, fromBlock: start.number > 5n ? start.number - 5n : 0n };
+    } catch (e) {
+      return releaseUnsent(decision, e, () => false);
+    }
     const base = { path: "relay" as const, chainId, profile: req.profile, keyManager, gasPayer: `relayer ${relayer.name}`, entryCalldata, warnings };
-
     let res: Awaited<ReturnType<RelayerClient["execute"]>>;
     try {
       res = await client.execute({ address: req.profile, chainId, transaction: { abi: payload, signature, nonce, validityTimestamps } });

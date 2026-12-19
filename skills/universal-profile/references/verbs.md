@@ -399,7 +399,8 @@ Resolves the Key Manager on each chain, lists who controls the profile, checks t
 | `--chains` | string[] |  | Chains to check (default: configured chains, else the default chain). |
 | `--alias` | string |  | Optional alias for the profile. |
 | `--set-default` | boolean |  | Make it the default profile. Default: `true`. |
-| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | Preset to recommend (default agent-operator). |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (default ask-me: only what you tick, no token-wide CALL). |
+| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile). |
 | `--allowed-calls` | json |  | Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}]. |
 | `--allow-targets` | json |  | Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}]. |
 | `--allowed-keys` | string[] |  | Data keys the agent may write (names like LSP3Profile or hex keys/prefixes). |
@@ -1453,6 +1454,7 @@ Local and offline: reads only the agent's public controller address from config 
 
 | option | type | required | description |
 | --- | --- | --- | --- |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (look, social, ask-me). |
 | `--for` | string[] |  | What the agent may do: tokens, nfts, social, profile, pay, sign (comma separated). |
 | `--pay-to` | string[] |  | Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts). |
 | `--allow-targets` | json |  | Extra AllowedCalls entries: [{"address":"0x…","callTypes":["CALL"],"selector":"0x…","standard":"*"}] (VALUE, CALL, STATICCALL). |
@@ -1533,7 +1535,7 @@ List the permission presets (agent-owner, agent-operator, agent-reader, human-ad
 
 ### permissions recommend
 
-Recommended permission set for this agent's controller (agent-operator by default) as plain text + JSON, without joining a profile.
+Recommended permission set for this agent's controller (by autonomy level, default ask-me) as plain text + JSON, without joining a profile.
 
 - CLI: `up permissions recommend [options]`
 - MCP tool: `up_permissions_recommend` · risk: **local**
@@ -1541,7 +1543,8 @@ Recommended permission set for this agent's controller (agent-operator by defaul
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--controller` | string |  | Controller address (default: this agent's). |
-| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | Preset to recommend (default agent-operator). |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (default ask-me: only what you tick, no token-wide CALL). |
+| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile). |
 | `--allowed-calls` | json |  | Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}]. |
 | `--allow-targets` | json |  | Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}]. |
 | `--allowed-keys` | string[] |  | Data keys the agent may write (names like LSP3Profile or hex keys/prefixes). |

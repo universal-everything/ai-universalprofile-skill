@@ -145,6 +145,7 @@ const LAZY = [
   { entry: "src/x402/run.ts", file: "x402.mjs", what: "x402 payments" },
   { entry: "src/core/approval.ts", file: "approval.mjs", what: "approval codes" },
   { entry: "src/verbs/autonomy-run.ts", file: "autonomy.mjs", what: "policy v2, autonomy levels and presets" },
+  { entry: "src/lsp/sign-run.ts", file: "sign.mjs", what: "message and typed-data signing" },
 ];
 const srcDir = join(root, "src") + sep;
 const defines = { __UP_VERSION__: JSON.stringify(pkg.version), __UP_SOURCE__: JSON.stringify(STAMP) };

@@ -8,7 +8,7 @@ import type { Signer, VerbContext } from "../core/types.ts";
 import { sendTx, simulate } from "../chain/tx.ts";
 import { requireKeyManager } from "../lsp/profile.ts";
 import type { ExecOutcome, ExecRequest, ExecTransport } from "./transport.ts";
-import { controllerValueContext, confirmationBlock, consentForRequest, decodeReceiptEvents, totalValue, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
+import { controllerValueContext, confirmationBlock, consentForRequest, releaseUnsent, decodeReceiptEvents, totalValue, upPayload, validateRequest, type ExecOptionsExt, type ExecRequestExt } from "./common.ts";
 
 export function buildLsp0Entry(req: ExecRequest, fundFromController: boolean): { data: Hex; value: bigint; function: string } {
   const data = upPayload(req);
@@ -35,8 +35,8 @@ export const lsp0Transport: ExecTransport = {
       warnings,
     });
     await simulate(ctx, { chainId: req.chainId, from: signer.address, to: req.profile, data: entry.data, value: entry.value });
-    await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
-    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value });
+    const decision = await consentForRequest(controllerValueContext(ctx, entry.value), req, confirmation);
+    const tx = await sendTx(ctx, signer, { chainId: req.chainId, to: req.profile, data: entry.data, value: entry.value }).catch((e) => releaseUnsent(decision, e));
     if (tx.status === "dry-run") return { path: "lsp0", chainId: req.chainId, profile: req.profile, keyManager, gasPayer: `controller EOA ${signer.address}`, status: "dry-run", entryCalldata: entry.data, confirmation, warnings };
     const events = tx.receipt ? decodeReceiptEvents(tx.receipt) : [];
     return {

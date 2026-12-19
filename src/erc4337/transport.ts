@@ -14,6 +14,7 @@ import type { Signer, VerbContext, Decision } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
 import { DEFAULT_USEROP_FEE_CEILING } from "../core/policy.ts";
 import { hintForRevert } from "../chain/tx.ts";
+import { releaseUnsent } from "../exec/common.ts";
 import { registerTransport, type ExecOptions, type ExecOutcome, type ExecRequest, type ExecTransport } from "../exec/transport.ts";
 import { ENTRYPOINT_V06, entryPoint06Abi } from "./constants.ts";
 import { BundlerClient, redactUrl, validateBundlerUrl } from "./bundler.ts";
@@ -198,15 +199,16 @@ export const userOpTransport: ExecTransport = {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
 
-    await consentForUserOp(ctx, req, decoded, summary, (req as { verb?: string }).verb ?? "exec userop", bundlerOverride, feeCeiling);
+    const decision = await consentForUserOp(ctx, req, decoded, summary, (req as { verb?: string }).verb ?? "exec userop", bundlerOverride, feeCeiling);
 
     const base = { path: "userop" as const, chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     // Dry-run: never sign. The output carries the unsigned op only (it cannot pass validation).
     if (ctx.flags.dryRun) return { ...base, status: "dry-run" };
 
     // Consent passed: sign exactly once, re-validate with the real signature, submit.
-    const signed = await signPreparedUserOp(ctx, signer, prep);
-    await validatePrepared(ctx, signed);
+    // nothing reaches the bundler or the chain before the submission: a failure up to there gives the day's counts back
+    const signed = await signPreparedUserOp(ctx, signer, prep).catch((e) => releaseUnsent(decision, e, () => false));
+    await validatePrepared(ctx, signed).catch((e) => releaseUnsent(decision, e, () => false));
     const entryCalldata = bundler ? undefined : encodeFunctionData({ abi: entryPoint06Abi, functionName: "handleOps", args: [[signed.op], signer.address] });
     const result: UserOpResult = bundler ? await submitToBundler(ctx, bundler, signed) : await selfBundle(ctx, signer, signed);
     const outcome: ExecOutcome = {

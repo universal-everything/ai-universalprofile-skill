@@ -7,7 +7,7 @@ import { encodeFunctionData, getAddress, type Address, type Hex } from "viem";
 import { UpError } from "../core/errors.ts";
 import { UP_ABI } from "./abis.ts";
 import { ADMIN_PERMISSIONS, DATA_KEYS, PERMISSIONS, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey, uint128Hex } from "./constants.ts";
-import { decodePermissions, explainPermissions, getPreset, grantWarnings, toBytes32, type PresetName } from "./permissions.ts";
+import { decodePermissions, explainPermissions, getPreset, grantWarnings, toBytes32, type Preset, type PresetName } from "./permissions.ts";
 import { describeAllowedCall, encodeAllowedCalls, encodeAllowedDataKeys, normaliseAllowedCall, validateAllowedCall, type AllowedCall, type AllowedCallInput } from "./allowed.ts";
 import type { ControllerInfo } from "./profile.ts";
 
@@ -181,6 +181,9 @@ export const LOCK_REASON = "this removes the LAST controller that can change per
 
 export interface RecommendationOptions {
   preset?: PresetName | string;
+  /** Autonomy level (plan WP2 "Levels", NEW-1); its preset (autonomy-run.ts levelPreset) is passed as `levelPreset`. */
+  level?: string;
+  levelPreset?: Omit<Preset, "name"> & { name: string };
   /** explicit AllowedCalls (replaces the preset default) */
   allowedCalls?: (AllowedCall | AllowedCallInput)[];
   /** extra AllowedCalls appended to the preset default */
@@ -204,7 +207,7 @@ export interface Recommendation {
 }
 
 export function recommend(controller: Address, profile: Address | undefined, opts: RecommendationOptions = {}): Recommendation {
-  const preset = getPreset(opts.preset ?? "agent-operator");
+  const preset = opts.levelPreset ?? getPreset(opts.preset ?? "agent-operator");
   let perms = preset.permissions | (opts.extraPermissions ?? 0n);
   if (opts.with4337) perms |= PERMISSIONS._4337_PERMISSION;
   const entries = (opts.allowedCalls ?? [...(preset.allowedCalls ?? []), ...(opts.allowTargets ?? []).map((t) => ({ callTypes: t.callTypes ?? ["CALL", "VALUE"], address: t.address, selector: t.selector }))]).map((e) => normaliseAllowedCall(e));
