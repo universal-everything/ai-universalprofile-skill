@@ -25,6 +25,17 @@ describe("doctor host-guard", () => {
     expect(seen.detail).toMatch(/deny rule names the state folder/);
     for (const c of [none, seen]) expect(`${c.detail} ${c.remedy ?? ""}`).not.toMatch(/\bsafe\b/i);
   });
+
+  it("on Windows a rule matches with either path separator and in any letter case", () => {
+    const user = mkdtempSync(join(tmpdir(), "up-guard-win-"));
+    const cwd = mkdtempSync(join(tmpdir(), "up-guard-wcwd-"));
+    mkdirSync(join(user, ".claude"));
+    writeFileSync(join(user, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: ["Read(~\\.Universal-Profile\\**)"] } }));
+    const home = join(user, ".universal-profile");
+    expect(hostGuardCheck(home, cwd, user, "win32").detail).toMatch(/deny rule names the state folder/);
+    // elsewhere paths are compared as written
+    expect(hostGuardCheck(home, cwd, user, "linux").detail).toMatch(/^not checked/);
+  });
 });
 
 describe("doctor key-binding", () => {

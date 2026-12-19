@@ -44,14 +44,17 @@ const read = (f: string): any => {
  * state folder (or its keys/backups). Anything else: "not checked". Never "safe": a deny rule keeps one host's tools
  * away from the folder; it does not stop a program the agent starts some other way.
  */
-export function hostGuardCheck(home: string, cwd = process.cwd(), user = homedir()): DoctorCheck {
+export function hostGuardCheck(home: string, cwd = process.cwd(), user = homedir(), platform = process.platform): DoctorCheck {
   const files = [join(user, ".claude", "settings.json"), join(cwd, ".claude", "settings.json"), join(cwd, ".claude", "settings.local.json")];
-  const folder = resolve(home);
-  const tilde = folder.startsWith(user) ? `~${folder.slice(user.length)}` : folder;
+  // rules are written with "/" (also on Windows, where C:\x may also appear as /c/x); Windows paths ignore case
+  const norm = (s: string) => (platform === "win32" ? s.replace(/\\/g, "/").toLowerCase() : s);
+  const folder = norm(resolve(home));
+  const u = norm(user);
+  const forms = [folder, folder.startsWith(u) ? `~${folder.slice(u.length)}` : folder, folder.replace(/^([a-z]):\//, "/$1/")];
   for (const f of files) {
     const deny = read(f)?.permissions?.deny;
     if (!Array.isArray(deny)) continue;
-    const hit = deny.find((r: unknown) => typeof r === "string" && (r.includes(folder) || r.includes(tilde)));
+    const hit = deny.find((r: unknown) => typeof r === "string" && forms.some((x) => norm(r).includes(x)));
     if (hit) return { name: "host-guard", ok: true, detail: `a Claude Code deny rule names the state folder (${f}: ${String(hit).slice(0, 80)}). It keeps that host's file tools away; it is not a wall against other programs` };
   }
   return { name: "host-guard", ok: true, detail: "not checked: no host guard setting found that this check can read", remedy: "on a shell host, apply the settings in references/host-settings.md and prefer the MCP install" };

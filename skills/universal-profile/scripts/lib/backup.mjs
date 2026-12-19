@@ -1,6 +1,6 @@
 // Universal Profile skill — backup verbs (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint edf56f39076f (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 2a0a2799f057 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s9, $s10, $s11, $s15, $s16, $s17, $s22, $s26, $s27, $s29, $s30, $s31, $s34, $s35, $s36, $s37, $s38 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1403,14 +1403,16 @@ var read = (f) => {
     return void 0;
   }
 };
-function hostGuardCheck(home, cwd = process.cwd(), user = homedir()) {
+function hostGuardCheck(home, cwd = process.cwd(), user = homedir(), platform = process.platform) {
   const files = [join2(user, ".claude", "settings.json"), join2(cwd, ".claude", "settings.json"), join2(cwd, ".claude", "settings.local.json")];
-  const folder = resolve2(home);
-  const tilde = folder.startsWith(user) ? `~${folder.slice(user.length)}` : folder;
+  const norm = (s) => platform === "win32" ? s.replace(/\\/g, "/").toLowerCase() : s;
+  const folder = norm(resolve2(home));
+  const u = norm(user);
+  const forms = [folder, folder.startsWith(u) ? `~${folder.slice(u.length)}` : folder, folder.replace(/^([a-z]):\//, "/$1/")];
   for (const f of files) {
     const deny = read(f)?.permissions?.deny;
     if (!Array.isArray(deny)) continue;
-    const hit = deny.find((r) => typeof r === "string" && (r.includes(folder) || r.includes(tilde)));
+    const hit = deny.find((r) => typeof r === "string" && forms.some((x) => norm(r).includes(x)));
     if (hit) return { name: "host-guard", ok: true, detail: `a Claude Code deny rule names the state folder (${f}: ${String(hit).slice(0, 80)}). It keeps that host's file tools away; it is not a wall against other programs` };
   }
   return { name: "host-guard", ok: true, detail: "not checked: no host guard setting found that this check can read", remedy: "on a shell host, apply the settings in references/host-settings.md and prefer the MCP install" };
