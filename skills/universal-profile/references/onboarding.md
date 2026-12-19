@@ -125,7 +125,7 @@ A backup is one file with the profiles and keys, locked with a password. You can
 
 ## Delegated autonomy (every journey)
 
-After onboarding, agree on what the agent may do without asking each time, and store it with the human's approval: `up policy show`, then `up policy set` (admin, `--approval`). The policy lists allowed chains, targets, function selectors, a native-value cap per transaction per chain, a daily action limit and whether admin actions are allowed. The default policy allows no native value transfers and no admin actions without approval.
+After onboarding, agree on what the agent may do without asking each time: `up autonomy show`, then either a level (`up policy preset look|social|ask-me|budget|own-account`, the human's `LEVEL` code) or single limits (`up policy set`, the human's `LIMIT` code to loosen). A brand-new agent with its own profile starts at Own account (written once by `up init`): it controls its own profile and everything in it, and spends no money until the human names a daily amount. When the agent gets access to the human's own money, suggest Budget: the agent gets its own profile with only the money (or LSP7 allowance) the human gives it. An existing policy is never replaced by onboarding.
 
 Say clearly: *"These limits are enforced by the skill on this machine. On-chain, only the LSP6 permissions you granted are enforced."*
 

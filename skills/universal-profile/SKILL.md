@@ -290,7 +290,7 @@ Verb names below are exact; check arguments with `up <verb> --help`.
 | "What is your profile link?" | `up profile url` (profile.link name link, else universaleverything.io) |
 | "Read / write profile data" | `up account data get`, `up account data set` (any ERC725Y key; profile metadata: use `profile metadata set`) |
 | "Use ERC-4337" (explicit only) | `up account 4337 status`, then `up account 4337 enable` (may run `deploy-entrypoint` / `deploy-extension`), `up bundler set`, `up account 4337 deposit`, `up exec userop` |
-| "What may you do on your own?" | `up policy show`; changes only with the human: `up policy set` |
+| "What may you do on your own?" | `up autonomy show`; changes only with the human's code: `up policy set` (`LIMIT` to loosen) or `up policy preset <level>` (`LEVEL`) |
 | Chains and RPCs | `up chains list`, `up chains add <chainId>`, `up chains refresh`, `up chains rpc list/verify/find/set` |
 | Knowledge | `up docs [topic]`, `up standards list`, `up protocols list` |
 
