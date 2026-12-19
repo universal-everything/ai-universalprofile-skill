@@ -574,18 +574,19 @@ describe("the low findings", () => {
   it("L2: up activity caps its list and its notes", async () => {
     const { getVerb, coerceArgs } = await import("../../../src/core/verbs.ts");
     await import("../../../src/verbs/index.ts");
-    const day = new Date().toISOString().slice(0, 10);
+    // a whole day that is over (yesterday), so the result does not depend on the time of day the test runs at
+    const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const at = (i: number) => `${day}T00:00:${String(i % 60).padStart(2, "0")}.${String(i % 1000).padStart(3, "0")}Z`;
     const many = Array.from({ length: 1200 }, (_x, i) => JSON.stringify({ at: at(i), action: "follow", decision: "policy", digest: `d${i}`, chainId: 42 }));
     const notes = Array.from({ length: 130 }, (_x, i) => JSON.stringify({ at: at(i), action: "x402 pay", event: "suspended", code: "AGENT_SECRET_IN_PAID_CONTENT" }));
     writeFileSync(join(home, "audit.log"), [...many, ...notes].join("\n") + "\n");
     const v = getVerb("activity")!;
-    const r: any = await v.run(testContext(home), coerceArgs(v, { limit: 999999 }));
+    const r: any = await v.run(testContext(home), coerceArgs(v, { day, limit: 999999 }));
     expect(r.data.count).toBe(1200);
     expect(r.data.items).toHaveLength(1000);
     expect(r.data.events).toHaveLength(100);
     expect(r.warnings).toEqual(["200 earlier item(s) are left out of the list (the counts and totals include them); ask for a shorter period to see them", "30 earlier note(s) are left out"]);
-    expect((await v.run(testContext(home), coerceArgs(v, {})) as any).data.items).toHaveLength(200);
+    expect((await v.run(testContext(home), coerceArgs(v, { day })) as any).data.items).toHaveLength(200);
   });
   it("L3: two sends of the same amount in one batch receipt are two sends", () => {
     const EXECUTED = "0x4810874456b8e6487bd861375cf6abd8e1c8bb5858c8ce36a86a04dabfac199e";

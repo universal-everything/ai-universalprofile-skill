@@ -84,7 +84,7 @@ describe("config set default-profile", () => {
     expect(lines[0]).toMatchObject({ action: "config set", risk: "config", decision: "policy", kind: "CONFIG", key: "default-profile", value: OWN, ownProfile: true, local: true });
     expect(lines[0].what).toBe(`make ${OWN.slice(0, 6)}…${OWN.slice(-4)}, the profile I created myself, the profile I act for by default`);
     const v = getVerb("activity")!;
-    const report: any = await v.run(testContext(home), coerceArgs(v, {}));
+    const report: any = await v.run(testContext(home), coerceArgs(v, { since: "1h" })); // not "today": a run across midnight
     expect(report.data.items).toEqual([expect.objectContaining({ action: "config set", how: "on-my-own", status: "done" })]);
     expect(report.data.items[0].text).toMatch(/^Made 0x.{4}….{4}, the profile I created myself, the profile I act for by default$/);
   });
