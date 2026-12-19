@@ -4,7 +4,7 @@
 // The audit log holds one line per allowed action (written when it was allowed, before it was sent) and, since
 // 2.0.0, one line when it finished ("done") or failed. An action without a result line is reported as started, not
 // as done: the log does not prove it finished.
-import { formatUnits, plural } from "./format.ts";
+import { approx, formatUnits, plural } from "./format.ts";
 import type { Words } from "./say.ts";
 
 export interface AuditLine {
@@ -87,7 +87,7 @@ const VERB_WORDS: Record<string, string> = {
 
 const past = (what: string): string => {
   // "send 1 LYX …" → "sent 1 LYX …": the stored phrase completes "I'd like to …"
-  const irregular: Record<string, string> = { send: "sent", pay: "paid", make: "made", take: "took", let: "let", write: "wrote", run: "ran", "re-write": "re-wrote", give: "gave", read: "read", put: "put", set: "set", go: "went" };
+  const irregular: Record<string, string> = { send: "sent", pay: "paid", make: "made", take: "took", let: "let", write: "wrote", run: "ran", "re-write": "re-wrote", give: "gave", read: "read", put: "put", set: "set", go: "went", withdraw: "withdrew", do: "did", get: "got", keep: "kept", lose: "lost", spend: "spent", hold: "held" };
   const m = /^([a-z-]+)(.*)$/s.exec(what);
   if (!m) return what;
   const v = m[1];
@@ -95,24 +95,50 @@ const past = (what: string): string => {
   return `${done}${m[2]}`;
 };
 
+export interface Period {
+  since: number;
+  until: number;
+  /** One whole UTC day (yesterday, a date): `until` is the next midnight and belongs to the next day. */
+  wholeDay?: boolean;
+}
+
 /** The start of a period: "today", "yesterday", "<n>h", "<n>d", a date (YYYY-MM-DD) or an ISO time. UTC. */
-export function parseSince(input: string | undefined, now = Date.now()): { since: number; until: number } {
+export function parseSince(input: string | undefined, now = Date.now()): Period {
   const day = (ms: number) => Date.parse(new Date(ms).toISOString().slice(0, 10));
   const v = (input ?? "today").trim().toLowerCase();
   if (v === "today" || v === "") return { since: day(now), until: now };
-  if (v === "yesterday") return { since: day(now) - 86_400_000, until: day(now) };
+  if (v === "yesterday") return { since: day(now) - 86_400_000, until: day(now), wholeDay: true };
   const rel = /^(\d{1,4})\s*(h|d|w)$/.exec(v);
   if (rel) return { since: now - Number(rel[1]) * (rel[2] === "h" ? 3_600_000 : rel[2] === "d" ? 86_400_000 : 7 * 86_400_000), until: now };
-  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return { since: Date.parse(v), until: Math.min(now, Date.parse(v) + 86_400_000) };
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+    const start = Date.parse(v);
+    if (Number.isNaN(start)) throw new Error(`cannot read "${input}" as a date`);
+    // a day that is over ends at the next midnight (which is not part of it); today's ends now
+    return start + 86_400_000 <= now ? { since: start, until: start + 86_400_000, wholeDay: true } : { since: start, until: now };
+  }
   const t = Date.parse(input!);
   if (Number.isNaN(t)) throw new Error(`cannot read "${input}" as a time: use today, yesterday, 24h, 7d, a date (2026-12-19) or an ISO time`);
   return { since: t, until: now };
 }
 
-export function buildActivity(lines: AuditLine[], period: { since: number; until: number }, w: Words, now = Date.now()): ActivityReport {
+/** Coins a finished action sent, from its audit line: the transports' total, a gasless operation's, a gas-deposit top-up from the key. */
+function sentWei(l: AuditLine): bigint {
+  const digits = (v: unknown): v is string => typeof v === "string" && /^\d{1,78}$/.test(v);
+  if (digits(l.totalValue)) return BigInt(l.totalValue);
+  const decoded = (l.decoded as { totalValue?: unknown } | undefined)?.totalValue;
+  if (digits(decoded)) return BigInt(decoded);
+  const verb = String(l.action ?? "");
+  if (verb === "account 4337 deposit" && digits(l.amount)) return BigInt(l.amount);
+  const deposit = (l.deposit as { amount?: unknown } | undefined)?.amount;
+  if (verb === "account 4337 enable" && digits(deposit)) return BigInt(deposit);
+  return 0n;
+}
+
+export function buildActivity(lines: AuditLine[], period: Period, w: Words, now = Date.now()): ActivityReport {
   const inPeriod = (l: AuditLine) => {
     const t = Date.parse(String(l.at ?? ""));
-    return !Number.isNaN(t) && t >= period.since && t <= period.until;
+    // midnight belongs to the day that starts with it: the end of a whole day is not part of that day
+    return !Number.isNaN(t) && t >= period.since && (period.wholeDay ? t < period.until : t <= period.until);
   };
   // results by digest, in order: each decision takes the first result after it that no earlier decision took
   const results = lines.map((l, i) => ({ l, i })).filter(({ l }) => (l.event === "done" || l.event === "failed") && typeof l.digest === "string");
@@ -125,13 +151,15 @@ export function buildActivity(lines: AuditLine[], period: { since: number; until
     if (l.decision && l.action) {
       const r = results.find((x) => x.i > i && x.l.digest === l.digest && !taken.has(x.i));
       if (r) taken.add(r.i);
-      const status: ActivityItem["status"] = r ? (r.l.event === "done" ? "done" : "failed") : "started";
+      // a setting saved on this computer (no transaction) is done when its line is written
+      const status: ActivityItem["status"] = r ? (r.l.event === "done" ? "done" : "failed") : l.local === true ? "done" : "started";
       const chain = typeof l.chainId === "number" ? w.chain(l.chainId) : undefined;
       const said = typeof l.what === "string" && l.what ? past(l.what) : typeof l.usdc === "string" && l.action === "x402 pay" ? `paid $${l.usdc} for web content` : VERB_WORDS[l.action.replace(/ \([^)]*\)$/, "")] ?? `ran "${l.action}"`;
       const how: ActivityItem["how"] = l.decision === "policy" ? "on-my-own" : l.decision === "code" ? "approved" : "allowed";
       const text = `${said[0].toUpperCase()}${said.slice(1)}${chain && !said.includes(chain) ? ` on ${chain}` : ""}`;
       items.push({ at: String(l.at), text, action: l.action, ...(chain ? { chain, chainId: l.chainId } : {}), how, status, ...(typeof l.severity === "string" ? { severity: l.severity } : {}), ...(r && typeof r.l.txHash === "string" ? { txHash: r.l.txHash } : {}) });
-      if (status === "done" && typeof l.chainId === "number" && typeof l.totalValue === "string" && /^\d+$/.test(l.totalValue) && l.totalValue !== "0") spent.set(l.chainId, (spent.get(l.chainId) ?? 0n) + BigInt(l.totalValue));
+      const wei = status === "done" && typeof l.chainId === "number" ? sentWei(l) : 0n;
+      if (wei > 0n) spent.set(l.chainId as number, (spent.get(l.chainId as number) ?? 0n) + wei);
     } else if (l.event && l.event !== "done" && l.event !== "failed") {
       events.push({ at: String(l.at), text: l.code === "AGENT_SECRET_IN_PAID_CONTENT" ? "Stopped paying for web content: something I paid for contained my own key." : `Security note from "${l.action ?? "the skill"}": ${String(l.code ?? l.event).toLowerCase().replace(/_/g, " ")}.` });
     }
@@ -140,13 +168,16 @@ export function buildActivity(lines: AuditLine[], period: { since: number; until
   const onMyOwn = done.filter((x) => x.how === "on-my-own").length;
   const approved = done.length - onMyOwn;
   const failed = items.length - done.length;
-  const spentList = [...spent].map(([chainId, wei]) => ({ chainId, chain: w.chain(chainId), amount: `${formatUnits(wei, 18).text} ${w.symbol(chainId)}` }));
+  const spentList = [...spent].map(([chainId, wei]) => ({ chainId, chain: w.chain(chainId), amount: `${approx(formatUnits(wei, 18))} ${w.symbol(chainId)}` }));
   const when = (iso: string) => iso.slice(11, 16);
   const mark = (x: ActivityItem) => (x.status === "failed" ? " (didn't go through)" : x.status === "started" ? " (started; I have no record that it finished)" : "");
   const howWords = (x: ActivityItem) => (x.how === "on-my-own" ? "" : x.how === "approved" ? " (you approved it)" : " (you allowed it)");
   const sinceDay = new Date(period.since).toISOString().slice(0, 10);
-  const untilDay = new Date(period.until).toISOString().slice(0, 10);
-  const span = sinceDay === untilDay ? (sinceDay === new Date(now).toISOString().slice(0, 10) ? "today" : `on ${sinceDay}`) : `since ${sinceDay}`;
+  // the last moment that belongs to the period names its last day (a whole day ends just before the next midnight)
+  const untilDay = new Date(period.wholeDay ? period.until - 1 : period.until).toISOString().slice(0, 10);
+  const today = new Date(now).toISOString().slice(0, 10);
+  const yesterday = new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+  const span = sinceDay === untilDay ? (sinceDay === today ? "today" : sinceDay === yesterday && period.wholeDay ? `yesterday (${sinceDay})` : `on ${sinceDay}`) : `since ${sinceDay}`;
   const head = !items.length
     ? `I did nothing that changes anything ${span}.`
     : `Here's what I did ${span}: ${plural(done.length, "thing")}${done.length ? ` (${onMyOwn} on my own inside my limits, ${approved} you approved)` : ""}${failed ? `, and ${plural(failed, "attempt")} that didn't go through` : ""}.`;

@@ -625,7 +625,7 @@ export async function disable4337(ctx: VerbContext, signer: Signer, o: DisableOp
     chainId,
     profile: s.profile,
     signer: signer.address,
-    ...(withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }] } : {}),
+    ...(withdrawAmount > 0n ? { calls: [{ to: entryPoint, value: 0n, data: withdrawToCalldata(withdrawTo, withdrawAmount), operation: OPERATION.CALL }], payloadAfterCalls: true } : {}),
     ...(o.via === "relay" ? { relayValidity: plannedRelayWindow() } : {}),
     body: { payload: plan.payload?.toLowerCase() ?? null, withdraw: withdrawAmount > 0n ? { amount: withdrawAmount, to: withdrawTo.toLowerCase() } : null },
     target: o.withdrawTo && withdrawAmount > 0n ? o.withdrawTo : s.profile,

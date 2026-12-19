@@ -322,6 +322,13 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
 
     const dry = await run(ctxDry, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
     expect((dry.data as any).steps.map((s: any) => s.status)).toEqual(["skipped", "skipped", "dry-run", "dry-run"]);
+    // Review of D1, H3: this request carries the deposit call AND the setDataBatch of the plan. The explanation reads
+    // both: the EntryPoint controller with its Super permissions and the extension are judged, the deposit is named.
+    const explained = ctxDry.explained!().decisions.filter((x) => x.verb === "account 4337 enable").at(-1)!.explain;
+    expect(explained).toMatchObject({ severity: "danger", confirmFirst: true });
+    expect(explained.what).toMatch(/controller.*, and also add 1 ETH from my profile to the gas deposit of my profile$/);
+    expect(explained.dangers.map((x: { id: string }) => x.id)).toEqual(expect.arrayContaining(["W2c", "E1"]));
+    expect(explained.sayShort).not.toMatch(/Off it goes/);
     expect(await bn(h)).toBe(before);
     expect(await h.request("eth_getTransactionCount", [agent.address, "latest"])).toBe(nonceBefore);
     expect((await status4337(ctx, LOCAL_CHAIN_ID, A.up, agent.address)).enabled).toBe(false);
@@ -332,6 +339,9 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     // 2.0.0: preview → one code (one invocation later, a minute later) → the whole plan, the profile-funded deposit included
     const { offer, result: r } = await previewThenApprove(home, agent, "account 4337 enable", { chain, profile: A.up, "ep-scope": "super", deposit: "1 ether" });
     expect(offer.kind).toBe("action");
+    // the sentence the human approves names both parts and the danger of the permission change (review of D1, H3)
+    expect(offer.say).toMatch(/controller.*, and also add 1 ETH from my profile to the gas deposit of my profile on /);
+    expect(offer.say).toMatch(/Unrestricted access to|New code runs on/);
     const d = r.data as any;
     expect(d.steps.map((s: any) => s.status)).toEqual(["skipped", "skipped", "done", "done"]);
     expect(d.verification.ok).toBe(true);

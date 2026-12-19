@@ -6,7 +6,7 @@
 // DAI-style permits, Permit2 (single, batch, transfer and witness forms) and any other structure, which is
 // reported as unreadable rather than guessed. The rules follow the mobile app's message-signing plan: one advisory
 // for arbitrary messages, the signed domain and chain for sign-ins, a structured reading of typed data.
-import { duration, joinAnd, safeLabel, shortAddress, tokenAmount, tokenName, utcTime, who, UNLIMITED } from "./format.ts";
+import { duration, joinAnd, safeHost, safeLabel, shortAddress, tokenAmount, tokenName, untrusted, utcTime, who, UNLIMITED } from "./format.ts";
 import { SEVERITY_EMOJI, type Danger, type Explanation, type Lookup, type Severity, type SignatureRequest } from "./types.ts";
 
 export interface Siwe {
@@ -40,6 +40,12 @@ export function parseSiwe(message: string): Siwe | undefined {
 }
 
 const NOW = () => Math.floor(Date.now() / 1000);
+/** An RFC 3339 time as EIP-4361 requires it ("2026-12-20T10:00:00Z"), in seconds; undefined for anything else. */
+function isoSeconds(v: string): number | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(v)) return undefined;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? undefined : Math.floor(t / 1000);
+}
 const big = (v: unknown): bigint | undefined => {
   try {
     return typeof v === "bigint" ? v : typeof v === "number" ? BigInt(Math.trunc(v)) : typeof v === "string" && /^(0x[0-9a-fA-F]+|\d+)$/.test(v) ? BigInt(v) : undefined;
@@ -72,38 +78,74 @@ interface Grant {
   /** Anyone holding the signature can submit it (not only the spender). */
   bearer?: boolean;
   unlimitedFlag?: boolean;
+  /** Signed fields that are not part of the standard structure (a Permit2 witness, anything added): named, never ignored. */
+  extra?: string[];
 }
 
-/** Reads the typed-data structures the skill knows. undefined: not one of them. */
-export function readGrants(primaryType: string, message: Record<string, unknown>, domain: Record<string, unknown>): Grant[] | undefined {
+type TypeTable = Record<string, readonly { name: string; type: string }[]> | undefined;
+
+/** The standard fields of each structure the skill reads. Anything else in the message (or declared for it) is extra. */
+const STANDARD: Record<string, { fields: string[]; inner?: [string, string[]] }> = {
+  TransferWithAuthorization: { fields: ["from", "to", "value", "validAfter", "validBefore", "nonce"] },
+  ReceiveWithAuthorization: { fields: ["from", "to", "value", "validAfter", "validBefore", "nonce"] },
+  Permit: { fields: ["owner", "spender", "value", "nonce", "deadline"] },
+  "Permit(DAI)": { fields: ["holder", "spender", "nonce", "expiry", "allowed"] },
+  PermitSingle: { fields: ["details", "spender", "sigDeadline"], inner: ["details", ["token", "amount", "expiration", "nonce"]] },
+  PermitBatch: { fields: ["details", "spender", "sigDeadline"], inner: ["details", ["token", "amount", "expiration", "nonce"]] },
+  PermitTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitWitnessTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitBatchTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+  PermitBatchWitnessTransferFrom: { fields: ["permitted", "spender", "nonce", "deadline"], inner: ["permitted", ["token", "amount"]] },
+};
+
+/**
+ * Reads the typed-data structures the skill knows, by their structure and not only by their name: the fields the
+ * reading needs must be there, and every signed field outside the standard structure (in the message, or declared for
+ * it in `types`) is returned as `extra`: a Permit2 witness, or anything a request adds to a well-known name.
+ * undefined: not one of the known structures.
+ */
+export function readGrants(primaryType: string, message: Record<string, unknown>, domain: Record<string, unknown>, types?: TypeTable): Grant[] | undefined {
   const m = message;
   const verifying = addr(domain.verifyingContract);
   const obj = (v: unknown): Record<string, unknown> | undefined => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
-  switch (primaryType) {
+  const kind = primaryType === "Permit" && ("allowed" in m || "holder" in m) ? "Permit(DAI)" : primaryType;
+  const std = STANDARD[kind];
+  if (!std) return undefined;
+  // what is signed besides the standard fields: top-level fields, fields of the inner structure, declared fields
+  const declared = Array.isArray(types?.[primaryType]) ? types![primaryType].map((f) => String(f?.name)) : [];
+  const extra = new Set([...Object.keys(m), ...declared].filter((k) => !std.fields.includes(k)));
+  if (std.inner) {
+    const [field, allowed] = std.inner;
+    for (const part of Array.isArray(m[field]) ? (m[field] as unknown[]) : [m[field]]) for (const k of Object.keys(obj(part) ?? {})) if (!allowed.includes(k)) extra.add(`${field}.${k}`);
+  }
+  const more = extra.size ? { extra: [...extra] } : {};
+  switch (kind) {
     case "TransferWithAuthorization":
     case "ReceiveWithAuthorization":
-      return [{ what: "a transfer authorisation", token: verifying, amount: big(m.value), owner: addr(m.from), recipient: addr(m.to), validAfter: big(m.validAfter), deadline: big(m.validBefore), bearer: primaryType === "TransferWithAuthorization" }];
+      return [{ what: "a transfer authorisation", token: verifying, amount: big(m.value), owner: addr(m.from), recipient: addr(m.to), validAfter: big(m.validAfter), deadline: big(m.validBefore), bearer: primaryType === "TransferWithAuthorization", ...more }];
+    case "Permit(DAI)":
+      // DAI { holder, spender, nonce, expiry, allowed }: all or nothing
+      return [{ what: "a permit", token: verifying, owner: addr(m.holder), spender: addr(m.spender), deadline: big(m.expiry), ...(m.allowed === true || m.allowed === "true" ? { amount: UNLIMITED, unlimitedFlag: true } : m.allowed === false || m.allowed === "false" ? { amount: 0n } : {}), ...more }];
     case "Permit":
-      // EIP-2612 { owner, spender, value, nonce, deadline }; DAI { holder, spender, nonce, expiry, allowed }
-      if ("allowed" in m) return [{ what: "a permit", token: verifying, owner: addr(m.holder), spender: addr(m.spender), deadline: big(m.expiry), ...(m.allowed === true || m.allowed === "true" ? { amount: UNLIMITED, unlimitedFlag: true } : { amount: 0n }) }];
-      return [{ what: "a permit", token: verifying, owner: addr(m.owner), spender: addr(m.spender), amount: big(m.value), deadline: big(m.deadline) }];
+      // EIP-2612 { owner, spender, value, nonce, deadline }
+      return [{ what: "a permit", token: verifying, owner: addr(m.owner), spender: addr(m.spender), amount: big(m.value), deadline: big(m.deadline), ...more }];
     case "PermitSingle": {
       const d = obj(m.details);
-      return d ? [{ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration) }] : undefined;
+      return d ? [{ what: "a Permit2 allowance", token: addr(d.token), amount: big(d.amount), spender: addr(m.spender), deadline: big(d.expiration), ...more }] : undefined;
     }
     case "PermitBatch": {
       const list = Array.isArray(m.details) ? m.details.map(obj) : [];
-      return list.length && list.every(Boolean) ? list.map((d) => ({ what: "a Permit2 allowance", token: addr(d!.token), amount: big(d!.amount), spender: addr(m.spender), deadline: big(d!.expiration) })) : undefined;
+      return list.length && list.every(Boolean) ? list.map((d) => ({ what: "a Permit2 allowance", token: addr(d!.token), amount: big(d!.amount), spender: addr(m.spender), deadline: big(d!.expiration), ...more })) : undefined;
     }
     case "PermitTransferFrom":
     case "PermitWitnessTransferFrom": {
       const p = obj(m.permitted);
-      return p ? [{ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline) }] : undefined;
+      return p ? [{ what: "a Permit2 transfer", token: addr(p.token), amount: big(p.amount), spender: addr(m.spender), deadline: big(m.deadline), ...more }] : undefined;
     }
     case "PermitBatchTransferFrom":
     case "PermitBatchWitnessTransferFrom": {
       const list = Array.isArray(m.permitted) ? m.permitted.map(obj) : [];
-      return list.length && list.every(Boolean) ? list.map((p) => ({ what: "a Permit2 transfer", token: addr(p!.token), amount: big(p!.amount), spender: addr(m.spender), deadline: big(m.deadline) })) : undefined;
+      return list.length && list.every(Boolean) ? list.map((p) => ({ what: "a Permit2 transfer", token: addr(p!.token), amount: big(p!.amount), spender: addr(m.spender), deadline: big(m.deadline), ...more })) : undefined;
     }
     default:
       return undefined;
@@ -141,20 +183,25 @@ export function explainSignature(input: SignatureInput): Explanation {
   if (r.type === "message") {
     const siwe = r.raw ? undefined : parseSiwe(r.message);
     if (siwe) {
-      const site = safeLabel(siwe.domain, 60) ?? "a website";
+      // every field of the message is the website's text: the name must be a plain host name, the end date a real
+      // date, and its own words are cleaned, cut and quoted
+      const site = safeHost(siwe.domain) ?? "a website";
       headline = `Sign in to ${site}`;
-      const end = siwe.expirationTime ? `until ${siwe.expirationTime.replace("T", " ").replace(/(\.\d+)?Z$/, " UTC")}` : "with no end date in the message";
+      const expires = siwe.expirationTime === undefined ? undefined : isoSeconds(siwe.expirationTime);
+      const end = siwe.expirationTime === undefined ? "with no end date in the message" : expires === undefined ? "until a date I can't read" : `until ${utcTime(expires)}`;
       core = `${done ? "signed" : "sign"} in to ${site} as ${as}`;
       effects.push(`${site} will treat me as logged in as ${shortAddress(siwe.address)}, ${end}.`, "It moves nothing by itself: no coins, no tokens, no permissions.");
-      if (siwe.statement) effects.push(`The site's own words: "${siwe.statement.replace(/\s+/g, " ").slice(0, 200)}"`);
+      if (siwe.statement) effects.push(`The site's own words: "${untrusted(siwe.statement, 200)}"`);
       if (siwe.resources.length) effects.push(`It names ${siwe.resources.length} linked ${siwe.resources.length === 1 ? "resource" : "resources"}.`);
       let uriHost: string | undefined;
       try {
         uriHost = siwe.uri ? new URL(siwe.uri).host : undefined;
       } catch {}
-      if (uriHost && uriHost.toLowerCase() !== siwe.domain.toLowerCase()) dangers.push({ id: "X-SIWE1", tone: "caution", text: `The message says it is for ${site}, but its address points to ${safeLabel(uriHost, 60) ?? "another site"}. Sign-in messages where these differ are a common trick.` });
+      if (uriHost && uriHost.toLowerCase() !== siwe.domain.toLowerCase()) dangers.push({ id: "X-SIWE1", tone: "caution", text: `The message says it is for ${site}, but its address points to ${safeHost(uriHost) ?? "another site"}. Sign-in messages where these differ are a common trick.` });
+      if (!safeHost(siwe.domain)) dangers.push({ id: "X-SIWE6", tone: "caution", text: "The website's name in the message has characters I can't show safely. A name like that can imitate another site's." });
+      if (siwe.expirationTime !== undefined && expires === undefined) dangers.push({ id: "X-SIWE5", tone: "caution", text: "The end date in the message is not a valid date, so I can't tell you how long the sign-in lasts." });
       if (siwe.chainId !== undefined && siwe.chainId !== L.chainId) dangers.push({ id: "X-SIWE2", tone: "caution", text: `The message is for another network than the one I'm using (${L.chainName}).` });
-      if (siwe.expirationTime && Date.parse(siwe.expirationTime) / 1000 <= now) dangers.push({ id: "X-SIWE3", tone: "info", text: "The message has already run out, so the site should refuse it." });
+      if (expires !== undefined && expires <= now) dangers.push({ id: "X-SIWE3", tone: "info", text: "The message has already run out, so the site should refuse it." });
       if (!siwe.nonce) dangers.push({ id: "X-SIWE4", tone: "caution", text: "The message has no one-time number, so a copy of it could be used again." });
       if (dangers.some((d) => d.tone === "caution")) severity = "caution";
       reason = "it signs in to a website as the profile";
@@ -165,7 +212,7 @@ export function explainSignature(input: SignatureInput): Explanation {
       const hexOnly = r.raw || /^0x[0-9a-fA-F]*$/.test(r.message.trim());
       headline = "Sign a message";
       core = `${done ? "signed" : "sign"} a ${hexOnly ? "piece of data I can't read" : "message"} as ${as}`;
-      if (!hexOnly) effects.push(`The message: "${r.message.replace(/\s+/g, " ").slice(0, 240)}${r.message.length > 240 ? "…" : ""}"`);
+      if (!hexOnly) effects.push(`The message: "${untrusted(r.message, 240)}"`);
       dangers.push({ id: "X-MSG1", tone: "caution", text: "Signing an arbitrary message can be dangerous. Only do it if you understand the message and trust who asked for it. Readable text is no proof of what it will be used for." });
       if (hash || hexOnly) {
         severity = "danger";
@@ -176,7 +223,7 @@ export function explainSignature(input: SignatureInput): Explanation {
   } else {
     const domainName = safeLabel(typeof r.domain.name === "string" ? r.domain.name : undefined, 40);
     const chain = big(r.domain.chainId);
-    const grants = readGrants(r.primaryType, r.message, r.domain);
+    const grants = readGrants(r.primaryType, r.message, r.domain, r.types);
     if (grants && grants.every((g) => g.token && g.amount !== undefined)) {
       const g0 = grants[0];
       severity = "caution";
@@ -185,18 +232,29 @@ export function explainSignature(input: SignatureInput): Explanation {
         const end = until(g.deadline, now);
         const amount = unlimited ? `an unlimited amount of ${tokenName(g.token!, L)}` : tokenAmount(g.token!, g.amount!, L);
         const start = g.validAfter !== undefined && Number(g.validAfter) > now ? `, from ${utcTime(g.validAfter)}` : "";
-        if (unlimited && g.amount! > 0n) dangers.push({ id: "X3", tone: "danger", text: `${who(g.spender ?? g.recipient ?? "", L)} could take everything: all ${tokenName(g.token!, L)} of ${as}, now and later, whenever it wants.` });
+        // a spender the signature does not name (missing or not an address) is "someone": it is never left blank
+        const taker = g.spender ?? g.recipient;
+        const by = taker ? who(taker, L) : "someone I can't identify";
+        if (unlimited && g.amount! > 0n) dangers.push({ id: "X3", tone: "danger", text: `${taker ? who(taker, L) : "Someone I can't identify"} could take everything: all ${tokenName(g.token!, L)} of ${as}, now and later, whenever it wants.` });
         if (end.open && g.amount! > 0n) dangers.push({ id: "X-SIG2", tone: unlimited ? "danger" : "caution", text: `It has no real end date, so it can be used at any time in the future.` });
         if (end.expired) dangers.push({ id: "X-SIG3", tone: "info", text: "Its end date has already passed, so it should not work any more." });
         if (g.recipient) return { amount, text: `move ${amount} from ${as} to ${who(g.recipient, L)}${start}, ${end.text}`, g };
-        return { amount, text: `let ${who(g.spender ?? "", L)} take ${g.amount === 0n ? "nothing any more (this removes an earlier right)" : unlimited ? amount : `up to ${amount}`} from ${as}, ${end.text}`, g };
+        return { amount, text: `let ${by} take ${g.amount === 0n ? "nothing any more (this removes an earlier right)" : unlimited ? amount : `up to ${amount}`} from ${as}, ${end.text}`, g };
       });
-      headline = input.payFor ? `Pay ${lines[0].amount} to ${safeLabel(input.payFor, 60) ?? who(g0.recipient ?? "", L)}` : g0.recipient ? `Authorise a transfer of ${lines[0].amount}` : `Let ${who(g0.spender ?? "", L)} spend ${lines[0].amount}`;
+      const named = g0.spender ?? g0.recipient;
+      if (grants.some((g) => !(g.spender ?? g.recipient))) dangers.push({ id: "X-SIG7", tone: "caution", text: "The signature does not say who may take the tokens (the spender is missing or unreadable), so someone can take them and I can't tell you who." });
+      // signed fields outside the standard structure are part of what is signed: named, with what they can mean
+      const extra = [...new Set(grants.flatMap((g) => g.extra ?? []))];
+      const extraNames = extra.slice(0, 6).map((k) => safeLabel(k, 24) ?? "a part I can't name").join(", ") + (extra.length > 6 ? ` and ${extra.length - 6} more` : "");
+      if (extra.length) dangers.push({ id: "X-SIG8", tone: "caution", text: `It also signs: ${extraNames}. ${/witness/i.test(r.primaryType) || extra.some((k) => /witness/i.test(k)) ? "That part can hold the terms of an order or a swap, and I can't read them." : "That is not part of the standard form of this signature, and I can't tell you what it is for."}` });
+      const payFor = safeHost(input.payFor) ?? safeLabel(input.payFor, 60);
+      headline = input.payFor ? `Pay ${lines[0].amount} to ${payFor ?? (named ? who(named, L) : "a seller")}` : g0.recipient ? `Authorise a transfer of ${lines[0].amount}` : `Let ${g0.spender ? who(g0.spender, L) : "someone"} spend ${lines[0].amount}`;
       core = input.payFor && g0.recipient
-        ? `${done ? "paid" : "pay"} ${lines[0].amount} to ${who(g0.recipient, L)} for ${safeLabel(input.payFor, 60) ?? "this content"}`
+        ? `${done ? "paid" : "pay"} ${lines[0].amount} to ${who(g0.recipient, L)} for ${payFor ?? "this content"}`
         : `${done ? "signed" : "sign"} ${g0.what} that lets someone ${joinAnd(lines.slice(0, 2).map((l) => l.text))}${lines.length > 2 ? `, and ${lines.length - 2} more` : ""}`;
       for (const l of lines) effects.push(`Whoever holds this signature can ${l.text}.`);
-      effects.push(g0.bearer ? "Anyone who gets hold of the signature can submit it, but the money can only go to that recipient." : `Only ${who(g0.spender ?? g0.recipient ?? "", L)} can use it.`);
+      effects.push(g0.bearer ? "Anyone who gets hold of the signature can submit it, but the money can only go to that recipient." : named ? `Only ${who(named, L)} can use it.` : "It does not say who can use it.");
+      if (extra.length) effects.push(`It also signs: ${extraNames}.`);
       effects.push("Nothing moves when I sign; it moves when the signature is used.");
       if (grants.some((g) => g.owner && L.profile && g.owner.toLowerCase() !== L.profile.toLowerCase() && (!L.signer || g.owner.toLowerCase() !== L.signer.toLowerCase()))) dangers.push({ id: "X-SIG4", tone: "caution", text: "The signature names another account than mine as the payer, so it may not work, or it is meant for something else than it says." });
       if (chain !== undefined && Number(chain) !== L.chainId) dangers.push({ id: "X-SIG5", tone: "caution", text: `It is for another network than the one I'm using (${L.chainName}).` });

@@ -68,8 +68,10 @@ export interface SimulationReport {
   exact: boolean;
   /** What was simulated instead, in plain words (set when exact is false). */
   note?: string;
-  /** The simulated call would fail: why, decoded. */
+  /** The simulated call would fail: why, decoded. Text from the contract is cleaned, cut and quoted ("the contract says: …"). */
   reverted?: string;
+  /** The node's answer was larger than the skill reads (too many events): what was read, in plain words. */
+  incomplete?: string;
   /** Latest block the simulation ran against. */
   block?: string;
   caveats: string[];

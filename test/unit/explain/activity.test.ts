@@ -65,10 +65,11 @@ describe("the activity summary", () => {
   it("periods: today, yesterday, hours, days, a date, an ISO time", () => {
     const now = Date.parse("2026-12-19T15:30:00Z");
     expect(parseSince(undefined, now)).toEqual({ since: Date.parse("2026-12-19T00:00:00Z"), until: now });
-    expect(parseSince("yesterday", now)).toEqual({ since: Date.parse("2026-12-18T00:00:00Z"), until: Date.parse("2026-12-19T00:00:00Z") });
+    // a whole day that is over ends at the next midnight, which is not part of it (review D1, L2)
+    expect(parseSince("yesterday", now)).toEqual({ since: Date.parse("2026-12-18T00:00:00Z"), until: Date.parse("2026-12-19T00:00:00Z"), wholeDay: true });
     expect(parseSince("24h", now).since).toBe(now - 86_400_000);
     expect(parseSince("7d", now).since).toBe(now - 7 * 86_400_000);
-    expect(parseSince("2026-12-01", now)).toEqual({ since: Date.parse("2026-12-01T00:00:00Z"), until: Date.parse("2026-12-02T00:00:00Z") });
+    expect(parseSince("2026-12-01", now)).toEqual({ since: Date.parse("2026-12-01T00:00:00Z"), until: Date.parse("2026-12-02T00:00:00Z"), wholeDay: true });
     expect(parseSince("2026-12-19T12:00:00Z", now).since).toBe(Date.parse("2026-12-19T12:00:00Z"));
     expect(() => parseSince("last week", now)).toThrow(/cannot read "last week" as a time/);
   });

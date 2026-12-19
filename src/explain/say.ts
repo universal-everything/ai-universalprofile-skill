@@ -6,7 +6,7 @@
 // The sentence is never part of what a code is bound to: the digest (approval.ts digestOf) is unchanged.
 import type { ApprovalKind, ConsentRequest } from "../core/types.ts";
 import type { DelegationPolicy, Level } from "../core/policy.ts";
-import { approx, duration, formatUnits, joinAnd, plural, safeLabel, shortAddress, tokenAmount } from "./format.ts";
+import { approx, duration, formatUnits, joinAnd, plural, safeHost, safeLabel, shortAddress, stripUnsafe, tokenAmount, untrusted } from "./format.ts";
 import type { Explanation, Lookup, TokenFacts } from "./types.ts";
 
 /** Why the limits do not cover an action, as policy-eval.ts found it (structured, so it can be said in plain words). */
@@ -79,12 +79,14 @@ export function whyInWords(r: LimitReason, w: Words): string {
 /** A verb's own reason (`needsHuman`, `outside`) for a sentence: networks by name, no flags. The digest keeps the original. */
 export function plainReason(text: string, w: Words): string {
   if (/removes the LAST controller/.test(text)) return "this removes the last controller that can change permissions or ownership: nobody could change controllers again, so nobody could ever repair or recover the profile's access";
-  return text
+  // a reason can quote what the action carries (a typed-data name, a description, a file name): it is cleaned and cut
+  return stripUnsafe(text, 400)
     .replace(/\bon chain (\d+)\b/g, (_m, id: string) => `on ${w.chain(id)}`)
     .replace(/\bchain (\d+)\b/g, (_m, id: string) => w.chain(id))
     .replace(/\s*\((?:drop it|use|run|pass)[^)]*\)/g, "")
     .replace(/--([a-z][a-z0-9-]*)/g, (_m, f: string) => `the "${f.replace(/-/g, " ")}" option`)
-    .replace(/ x402MaxPerPaymentUSDC| of x402MonthlyUSDC [0-9.]+ USDC/g, "")
+    .replace(/\(([0-9.]+) of x402MonthlyUSDC ([0-9.]+) USDC\)/g, "($1 USDC left of the $2 USDC monthly limit)")
+    .replace(/ x402MaxPerPaymentUSDC| x402MonthlyUSDC/g, "")
     .replace(/policy\.json/g, "my limits")
     .replace(/\[/g, "(").replace(/\]/g, ")");
 }
@@ -114,22 +116,47 @@ const tokenBudgetWords = (key: string, b: { perDay: string; perTx?: string }, w:
   return `up to ${tokenOf(token, b.perDay, w)} a day${where}${b.perTx ? ` (${tokenOf(token, b.perTx, w)} in one go)` : ""}`;
 };
 
+/**
+ * The two x402 limits in words. A payment needs both: the amount per item and the monthly amount. alone: both are
+ * set. half: only one is, so every payment still asks.
+ */
+function x402Words(p: DelegationPolicy): { alone: boolean; half: boolean; text: string } {
+  const set = (v: string | undefined) => !!v && !/^0*(\.0*)?$/.test(v);
+  const per = set(p.x402MaxPerPaymentUSDC);
+  const month = set(p.x402MonthlyUSDC);
+  if (per && month) return { alone: true, half: false, text: `up to $${p.x402MaxPerPaymentUSDC} per item and $${p.x402MonthlyUSDC} a month` };
+  if (month) return { alone: false, half: true, text: `$${p.x402MonthlyUSDC} a month is set, but the amount per item is 0` };
+  if (per) return { alone: false, half: true, text: `$${p.x402MaxPerPaymentUSDC} per item is set, but the monthly amount is 0` };
+  return { alone: false, half: false, text: "" };
+}
+
 /** What the limits let the agent do alone, one plain line each (the one place every policy field is put into words). */
 export function limitsInWords(p: DelegationPolicy, w: Words): string[] {
   const out: string[] = [];
   if (p.maxTxPerDay === 0) return ["I ask you for every action"];
   out.push(`do up to ${plural(p.maxTxPerDay, "action")} a day${p.chains.includes("*") ? "" : ` on ${joinAnd(p.chains.map((c) => w.chain(c)))}`}`);
-  const day = perChainWords(p.maxValuePerDay, w, "a day");
-  out.push(day.length ? `spend up to ${joinAnd(day)}` : "spend no coins without asking you");
-  const tx = perChainWords(p.maxValuePerTx, w, "in one go");
-  if (day.length && tx.length) out.push(`send at most ${joinAnd(tx)}`);
+  // coins need both limits: the daily amount and the amount for one transaction (each with its "*" fallback). A
+  // network where only one of them is set is a network where every send is refused, and it is said that way.
+  const eff = (m: Record<string, string>, k: string) => m[k] ?? m["*"] ?? "0";
+  const nets = [...new Set([...Object.keys(p.maxValuePerDay), ...Object.keys(p.maxValuePerTx)])];
+  const usable = nets.filter((k) => eff(p.maxValuePerDay, k) !== "0" && eff(p.maxValuePerTx, k) !== "0");
+  const half = nets.filter((k) => (eff(p.maxValuePerDay, k) !== "0") !== (eff(p.maxValuePerTx, k) !== "0"));
+  const only = (m: Record<string, string>) => Object.fromEntries(usable.map((k) => [k, eff(m, k)]));
+  const missing = half.some((k) => eff(p.maxValuePerTx, k) === "0") ? "a daily amount is set, but the amount for one transaction is 0" : "an amount for one transaction is set, but the daily amount is 0";
+  if (usable.length) {
+    out.push(`spend up to ${joinAnd(perChainWords(only(p.maxValuePerDay), w, "a day"))}`);
+    out.push(`send at most ${joinAnd(perChainWords(only(p.maxValuePerTx), w, "in one go"))}`);
+    if (half.length) out.push(`spend no coins ${half.includes("*") ? "on the other networks" : `on ${joinAnd(half.map((k) => w.chain(k)))}`} without asking you (${missing})`);
+  } else out.push(`spend no coins without asking you${half.length ? ` (${missing})` : ""}`);
   const budgets = Object.entries(p.tokenBudgets);
   if (budgets.length) for (const [k, b] of budgets) out.push(`move ${tokenBudgetWords(k, b, w)}`);
   else out.push("move no tokens without asking you");
   if (!p.targets.includes("*")) out.push(`use only ${plural(p.targets.length, "listed contract")}`);
   if (!p.selectors.includes("*")) out.push(`make only ${plural(p.selectors.length, "listed kind", "listed kinds")} of call`);
   if (p.signing.siweDomains.length) out.push(p.signing.siweDomains.includes("*") ? "sign in to any website" : `sign in to ${joinAnd(p.signing.siweDomains.slice(0, 4))}${p.signing.siweDomains.length > 4 ? " and more" : ""}`);
-  if (p.x402MonthlyUSDC && p.x402MonthlyUSDC !== "0") out.push(`pay for web content: up to $${p.x402MaxPerPaymentUSDC ?? "0"} per item and $${p.x402MonthlyUSDC} a month in USDC`);
+  const pay = x402Words(p);
+  if (pay.alone) out.push(`pay for web content: ${pay.text} in USDC`);
+  else if (pay.half) out.push(`pay for no web content without asking you (${pay.text})`);
   if (p.allowAdmin) out.push("change controllers and permissions without asking you");
   return out;
 }
@@ -155,7 +182,11 @@ export function limitChangesInWords(before: DelegationPolicy, after: DelegationP
     if (JSON.stringify(x) === JSON.stringify(y)) continue;
     out.push(y ? `move ${tokenBudgetWords(k, y, w)}${x ? was(tokenBudgetWords(k, x, w)) : " (new)"}` : `no budget any more for ${tokenBudgetWords(k, x!, w).replace(/^up to |^any amount of /, "")}`);
   }
-  const x402 = (p: DelegationPolicy) => (p.x402MonthlyUSDC && p.x402MonthlyUSDC !== "0" ? `up to $${p.x402MaxPerPaymentUSDC ?? "0"} per item and $${p.x402MonthlyUSDC} a month` : "nothing");
+  // both x402 limits are compared (a payment needs both): a change of either one is said
+  const x402 = (p: DelegationPolicy) => {
+    const y = x402Words(p);
+    return y.alone ? y.text : y.half ? `nothing yet (${y.text})` : "nothing";
+  };
   if (x402(before) !== x402(after)) out.push(`pay for web content on my own: ${x402(after)} in USDC on Base${was(x402(before))}`);
   const list = (xs: (string | number)[], name: (x: string | number) => string) => (xs.includes("*") ? "any" : xs.length ? joinAnd(xs.slice(0, 4).map(name)) + (xs.length > 4 ? " and more" : "") : "none");
   if (JSON.stringify(before.chains) !== JSON.stringify(after.chains)) out.push(`networks I may act on alone: ${list(after.chains, (c) => w.chain(c))}${was(list(before.chains, (c) => w.chain(c)))}`);
@@ -201,15 +232,16 @@ const KEY_STORE_WORDS: Record<string, string> = {
   env: "a variable set by this computer's operator",
   memory: "memory only (a test key)",
 };
-export const keyStoreWords = (id: unknown) => KEY_STORE_WORDS[String(id)] ?? `the "${String(id)}" key store`;
+export const keyStoreWords = (id: unknown) => KEY_STORE_WORDS[String(id)] ?? `the "${untrusted(String(id), 40)}" key store`;
 
+/** The host of a URL for a sentence; what is not a plain host name is not shown at all (never the raw input). */
 const host = (v: unknown): string => {
   const s = String(v ?? "");
+  let h = s;
   try {
-    return new URL(/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`).host || s;
-  } catch {
-    return s;
-  }
+    h = new URL(/^[a-z]+:\/\//i.test(s) ? s : `https://${s}`).host || s;
+  } catch {}
+  return safeHost(h) ?? "an address I can't show safely";
 };
 const s = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -232,9 +264,10 @@ export function whatInWords(req: ConsentRequest, w: Words): { what: string; note
       if (key === "default-profile") return { what: `make ${shortAddress(value)} the profile I act for by default${replaces ? ` (instead of ${shortAddress(replaces)})` : ""}`, note: "From then on, everything I do without naming a profile happens with this one." };
       if (key === "alias") {
         const [name, addr] = value.split("=");
-        return { what: `remember ${shortAddress(addr ?? "")} under the name "${safeLabel(name, 32) ?? name}"${replaces ? ` (it replaces ${shortAddress(replaces.split("=")[1] ?? "")})` : ""}`, note: "When you use that name, I'll act on that address." };
+        const label = safeLabel(name, 32);
+        return { what: `remember ${shortAddress(addr ?? "")} ${label ? `under the name "${label}"` : "under a name I can't show safely"}${replaces ? ` (it replaces ${shortAddress(replaces.split("=")[1] ?? "")})` : ""}`, note: "When you use that name, I'll act on that address." };
       }
-      if (key === "ipfs-provider") return { what: value === "(removed)" ? "go back to the standard service for uploading profile pictures and info" : `upload profile pictures and info through ${value}` };
+      if (key === "ipfs-provider") return { what: value === "(removed)" ? "go back to the standard service for uploading profile pictures and info" : `upload profile pictures and info through ${safeLabel(value, 24) ?? "another service"}` };
       if (key === "ipfs-gateway") return { what: value === "(removed)" ? "go back to the standard address for reading profile pictures and info" : `read profile pictures and info through ${host(value)}`, note: "It serves what I show you about profiles, so only use one you trust." };
       if (key === "kubo-url") return { what: value === "(removed)" ? "stop using my own upload server" : `upload profile pictures and info to the server at ${host(value)}` };
       return undefined;
@@ -246,7 +279,7 @@ export function whatInWords(req: ConsentRequest, w: Words): { what: string; note
     case "relayer remove":
       return { what: `stop using the relayer "${safeLabel(s(a.name) ?? s(m.relayer), 40) ?? "you named"}"` };
     case "chains rpc set": {
-      const hosts = list(m.hosts).map(String);
+      const hosts = list(m.hosts).map(host);
       return hosts.length ? { what: `use ${joinAnd(hosts)} to talk to ${chain ?? "this network"}`, note: "It answers every balance and permission question I ask, so only use a provider you trust." } : { what: `go back to the standard connection for ${chain ?? "this network"}` };
     }
     case "bundler set":
@@ -254,7 +287,7 @@ export function whatInWords(req: ConsentRequest, w: Words): { what: string; note
     case "profile join": {
       const profile = s(m.profile) ?? "";
       const effect = s(m.effect) ?? "";
-      const parts = [/default profile/.test(effect) ? `make ${shortAddress(profile)} the profile I act for by default` : "", /alias (\S+)/.test(effect) ? `remember it under the name "${/alias (\S+)/.exec(effect)![1]}"` : ""].filter(Boolean);
+      const parts = [/default profile/.test(effect) ? `make ${shortAddress(profile)} the profile I act for by default` : "", /alias (\S+)/.test(effect) ? `remember it under ${safeLabel(/alias (\S+)/.exec(effect)![1], 32) ? `the name "${safeLabel(/alias (\S+)/.exec(effect)![1], 32)}"` : "a name I can't show safely"}` : ""].filter(Boolean);
       return parts.length ? { what: joinAnd(parts) } : undefined;
     }
     case "profile link": {
@@ -296,7 +329,8 @@ export function whatInWords(req: ConsentRequest, w: Words): { what: string; note
 
 /** A path as a human reads it: the last folder and the file name, never the whole path. */
 function fileWords(v: unknown): string {
-  const p = String(v ?? "").replace(/\\/g, "/");
+  // a path comes from the call's arguments: cleaned like any other untrusted text before it is shown
+  const p = untrusted(String(v ?? ""), 200).replace(/\\/g, "/");
   if (!p || /default name/.test(p)) return "my backups folder";
   const parts = p.split("/").filter(Boolean);
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;

@@ -22,7 +22,7 @@ describe("sign-in messages (EIP-4361)", () => {
     const e = explainSignature({ request: { type: "message", message: siwe({ expires: "2027-01-20T10:00:00Z" }) }, lookup, now: NOW });
     expect(e).toMatchObject({ severity: "notable", headline: "Sign in to app.example.org", confirmFirst: true, reversible: "no", confirmReason: "it signs in to a website as the profile" });
     expect(e.what).toBe("sign in to app.example.org as my profile");
-    expect(e.effects[0]).toBe("app.example.org will treat me as logged in as 0x7F88…0ed2, until 2027-01-20 10:00:00 UTC.");
+    expect(e.effects[0]).toBe("app.example.org will treat me as logged in as 0x7F88…0ed2, until 2027-01-20 10:00 UTC.");
     expect(e.effects[1]).toBe("It moves nothing by itself: no coins, no tokens, no permissions.");
     expect(e.dangers).toEqual([]);
   });

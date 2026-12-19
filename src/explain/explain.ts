@@ -14,7 +14,7 @@ import { DATA_KEYS } from "../lsp/constants.ts";
 import { classifyDataKey } from "../lsp/schemas.ts";
 import { UP_ABI } from "../lsp/abis.ts";
 import { stateChangesFromLogs } from "./changes.ts";
-import { cap, joinAnd, nativeAmount, plural, shortAddress, tokenAmount, tokenName, who, UNLIMITED } from "./format.ts";
+import { cap, joinAnd, nativeAmount, plural, shortAddress, stripUnsafe, tokenAmount, tokenName, who, UNLIMITED } from "./format.ts";
 import { describeDataKey } from "./keys.ts";
 import { ALL_REGULAR_NOTE, EMPTY_SNAPSHOT, assessPermissionsChange, buildChange, permissionRows, type Assessment, type ModuleChange, type Snapshot } from "./risk.ts";
 import { PERMISSIONS } from "../lsp/constants.ts";
@@ -34,7 +34,10 @@ export interface ActionInput {
   /** "my" (the agent's own profile), "your" (the human's profile the agent was let into) or "the". */
   profileWord?: "my" | "your" | "the";
   calls: PlannedCall[];
-  /** Raw profile calldata when the action is not a list of calls (setData, setDataBatch, ownership functions). */
+  /**
+   * Raw profile calldata (setData, setDataBatch, ownership functions). An action can carry it next to `calls`
+   * (account 4337 enable --deposit, disable --withdraw): then both parts are read.
+   */
   payload?: Hex;
   /** The state before, for permission changes (risk.ts Snapshot); without it everything counts as new (fail closed). */
   snapshot?: Snapshot;
@@ -42,7 +45,7 @@ export interface ActionInput {
   /** The name of a function from the known-function registry (the bundled selector table), if it has one. */
   functionName?: (selector: string) => string | undefined;
   /** Facts only the chain can tell (read by run.ts): is the new owner a Key Manager of this profile, which renounce step. */
-  facts?: { newOwnerIsKeyManager?: boolean; renounceFinal?: boolean };
+  facts?: { newOwnerIsKeyManager?: boolean; renounceFinal?: boolean; /** Contracts whose target() is this profile: its Key Managers (also a pending one). */ keyManagers?: string[] };
   /** true: the action ran; say what happened (the simulation holds the receipt's logs). */
   done?: boolean;
 }
@@ -109,6 +112,9 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const sel = (data: Hex | undefined): string => (data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x");
 const NO_UNDO_SEND = "A transfer can't be taken back. Only the recipient can send it back.";
+const KM_EXECUTE = parseAbi(["function execute(bytes payload) payable returns (bytes)"]);
+/** At most this many dangers of one kind are spelled out; the rest are counted. */
+const MAX_SAME_DANGER = 5;
 
 /** Reads one call. Admin writes (setData on the profile, ownership functions) are returned as writes and modules. */
 function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts: Act[]; writes: { key: Hex; value: Hex }[]; modules: ModuleChange[] }): void {
@@ -146,6 +152,15 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
 
   // the profile's own functions, reached through execute (or as the raw payload): data writes, ownership, nested calls
   const onProfile = eq(c.to, L.profile);
+  // a call through a Key Manager of this profile (also a pending one, e.g. to accept ownership): what it carries runs
+  // on the profile. Only for a contract the chain says is this profile's Key Manager (facts), never on its word.
+  if (!onProfile && L.profile && depth < 3 && s === "0x09c5eabe" && input.facts?.keyManagers?.some((k) => eq(k, c.to))) {
+    try {
+      const km = decodeFunctionData({ abi: KM_EXECUTE, data: c.data });
+      readCall({ to: L.profile, value: c.value, data: km.args[0], operation: 0 }, input, depth + 1, out);
+      return;
+    } catch {}
+  }
   let up;
   try {
     up = decodeFunctionData({ abi: UP_ABI, data: c.data });
@@ -241,12 +256,37 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           if (a.length === 5) return bytes32(a[2]) ? sendAct(a[0], a[1], `the NFT ${id(a[2])} of ${tk}`, tokenChange(a[0], a[1], undefined, String(a[2]))) : sendAct(a[0], a[1], tokenAmount(token, a[2], L), tokenChange(a[0], a[1], a[2]));
           return sendAct(L.profile ?? token, a[0], tokenAmount(token, a[1], L), tokenChange(L.profile ?? token, a[0], a[1]));
         case "transferBatch": {
-          const n = (a[1] as unknown[]).length;
-          const nft = (a[2] as unknown[]).every(bytes32);
-          const total = nft ? `${plural(n, "NFT")} of ${tk}` : tokenAmount(token, (a[2] as bigint[]).reduce((x, y) => x + BigInt(y), 0n), L);
-          const first = sendAct((a[0] as string[])[0] ?? ZERO, (a[1] as string[])[0] ?? ZERO, total, tokenChange((a[0] as string[])[0] ?? ZERO, (a[1] as string[])[0] ?? ZERO));
-          const tos = [...new Set((a[1] as string[]).map((x) => x.toLowerCase()))];
-          return { ...first, title: `Send ${total} to ${plural(tos.length, "recipient")}`, line: t(`send ${total} from my profile to ${tos.length === 1 ? who(tos[0], L) : plural(tos.length, "recipient")}`, `sent ${total} from my profile to ${tos.length === 1 ? who(tos[0], L) : plural(tos.length, "recipient")}`) };
+          const froms = a[0] as string[];
+          const tos = a[1] as string[];
+          const amounts = a[2] as (bigint | string)[];
+          const n = Math.max(froms.length, tos.length, amounts.length);
+          const nft = amounts.every(bytes32);
+          const total = nft ? `${plural(tos.length, "NFT")} of ${tk}` : tokenAmount(token, (amounts as bigint[]).reduce((x, y) => x + BigInt(y), 0n), L);
+          // every item is judged, not only the first: a burn, a send to the token itself or someone else's tokens at any index
+          const each = Array.from({ length: n }, (_x, i) => {
+            const one = amounts[i] === undefined ? "an item" : nft ? `the NFT ${id(amounts[i])} of ${tk}` : tokenAmount(token, amounts[i] as bigint, L);
+            return sendAct(froms[i] ?? ZERO, tos[i] ?? ZERO, one, tokenChange(froms[i] ?? ZERO, tos[i] ?? ZERO));
+          });
+          const first = each[0] ?? sendAct(ZERO, ZERO, total, tokenChange(ZERO, ZERO));
+          const seenText = new Set<string>();
+          const all = each.flatMap((x) => x.dangers).filter((x) => (seenText.has(x.text) ? false : (seenText.add(x.text), true)));
+          const dangers: Danger[] = [];
+          for (const idOf of ["X8", "X9", "X10"]) {
+            const same = all.filter((x) => x.id === idOf);
+            dangers.push(...same.slice(0, MAX_SAME_DANGER));
+            if (same.length > MAX_SAME_DANGER) dangers.push({ id: idOf, tone: same[0].tone, text: `The same goes for ${plural(same.length - MAX_SAME_DANGER, "more item")} of this batch.` });
+          }
+          if (froms.length !== tos.length || tos.length !== amounts.length) dangers.push({ id: "X13", tone: "caution", text: "The lists of this batch do not have the same length, so I can't match every amount to its recipient." });
+          const severity: Severity = dangers.some((x) => x.tone === "danger") ? "danger" : dangers.length ? "caution" : "routine";
+          const uniqueTos = [...new Set(tos.map((x) => x.toLowerCase()))];
+          const allMine = froms.every((f) => eq(f, L.profile) || eq(f, L.signer));
+          const where = uniqueTos.length === 1 ? who(uniqueTos[0], L) : plural(uniqueTos.length, "recipient");
+          const { reason: _r, ...rest } = first;
+          return {
+            ...rest, severity, dangers, ...(dangers[0] ? { reason: "it is not a plain transfer from my own profile" } : {}),
+            title: `Send ${total} to ${plural(uniqueTos.length, "recipient")}`,
+            line: allMine ? t(`send ${total} from my profile to ${where}`, `sent ${total} from my profile to ${where}`) : t(`move ${total} to ${where}, some of it from other accounts`, `moved ${total} to ${where}, some of it from other accounts`),
+          };
         }
         case "transferFrom":
         case "safeTransferFrom":
@@ -280,8 +320,16 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
             reversible: "no", reversibleNote: away ? NO_UNDO_SEND : "It can be paid in again.", ...(away ? { reason: "it sends the profile's gas deposit to another address" } : {}),
           };
         }
-        case "depositTo":
-          return { kind: "send", title: `Add ${nativeAmount(c.value, L)} to a gas deposit`, line: t(`add ${nativeAmount(c.value, L)} from ${source} to the gas deposit of ${who(a[0], L)}`, `added ${nativeAmount(c.value, L)} from ${source} to the gas deposit of ${who(a[0], L)}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: "A gas deposit can be withdrawn again by its owner." };
+        case "depositTo": {
+          // only the account named in the call can take a gas deposit out again: paid into another account's, it is gone
+          const amount = nativeAmount(c.value, L);
+          const away = !eq(a[0], L.profile);
+          return {
+            kind: "send", title: `Add ${amount} to a gas deposit`, line: t(`add ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`, `added ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`),
+            severity: away ? "caution" : "routine", dangers: away ? [{ id: "X11", tone: "caution", text: `The money goes into the gas deposit of another account, ${who(a[0], L)}, not my profile's. Only that account can take it out again.` }] : [],
+            reversible: away ? "no" : "yes", reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.", ...(away ? { reason: "it pays into another account's gas deposit" } : {}),
+          };
+        }
         case "follow":
         case "unfollow":
           return { kind: "social", title: `${cap(d.functionName)} ${who(a[0], L)}`, line: t(`${d.functionName} ${who(a[0], L)}`, `${d.functionName}ed ${who(a[0], L)}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: d.functionName === "follow" ? "A follow can be undone any time." : "You can follow again any time." };
@@ -328,19 +376,35 @@ export function explainAction(input: ActionInput): Explanation {
   const P = input.profileWord ?? "the";
   const done = input.done === true;
   const parts = { acts: [] as Act[], writes: [] as { key: Hex; value: Hex }[], modules: [] as ModuleChange[] };
-  const calls: PlannedCall[] = input.calls.length ? input.calls : input.payload && L.profile ? [{ to: L.profile, value: 0n, data: input.payload, operation: 0 }] : [];
+  // both parts of an action that carries calls and a profile payload are read (the payload is never dropped)
+  const calls: PlannedCall[] = [...input.calls, ...(input.payload && L.profile ? [{ to: L.profile, value: 0n, data: input.payload, operation: 0 } as PlannedCall] : [])];
   for (const c of calls) readCall(c, input, 0, parts);
 
   const sim = input.simulation;
   const previewed = sim?.report.method === "eth_simulateV1" || sim?.report.method === "receipt";
   const allChanges = sim && previewed && !sim.report.reverted ? stateChangesFromLogs(sim.logs, L, done) : [];
-  // a very long list (a large batch, a busy contract) is cut for the output; the profile's net changes are always kept
+  // A very long list (a large batch, a busy contract, a contract that floods the log on purpose) is cut for the
+  // output only. Everything below that judges the action (admin writes, approvals, assets leaving, ownership) reads
+  // ALL changes; and what is shown keeps the changes that matter first, so events nobody can read never push an
+  // approval or a permission change out of the list. The profile's net changes are always kept.
   const MAX_CHANGES = 80;
-  const cut = allChanges.length > MAX_CHANGES ? allChanges.length - MAX_CHANGES : 0;
-  const simChanges = cut ? [...allChanges.filter((c) => c.kind !== "balance").slice(0, MAX_CHANGES), ...allChanges.filter((c) => c.kind === "balance")] : allChanges;
+  const noise = (c: StateChange) => c.kind === "plumbing" || c.kind === "unknown";
+  const listed = allChanges.filter((c) => c.kind !== "balance");
+  const cut = listed.length > MAX_CHANGES ? listed.length - MAX_CHANGES : 0;
+  const kept = cut ? new Set([...listed.filter((c) => !noise(c)), ...listed.filter(noise)].slice(0, MAX_CHANGES)) : undefined;
+  const simChanges = kept ? [...listed.filter((c) => kept.has(c)), ...allChanges.filter((c) => c.kind === "balance")] : allChanges;
+  const cutUnread = kept ? listed.filter((c) => !kept.has(c) && c.kind === "unknown").length : 0;
 
   // admin writes: what the simulation shows the profile's data really becomes, else what the call says it writes
-  const simWrites = simChanges.filter((c): c is Extract<StateChange, { kind: "data" }> => c.kind === "data" && eq(c.contract, L.profile) && classifyDataKey(c.key).admin).map((c) => ({ key: c.key, value: c.value ?? ("0x" as Hex) }));
+  const simWrites = allChanges.filter((c): c is Extract<StateChange, { kind: "data" }> => c.kind === "data" && eq(c.contract, L.profile) && classifyDataKey(c.key).admin).map((c) => ({ key: c.key, value: c.value ?? ("0x" as Hex) }));
+  // A profile's DataChanged event carries at most the first 256 bytes of a value. For a longer one (a long allowed
+  // list) the simulation proves the key and its beginning; the rest is taken from the call's own write when that
+  // write starts with exactly what the event shows, so a long list is not misread as cut off.
+  for (const w of simWrites) {
+    if (w.value.length !== 2 + 512) continue;
+    const planned = parts.writes.findLast((p) => eq(p.key, w.key));
+    if (planned && planned.value.length > w.value.length && planned.value.toLowerCase().startsWith(w.value.toLowerCase())) w.value = planned.value;
+  }
   const writes = simWrites.length ? simWrites : parts.writes;
   const undeclared = simWrites.length > 0 && parts.writes.length === 0;
   let assessment: Assessment | undefined;
@@ -392,7 +456,7 @@ export function explainAction(input: ActionInput): Explanation {
     }
     for (const m of assessment.modules) if (!effects.includes(m.text)) effects.push(m.text);
     dangers.push(...assessment.warnings);
-    reasons.push(assessment.lockout ? "it could lock everyone out of the profile" : assessment.invalid ? "the profile's Key Manager would reject it" : parts.modules.some((m) => m.kind === "ownership") ? "it changes who owns the profile" : assessment.permissionWrite ? "it changes who may act for the profile and what they may do" : "it changes code that runs for the profile");
+    reasons.push(assessment.lockout ? "it could lock everyone out of the profile" : assessment.invalid ? (assessment.unreadable ? "I can't read this permission change" : "the profile's Key Manager would reject it") : parts.modules.some((m) => m.kind === "ownership") ? "it changes who owns the profile" : assessment.permissionWrite ? "it changes who may act for the profile and what they may do" : "it changes code that runs for the profile");
     if (undeclared && !done) {
       severity = "danger";
       dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who controls ${P} profile. Treat it as a takeover attempt unless you started this yourself.` });
@@ -408,36 +472,57 @@ export function explainAction(input: ActionInput): Explanation {
     for (const c of shown) effects.push(cap(c.text));
   }
 
-  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here.`);
+  if (cut) effects.push(`…and ${plural(cut, "more change")} that ${cut === 1 ? "is" : "are"} not listed here${cutUnread ? ` (${cutUnread === cut ? "all" : cutUnread} of them events I can't read)` : ""}. Everything was checked, also what is not listed.`);
 
   if (sim?.report.reverted && !done) {
     severity = worst(severity, "caution");
-    dangers.unshift({ id: "X0", tone: "caution", text: `Right now it would fail (${sim.report.reverted}), and nothing would change.` });
+    // the reason comes from the contract: simulate.ts quotes and cleans it; here it is cleaned again and cut (defence in depth)
+    dangers.unshift({ id: "X0", tone: "caution", text: `Right now it would fail (${stripUnsafe(sim.report.reverted, 260)}), and nothing would change.` });
     reasons.unshift("it would fail right now");
+  }
+  if (sim?.report.incomplete && !done) {
+    severity = worst(severity, "caution");
+    dangers.push({ id: "X12", tone: "caution", text: `${sim.report.incomplete} Something may be missing from this explanation.` });
+    reasons.push("the preview was too large to read completely");
   }
   if (!done) {
     // the simulation against the calls: rights and assets the calls did not announce
     const planned = parts.acts.map((a) => a.change).filter((c): c is StateChange => !!c);
     const announced = (c: StateChange) => planned.some((p) => p.kind === c.kind && (p.kind !== "approval" || (c.kind === "approval" && eq(p.spender, c.spender) && eq(p.token, c.token))) && (p.kind !== "token" || (c.kind === "token" && eq(p.token, c.token))));
-    for (const c of simChanges) {
-      if (c.kind === "approval" && !c.revoked && eq(c.owner, L.profile) && !announced(c)) {
-        severity = worst(severity, c.unlimited ? "danger" : "caution");
-        dangers.push({ id: c.unlimited ? "X3" : "X4", tone: c.unlimited ? "danger" : "caution", text: `The simulation shows a right the call did not announce: ${c.text}.` });
-        reasons.push("it lets someone else take assets out of the profile later");
-      }
+    // every change is checked, not only the ones listed (a flood of other events must not hide a right or a takeover)
+    const rights: StateChange[] = [];
+    const leaving: StateChange[] = [];
+    let ownershipChange = false;
+    for (const c of allChanges) {
+      if (c.kind === "approval" && !c.revoked && eq(c.owner, L.profile) && !announced(c)) rights.push(c);
       if ((c.kind === "token" || c.kind === "native") && eq(c.from, L.profile) && !announced(c) && !parts.acts.some((a) => a.kind === "send" && c.kind === "native" && parts.acts.length === 1)) {
         const quiet = parts.acts.every((a) => a.kind === "known-call" || a.kind === "unknown-call");
-        if (quiet || c.kind === "token") {
-          severity = worst(severity, "caution");
-          dangers.push({ id: "X5", tone: "caution", text: `The simulation shows assets leaving my profile that the call does not name: ${c.text}.` });
-        }
+        if (quiet || c.kind === "token") leaving.push(c);
       }
-      if (c.kind === "ownership" && eq(c.contract, L.profile) && !parts.modules.some((m) => m.kind === "ownership")) {
-        severity = "danger";
-        dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who owns ${P} profile.` });
-      }
+      if (c.kind === "ownership" && eq(c.contract, L.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    const unread = simChanges.filter((c) => c.kind === "unknown").length;
+    if (rights.length) {
+      const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
+      severity = worst(severity, unlimited.length ? "danger" : "caution");
+      // unlimited rights first; a long list is counted after the first few
+      const ordered = [...unlimited, ...rights.filter((c) => !unlimited.includes(c))];
+      for (const c of ordered.slice(0, MAX_SAME_DANGER)) {
+        const u = c.kind === "approval" && c.unlimited;
+        dangers.push({ id: u ? "X3" : "X4", tone: u ? "danger" : "caution", text: `The simulation shows a right the call did not announce: ${c.text}.` });
+      }
+      if (ordered.length > MAX_SAME_DANGER) dangers.push({ id: unlimited.length > MAX_SAME_DANGER ? "X3" : "X4", tone: unlimited.length > MAX_SAME_DANGER ? "danger" : "caution", text: `The simulation shows ${plural(ordered.length - MAX_SAME_DANGER, "more right")} like these that the call did not announce.` });
+      reasons.push("it lets someone else take assets out of the profile later");
+    }
+    if (leaving.length) {
+      severity = worst(severity, "caution");
+      for (const c of leaving.slice(0, MAX_SAME_DANGER)) dangers.push({ id: "X5", tone: "caution", text: `The simulation shows assets leaving my profile that the call does not name: ${c.text}.` });
+      if (leaving.length > MAX_SAME_DANGER) dangers.push({ id: "X5", tone: "caution", text: `The simulation shows ${plural(leaving.length - MAX_SAME_DANGER, "more move")} like these out of my profile that the call does not name.` });
+    }
+    if (ownershipChange) {
+      severity = "danger";
+      dangers.unshift({ id: "X2", tone: "danger", text: `The call does not say so, but the simulation shows it changes who owns ${P} profile.` });
+    }
+    const unread = allChanges.filter((c) => c.kind === "unknown").length;
     if (unread) dangers.push({ id: "X7", tone: "info", text: `${plural(unread, "event")} in the simulation ${unread === 1 ? "is" : "are"} of a kind I can't read, so I can't tell you everything this does.` });
     if (sim && !previewed && parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call")) {
       dangers.push({ id: "X6", tone: "caution", text: "The effects could not be previewed, so I can only tell you what the call says, not what it really does." });
@@ -472,8 +557,11 @@ export function explainAction(input: ActionInput): Explanation {
       else if (b.action === "remove" || b.action === "remove-self") core = `${done ? "removed" : "remove"} ${c}${many} from ${P} profile's controllers`;
       else if (b.edit === "noop") core = `${done ? "re-wrote" : "re-write"} the permissions of ${c} without changing them`;
       else core = `${done ? "changed" : "change"} what ${c}${many} may do on ${P} profile${got.length ? `: it gets ${names(got)}` : ""}${lost.length ? `${got.length ? ";" : ":"} it loses ${names(lost)}` : ""}${!got.length && !lost.length ? " (its allowed list)" : ""}`;
-    } else core = `${done ? "changed" : "change"} code that runs for ${P} profile (${assessment.tag.toLowerCase()})`;
-    if (parts.acts.length) core += `, and ${plural(parts.acts.length, "more thing")}`;
+    } else if (!parts.modules.length && !assessment.modules.length) core = `${done ? "wrote" : "write"} a controller key I can't read on ${P} profile`;
+    else core = `${done ? "changed" : "change"} code that runs for ${P} profile (${assessment.tag.toLowerCase()})`;
+    // the other part of the action is named when it is one thing (a deposit next to a permission change), else counted
+    if (parts.acts.length === 1) core += `, and also ${line(parts.acts[0].line)}`;
+    else if (parts.acts.length) core += `, and ${plural(parts.acts.length, "more thing")}`;
   } else if (first) {
     headline = parts.acts.length > 1 ? `${first.title}, and ${plural(parts.acts.length - 1, "more step")}` : first.title;
     core = parts.acts.length <= 2 ? joinAnd(parts.acts.map((a) => line(a.line))) : `${line(first.line)}, and ${plural(parts.acts.length - 1, "more step")}`;

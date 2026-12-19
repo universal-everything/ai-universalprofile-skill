@@ -91,7 +91,12 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 const VALUE_RECEIVED = TYPE_IDS.LSP0ValueReceived.toLowerCase();
 const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
+/** A log of the shape a node returns (the simulation checks this before; a receipt's logs are checked here). */
+const wellFormed = (log: RawLog): boolean =>
+  !!log && typeof log.address === "string" && Array.isArray(log.topics) && log.topics.length <= 4 && log.topics.every((t) => typeof t === "string" && /^0x[0-9a-fA-F]{64}$/.test(t)) && typeof log.data === "string" && /^0x(?:[0-9a-fA-F]{2})*$/.test(log.data);
+
 function decode(log: RawLog): { name: string; args: Record<string, any>; family: Family } | undefined {
+  if (!wellFormed(log)) return undefined;
   const topic0 = log.topics[0]?.toLowerCase();
   if (!topic0) return undefined;
   for (const c of BY_TOPIC.get(topic0) ?? []) {
@@ -131,11 +136,20 @@ export function stateChangesFromLogs(logs: readonly RawLog[], lookup: Lookup, pa
   // A receipt has no transfer logs for native coin (only a simulation with traceTransfers has): there the moves are
   // read from the accounts' own events, ERC725X Executed (value out) and LSP0 UniversalReceiver (value received).
   const traced = logs.some((l) => eq(l.address, NATIVE_LOG_ADDRESS));
-  const fromEvents = new Set<string>();
-  const nativeMove = (from: string, to: string, amount: bigint) => {
+  // One move can show twice: as the sender's Executed and as the receiver's "value received" notification. Each
+  // pairs with one event of the other side at most, so two sends of the same amount in one batch stay two moves.
+  const unpaired = new Map<string, { sent: number; received: number }>();
+  const nativeMove = (from: string, to: string, amount: bigint, side: "sent" | "received") => {
+    if (traced || amount === 0n) return;
     const key = `${from.toLowerCase()}|${to.toLowerCase()}|${amount}`;
-    if (traced || amount === 0n || fromEvents.has(key)) return;
-    fromEvents.add(key);
+    const p = unpaired.get(key) ?? { sent: 0, received: 0 };
+    unpaired.set(key, p);
+    const other = side === "sent" ? "received" : "sent";
+    if (p[other] > 0) {
+      p[other]--; // the same move, already listed from the other side
+      return;
+    }
+    p[side]++;
     bump("native", from, to, amount);
     out.push({ kind: "native", from: getAddress(from), to: getAddress(to), amount: amount.toString(), text: moveText(nativeAmount(amount, lookup), from, to, lookup, past) });
   };
@@ -145,11 +159,14 @@ export function stateChangesFromLogs(logs: readonly RawLog[], lookup: Lookup, pa
     try {
       address = getAddress(log.address);
     } catch {
+      // not even an address: still an event that happened and that the skill can't read (never hidden)
+      out.push({ kind: "unknown", address: ZERO as Address, text: "an event the skill can't read, from a contract it can't name" });
       continue;
     }
     const d = decode(log);
     if (!d) {
-      out.push({ kind: "unknown", address, ...(log.topics[0] ? { topic0: log.topics[0] as Hex } : {}), text: `an event the skill can't read, from ${who(address, lookup)}` });
+      const topic0 = wellFormed(log) ? log.topics[0] : undefined;
+      out.push({ kind: "unknown", address, ...(topic0 ? { topic0: topic0 as Hex } : {}), text: `an event the skill can't read, from ${who(address, lookup)}` });
       continue;
     }
     const a = d.args;
@@ -230,8 +247,8 @@ export function stateChangesFromLogs(logs: readonly RawLog[], lookup: Lookup, pa
       }
       default:
         // CALL (0) with value: the account sent coins to the target; a value-received notification: it got them
-        if (d.name === "Executed" && a.operationType === 0n) nativeMove(address, a.target, a.value);
-        if (d.name === "UniversalReceiver" && String(a.typeId).toLowerCase() === VALUE_RECEIVED) nativeMove(a.from, address, a.value);
+        if (d.name === "Executed" && a.operationType === 0n) nativeMove(address, a.target, a.value, "sent");
+        if (d.name === "UniversalReceiver" && String(a.typeId).toLowerCase() === VALUE_RECEIVED) nativeMove(a.from, address, a.value, "received");
         out.push({ kind: "plumbing", address, event: d.name, text: PLUMBING[d.name] ?? d.name });
     }
   }

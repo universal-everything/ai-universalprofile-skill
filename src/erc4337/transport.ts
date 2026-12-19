@@ -170,6 +170,7 @@ export const userOpTransport: ExecTransport = {
       path: "userop (ERC-4337, EntryPoint v0.6, Extension4337)",
       profile: s.profile,
       signer: signer.address,
+      keyManager: s.keyManager,
       entryPoint,
       extension: s.extension.linked,
       mode,

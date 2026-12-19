@@ -107,8 +107,9 @@ export interface ParsedApproval {
  */
 export function parseApproval(input: string | undefined): ParsedApproval | undefined {
   if (input === undefined) return undefined;
+  // nothing given is "no approval"; something given that is only quotes or punctuation is not a code (refused below)
+  if (String(input).trim() === "") return undefined;
   const raw = String(input).trim().replace(/^[`'"“”‘’\s]+|[`'"“”‘’\s.!]+$/g, "");
-  if (raw === "") return undefined;
   const m = /^(?:([A-Za-z]+)[\s:]+)?([A-Za-z0-9][A-Za-z0-9\s-]*)$/.exec(raw);
   let word: string | undefined;
   let rest = raw;
@@ -356,7 +357,9 @@ const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}�
 export function describeAction(req: ConsentRequest): string {
   const s = req.summary ?? {};
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-  const what = str(req.describe) ?? str(s.effect) ?? str(s.action) ?? str(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
+  // (this fallback has no cleaner of its own: control and invisible characters are dropped and the text is cut)
+  const plain = (v: unknown) => str(v)?.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").slice(0, 300);
+  const what = plain(req.describe) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
   return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
 

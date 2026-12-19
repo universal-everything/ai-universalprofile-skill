@@ -209,7 +209,9 @@ export interface RpcManager {
    * One request to the endpoint `request` uses, without failover and without demoting it: for optional methods a
    * node may not offer (eth_simulateV1). Throws the node's own error.
    */
-  ask?<T = unknown>(chainId: number, method: string, params?: unknown[], timeoutMs?: number): Promise<T>;
+  ask?<T = unknown>(chainId: number, method: string, params?: unknown[], timeoutMs?: number, read?: (res: Response) => Promise<unknown>): Promise<T>;
+  /** The URL of the endpoint `request` uses right now (undefined before the first request of this process). */
+  inUse?(chainId: number): Promise<string | undefined>;
   ranked(chainId: number): RpcEndpoint[];
   verify(chainId: number): Promise<RpcHealth[]>;
 }
@@ -336,6 +338,12 @@ export interface ConsentRequest {
    * only: it is never part of the digest.
    */
   explain?: Explanation;
+  /**
+   * For a request that carries both `calls` and a profile payload (`body.payload`): the payload runs after the calls
+   * (default: before them). Read only by the preview (explain/simulate.ts), so both parts are simulated in the order
+   * they will run. Never part of the digest.
+   */
+  payloadAfterCalls?: boolean;
 }
 
 export interface Flags {
