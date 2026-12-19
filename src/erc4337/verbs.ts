@@ -377,7 +377,7 @@ defineVerb({
     { name: "pre-verification-gas", type: "string", description: "Override preVerificationGas." },
     { name: "max-fee-per-gas", type: "string", description: "Override maxFeePerGas (wei or with unit)." },
     { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." },
-    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Bound by the approval code." },
+    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Above the default it needs the human's approval code, which binds it." },
   ],
   examples: ["up exec userop --chain 4201 --to 0x… --value '0.01 ether'", "up exec userop --chain 4201 --calls '[{\"to\":\"0x…\",\"value\":\"1000\"},{\"to\":\"0x…\",\"data\":\"0x…\"}]'"],
   async run(ctx, a) {

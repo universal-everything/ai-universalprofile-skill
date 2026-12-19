@@ -1074,7 +1074,7 @@ Same inputs as exec send: --to --value --data | --fn --args, or --calls JSON, or
 | `--pre-verification-gas` | string |  | Override preVerificationGas. |
 | `--max-fee-per-gas` | string |  | Override maxFeePerGas (wei or with unit). |
 | `--max-priority-fee-per-gas` | string |  | Override maxPriorityFeePerGas (wei or with unit). |
-| `--max-prefund` | string |  | Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Bound by the approval code. |
+| `--max-prefund` | string |  | Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Above the default it needs the human's approval code, which binds it. |
 
 Examples:
 

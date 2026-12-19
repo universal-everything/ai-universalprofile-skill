@@ -266,6 +266,25 @@ describe("design-review fixes (D8)", () => {
   it("MEDIUM-1: the fee ceiling is in say", async () => {
     expect((await issueCode(home, send({ feeCeiling: 10n ** 16n }))).say).toContain(`fee ceiling ${10n ** 16n} wei`);
   });
+
+  it("MEDIUM-1 gap (re-check): a fee ceiling above the 0.01 native default needs the human's code; at or below it --yes acts alone", async () => {
+    const { decideFor } = await import("../../support/context.ts");
+    const userop = (feeCeiling: bigint) => send({ verb: "exec userop", calls: [{ to: TO, value: 0n, data: "0x", operation: 0 }], feeCeiling });
+    for (const ceiling of [10n ** 16n, 10n ** 15n]) expect((await decideFor(home, { yes: true }, userop(ceiling))).via).toBe("policy");
+    const high = userop(10n ** 18n);
+    const e = await decideFor(home, { yes: true }, high).then(() => undefined, (x) => x);
+    expect(e).toMatchObject({ code: "POLICY_DENIED" });
+    expect(e.message).toContain(`fee ceiling ${10n ** 18n} wei is above the default ${10n ** 16n} wei`);
+    const offer = e.details.approval;
+    expect(offer.say).toContain(`fee ceiling ${10n ** 18n} wei`);
+    // the preview issues the code too, naming the higher ceiling
+    const preview = await decideFor(home, { dryRun: true, yes: false }, high);
+    expect(preview.approval?.say).toContain(`fee ceiling ${10n ** 18n} wei`);
+    // the code works for exactly that call: not for a still higher ceiling, once for this one, never twice
+    await expect(decideFor(home, { approval: preview.approval!.reply }, userop(2n * 10n ** 18n))).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    expect((await decideFor(home, { approval: preview.approval!.reply }, high)).via).toBe("code");
+    await expect(decideFor(home, { approval: preview.approval!.reply }, high)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+  });
 });
 
 describe("D8 HIGH-4: withinApproved covers only the steps of the approved plan", () => {

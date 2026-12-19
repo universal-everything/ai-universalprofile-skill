@@ -8,7 +8,7 @@
 //
 // Only approval.ts imports it (statically), so it stays inside the lazy approval chunk (lib/approval.mjs).
 import type { ConsentRequest, Hex, VerbContext } from "./types.ts";
-import { policyAllows, utcDay, type DailyCounter, type DelegationPolicy } from "./policy.ts";
+import { DEFAULT_USEROP_FEE_CEILING, policyAllows, utcDay, type DailyCounter, type DelegationPolicy } from "./policy.ts";
 import { paths, readJson, writeJson } from "./home.ts";
 import { UpError } from "./errors.ts";
 import { withLock } from "./lock.ts";
@@ -35,6 +35,8 @@ const COUNTER_LOCK = "counter";
 export async function evaluatePolicy(ctx: VerbContext, policy: DelegationPolicy, req: ConsentRequest): Promise<string | undefined> {
   const top = policyAllows(policy, req);
   if (!top.ok) return top.reason;
+  // a user operation's fee ceiling above the default (exec userop --max-prefund) is a limit the agent cannot raise alone
+  if (req.feeCeiling !== undefined && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) return `fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`;
   for (const c of req.calls ?? []) {
     const v = policyAllows(policy, { ...req, calls: undefined, outside: undefined, target: c.to, selector: selectorOf(c.data), value: c.value });
     if (!v.ok) return `call to ${c.to}: ${v.reason}`;

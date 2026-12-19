@@ -475,6 +475,8 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     expect(low.code).toBe("POLICY_DENIED");
     const d = low.details as any;
     expect(BigInt(d.suggestedMaxPrefund)).toBeGreaterThanOrEqual(BigInt(d.requiredPrefund));
+    // the hint says when a higher ceiling needs the human's code
+    expect(low.hint).toMatch(BigInt(d.suggestedMaxPrefund) > 10n ** 16n ? /needs the human's approval code/ : /no code needed/);
     expect(spy.signatures).toBe(0);
     // the suggested ceiling: the preview's code passes the real call with the same flag (gas may move in between)
     const { offer, result } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "9", "max-prefund": d.suggestedMaxPrefund });
@@ -490,6 +492,33 @@ describe("ERC-4337 opt-in module (EntryPoint v0.6 + Extension4337) on a local EV
     const reply = p1.issuedApprovals!()[0].reply;
     const a2 = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "9", "max-prefund": "1 ether" });
     await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a2 }), a2)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+  });
+
+  it("MEDIUM-1 gap (re-check): --max-prefund above 0.01 native needs the human's code; at or below it --yes acts alone", async () => {
+    // above the default: --yes alone is refused with a code, before anything is signed (arguments bound as the CLI binds them)
+    const v = getVerb("exec userop")!;
+    const a = coerceArgs(v, { chain, profile: A.up, to: recorder, value: "0", "max-prefund": "1 ether" });
+    const spy = spySigner(agent);
+    const high = await failure(v.run(testContext(home, spy.signer, { yes: true, args: a }), a));
+    expect(high.code).toBe("POLICY_DENIED");
+    expect(high.message).toMatch(/fee ceiling 1000000000000000000 wei is above the default 10000000000000000 wei/);
+    expect((high.details as any).approval.say).toContain("fee ceiling 1000000000000000000 wei");
+    expect(spy.signatures).toBe(0);
+    // the code works for exactly that call, once
+    const reply = (high.details as any).approval.reply as string;
+    const ok = await v.run(testContext(home, agent, { yes: false, approval: reply, args: a }), a);
+    expect((ok.data as any).status).toBe("success");
+    await expect(v.run(testContext(home, agent, { yes: false, approval: reply, args: a }), a)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    // the preview issues a code whose say names the higher ceiling
+    const { offer } = await previewThenApprove(home, agent, "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": "1 ether" });
+    expect(offer.say).toContain("fee ceiling 1000000000000000000 wei");
+    // at or below the default: --yes alone
+    for (const mp of ["0.01 ether", "0.005 ether"]) {
+      const r = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0", "max-prefund": mp });
+      expect((r.data as any).status).toBe("success");
+    }
+    const dflt = await run(testContext(home, agent, { yes: true }), "exec userop", { chain, profile: A.up, to: recorder, value: "0" });
+    expect((dflt.data as any).status).toBe("success");
   });
 
   it("raw --payload: consent sees the decoded value, target and inner selector; control-changing or unknown payloads are admin", async () => {

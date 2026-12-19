@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 8ad1a4546778 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint fd855fc852f9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -7825,6 +7825,7 @@ var policy_exports = {};
 __export(policy_exports, {
   ALWAYS_HUMAN_VERBS: () => ALWAYS_HUMAN_VERBS,
   DEFAULT_POLICY: () => DEFAULT_POLICY,
+  DEFAULT_USEROP_FEE_CEILING: () => DEFAULT_USEROP_FEE_CEILING,
   VALUE_MOVING_SELECTORS: () => VALUE_MOVING_SELECTORS,
   VALUE_MOVING_SIGNATURES: () => VALUE_MOVING_SIGNATURES,
   auditEvent: () => auditEvent,
@@ -7868,6 +7869,7 @@ var VALUE_MOVING_SIGNATURES = [
 ];
 var VALUE_MOVING_SELECTORS = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector(s).toLowerCase()));
 var ALWAYS_HUMAN_VERBS = /* @__PURE__ */ new Set(["policy set", "profile link"]);
+var DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
 var DEFAULT_POLICY = {
   version: 1,
   chains: ["*"],
@@ -7974,7 +7976,7 @@ async function liftX402Suspension(home) {
 
 // src/version.ts
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "8ad1a4546778" : "source";
+var SOURCE = true ? "fd855fc852f9" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -15285,9 +15287,9 @@ function bundlerError(e, method, label) {
 
 // src/erc4337/transport.ts
 init_errors();
+import { encodeFunctionData as encodeFunctionData17 } from "./vendor-viem.mjs";
 init_tx();
 init_transport();
-import { encodeFunctionData as encodeFunctionData17 } from "./vendor-viem.mjs";
 
 // src/erc4337/payload.ts
 init_errors();
@@ -15387,7 +15389,6 @@ function describeCalls(calls) {
 }
 
 // src/erc4337/transport.ts
-var DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
 function suggestCeiling(prefund) {
   const x = prefund * 2n;
   let p = 1n;
@@ -15499,7 +15500,7 @@ var userOpTransport = {
     if (prep.requiredPrefund > feeCeiling) {
       const suggested = suggestCeiling(prep.requiredPrefund);
       throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
-        hint: `if the human accepts that fee: exec userop --max-prefund ${suggested}, the same value in preview and real call`,
+        hint: suggested > DEFAULT_USEROP_FEE_CEILING ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"` : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling; no code needed)`,
         details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() }
       });
     }
@@ -15846,7 +15847,7 @@ defineVerb({
     { name: "pre-verification-gas", type: "string", description: "Override preVerificationGas." },
     { name: "max-fee-per-gas", type: "string", description: "Override maxFeePerGas (wei or with unit)." },
     { name: "max-priority-fee-per-gas", type: "string", description: "Override maxPriorityFeePerGas (wei or with unit)." },
-    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Bound by the approval code." }
+    { name: "max-prefund", type: "string", description: "Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Above the default it needs the human's approval code, which binds it." }
   ],
   examples: ["up exec userop --chain 4201 --to 0x… --value '0.01 ether'", `up exec userop --chain 4201 --calls '[{"to":"0x…","value":"1000"},{"to":"0x…","data":"0x…"}]'`],
   async run(ctx, a) {

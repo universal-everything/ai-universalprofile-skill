@@ -12,6 +12,7 @@
 import { encodeFunctionData, type Address, type Hex } from "viem";
 import type { Signer, VerbContext, Decision } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
+import { DEFAULT_USEROP_FEE_CEILING } from "../core/policy.ts";
 import { hintForRevert } from "../chain/tx.ts";
 import { registerTransport, type ExecOptions, type ExecOutcome, type ExecRequest, type ExecTransport } from "../exec/transport.ts";
 import { ENTRYPOINT_V06, entryPoint06Abi } from "./constants.ts";
@@ -50,11 +51,12 @@ export interface UserOpExecOptions extends ExecOptions {
 }
 
 /**
- * The fee ceiling of a user operation without --max-prefund: 0.01 native units. The op's requiredPrefund (the most
- * the profile's EntryPoint deposit can be charged) must not exceed it; the ceiling, not the moving gas price, is bound
- * in the approval digest, so a preview's code still passes when gas moves, and a bundler cannot inflate the fee.
+ * The fee ceiling of a user operation without --max-prefund (core/policy.ts): 0.01 native units. The op's
+ * requiredPrefund must not exceed the ceiling; the ceiling, not the moving gas price, is bound in the approval
+ * digest, so a preview's code still passes when gas moves, and a bundler cannot inflate the fee. A higher ceiling
+ * needs the human's code (policy-eval.ts).
  */
-export const DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+export { DEFAULT_USEROP_FEE_CEILING };
 
 /** A ceiling to suggest: twice the prefund, rounded up to one significant digit (e.g. 2,469,134 → 3,000,000). */
 export function suggestCeiling(prefund: bigint): bigint {
@@ -185,7 +187,9 @@ export const userOpTransport: ExecTransport = {
     if (prep.requiredPrefund > feeCeiling) {
       const suggested = suggestCeiling(prep.requiredPrefund);
       throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
-        hint: `if the human accepts that fee: exec userop --max-prefund ${suggested}, the same value in preview and real call`,
+        hint: suggested > DEFAULT_USEROP_FEE_CEILING
+          ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"`
+          : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling; no code needed)`,
         details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() },
       });
     }

@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 8ad1a4546778 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint fd855fc852f9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s9, $s10, $s11, $s12, $s13, $s16, $s40 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -22,7 +22,7 @@ const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } 
 const { x402Suspension } = $s40;
 
 // src/core/policy-eval.ts
-const { policyAllows, utcDay } = $s13;
+const { DEFAULT_USEROP_FEE_CEILING, policyAllows, utcDay } = $s13;
 const { paths, readJson, writeJson } = $s10;
 const { UpError: UpError2 } = $s9;
 const { withLock } = $s12;
@@ -152,6 +152,7 @@ var COUNTER_LOCK = "counter";
 async function evaluatePolicy(ctx, policy, req) {
   const top = policyAllows(policy, req);
   if (!top.ok) return top.reason;
+  if (req.feeCeiling !== void 0 && req.feeCeiling > DEFAULT_USEROP_FEE_CEILING) return `fee ceiling ${req.feeCeiling} wei is above the default ${DEFAULT_USEROP_FEE_CEILING} wei (0.01 native)`;
   for (const c2 of req.calls ?? []) {
     const v = policyAllows(policy, { ...req, calls: void 0, outside: void 0, target: c2.to, selector: selectorOf(c2.data), value: c2.value });
     if (!v.ok) return `call to ${c2.to}: ${v.reason}`;

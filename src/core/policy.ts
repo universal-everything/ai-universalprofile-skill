@@ -85,6 +85,13 @@ export const VALUE_MOVING_SELECTORS: ReadonlySet<string> = new Set(VALUE_MOVING_
  */
 export const ALWAYS_HUMAN_VERBS: ReadonlySet<string> = new Set(["policy set", "profile link"]);
 
+/**
+ * The fee ceiling of a user operation without --max-prefund: 0.01 native units (the most its prefund may charge the
+ * profile's EntryPoint deposit). Inside it the agent acts alone; a higher --max-prefund needs the human's code
+ * (policy-eval.ts), like any other action above a limit.
+ */
+export const DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+
 export const DEFAULT_POLICY: DelegationPolicy = {
   version: 1,
   chains: ["*"],
