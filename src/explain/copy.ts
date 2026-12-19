@@ -101,6 +101,7 @@ export const WARNING: Record<string, { tone: "danger" | "caution" | "info"; text
   W19a: { tone: "caution", text: "My key loses admin rights: I will no longer be able to add controllers. I may not be able to undo this myself." },
   W19b: { tone: "caution", text: "My key loses admin rights: I will no longer be able to edit permissions. I may not be able to undo this myself." },
   W20: { tone: "danger", text: "This might lock everyone out of {P} profile, completely and forever: after it, no controller can add controllers or change permissions, so nobody can repair the profile's access." },
+  W20u: { tone: "danger", text: "I couldn't read the current controllers of {P} profile, so this may lock everyone out of it, completely and forever: if no other controller can add controllers or change permissions afterwards, nobody can repair the profile's access. Check the controllers first, or try again when the network answers." },
   W20c: { tone: "info", text: "Other contracts keep admin rights ({list}), but they are not counted as a way back in: they may not be able to act for the profile." },
   W20s: { tone: "info", text: "Checked just now on the network: {count} with admin rights after this change." },
   W21: { tone: "danger", text: "This removes my own key from {P} profile: I will no longer be able to use it." },
@@ -114,6 +115,7 @@ export const WARNING: Record<string, { tone: "danger" | "caution" | "info"; text
   W25c: { tone: "danger", text: "The allowed-calls value is cut off." },
   W25d: { tone: "danger", text: "An allowed data key is {length} bytes long; the maximum is 32." },
   W25e: { tone: "danger", text: "The value is {length} bytes long; it must be an address." },
+  W25f: { tone: "danger", text: "It writes a controller key that is none of the three kinds the Key Manager knows (permissions, allowed contracts, allowed data), so I can't read this permission change." },
   W26: { tone: "caution", text: "I couldn't read its current permissions, so everything it will have is listed and checked as new." },
   W32: { tone: "info", text: "This changes {count} controllers. Each one is listed." },
   // ownership (LSP14), extensions (LSP17), Universal Receiver (LSP1)

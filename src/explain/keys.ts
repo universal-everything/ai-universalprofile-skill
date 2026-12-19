@@ -68,8 +68,12 @@ const MAPPINGS = KNOWN_KEYS.filter((r) => r.type === "Mapping");
 const ARRAYS = KNOWN_KEYS.filter((r) => r.type === "Array");
 const GROUP = L(DATA_KEYS.AddressPermissionsPrefix);
 
-/** The full-control key spaces of F9, as prefixes: an AllowedData entry inside or above them has no effect. */
-const OWN_PERMISSION_PREFIXES = [GROUP, L(DATA_KEYS.AddressPermissionsIndexPrefix), L(DATA_KEYS.LSP1UniversalReceiverDelegatePrefix).slice(0, 20), L(DATA_KEYS.LSP17ExtensionPrefix).slice(0, 20)];
+/**
+ * The full-control key spaces of F9, as their full prefixes (12 bytes for the two mappings): an AllowedData entry
+ * inside one of them has no effect. A shorter entry (the first 10 bytes of a mapping prefix, say) also matches keys
+ * outside the space, so it does have an effect and is reported as wide instead.
+ */
+const OWN_PERMISSION_PREFIXES = [GROUP, L(DATA_KEYS.AddressPermissionsIndexPrefix), L(DATA_KEYS.LSP1UniversalReceiverDelegatePrefix), L(DATA_KEYS.LSP17ExtensionPrefix)];
 
 function ownPermission(k: string, full: boolean): boolean {
   if (full) return classifyDataKey(`0x${k}` as Hex).admin;
@@ -107,7 +111,7 @@ export function describeDataKey(keyOrPrefix: string): DataKeyInfo {
       if (m.name.includes("<bytes4>")) {
         const sel = `0x${rest.slice(0, 8)}`;
         const fn = KNOWN_EXTENSION_SELECTORS[sel];
-        return { ...base, label: `the extension for the function ${fn ? fn.replace(/ \(.*$/, "") : sel}`, schemaName: m.name.replace("<bytes4>", sel), kind: "mapping", part: sel };
+        return { ...base, label: fn ? `the extension for the function ${fn.replace(/ \(.*$/, "")}` : "the extension for an unknown function", schemaName: m.name.replace("<bytes4>", sel), kind: "mapping", part: sel };
       }
       if (m.name.includes("<address>") && rest.length === 40) {
         const who = getAddress(`0x${rest}`);

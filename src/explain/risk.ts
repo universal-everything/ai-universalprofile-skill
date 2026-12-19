@@ -30,7 +30,7 @@ export interface ControllerState {
 }
 
 export interface ValidityIssue {
-  id: "W25a" | "W25b" | "W25c" | "W25d" | "W25e";
+  id: "W25a" | "W25b" | "W25c" | "W25d" | "W25e" | "W25f";
   length?: number;
 }
 
@@ -62,6 +62,8 @@ export interface ChangeInput {
   /** Other contracts with admin rights after the action: named, not counted (Q25). */
   contractAdminsAfter?: Address[];
   modules: ModuleChange[];
+  /** Problems of the write set that belong to no controller (a controller key the Key Manager does not recognise). */
+  issues?: ValidityIssue[];
 }
 
 export type BlockAction = "add" | "edit" | "remove" | "remove-self";
@@ -102,6 +104,8 @@ export interface Assessment {
   /** The app's slider: `double` is its two-slide confirmation (R20). In chat: say it and wait for a clear go. */
   confirm: "single" | "double";
   permissionWrite: boolean;
+  /** It writes a controller key the skill cannot read (W25f): never "no change", never routine. */
+  unreadable?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +272,7 @@ export function buildChange(snapshot: Snapshot, writes: { key: Hex; value: Hex }
   };
   const modules: ModuleChange[] = [...(opts.modules ?? [])];
   const invalidList: ValidityIssue[] = [];
+  const general: ValidityIssue[] = [];
 
   for (const { key, value } of writes) {
     const routing = classifyDataKey(key);
@@ -336,6 +341,11 @@ export function buildChange(snapshot: Snapshot, writes: { key: Hex; value: Hex }
         });
         break;
       }
+      case "lsp6-unknown":
+        // inside the controller key space, but none of its three kinds: the Key Manager rejects it
+        // (NotRecognisedPermissionKey), and what it would mean under another owner cannot be read. Never "no change".
+        if (!general.length) general.push({ id: "W25f" });
+        break;
       default:
         break;
     }
@@ -368,7 +378,7 @@ export function buildChange(snapshot: Snapshot, writes: { key: Hex; value: Hex }
       (kind === "contract" ? contractAdminsAfter : adminCapableAfter).push(getAddress(a));
     }
   }
-  return { context: opts.context ?? "approval", snapshot: snapshot.state, agentKey: opts.agentKey, universalReceiver: snapshot.universalReceiver, controllers, adminCapableAfter, contractAdminsAfter, modules };
+  return { context: opts.context ?? "approval", snapshot: snapshot.state, agentKey: opts.agentKey, universalReceiver: snapshot.universalReceiver, controllers, adminCapableAfter, contractAdminsAfter, modules, ...(general.length ? { issues: general } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +415,12 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
   let level: Level = 0;
   let double = false;
   let reduces = false;
+  // reductions that can cost the profile its last admin (R23). With the state before known: every reduction, judged
+  // against who keeps admin rights. With it unknown: a permissions write that leaves that controller no admin rights
+  // (it may have been the last admin: the worst case counts).
+  let lockRisk = false;
   let removesSelf = false;
+  for (const i of input.issues ?? []) validity.push(warn(i.id, undefined, { length: i.length }));
 
   for (const d of input.controllers) {
     const c = text.names.who(d.address);
@@ -423,8 +438,14 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
     for (const i of d.issues) validity.push(warn(i.id, c, { length: i.length }));
 
     // R4 scope
-    const afterCalls = d.after.allowedCalls === "invalid" ? [] : d.after.allowedCalls;
-    const beforeCalls = before.allowedCalls === "invalid" ? [] : before.allowedCalls;
+    // several entries for the same (address, standard, selector) add up: their call types are joined
+    const joined = (list: AllowedCall[]): AllowedCall[] => {
+      const m = new Map<string, AllowedCall>();
+      for (const e of list) m.set(entryKey(e), m.has(entryKey(e)) ? { ...e, callTypes: m.get(entryKey(e))!.callTypes | e.callTypes } : e);
+      return [...m.values()];
+    };
+    const afterCalls = d.after.allowedCalls === "invalid" ? [] : joined(d.after.allowedCalls);
+    const beforeCalls = before.allowedCalls === "invalid" ? [] : joined(before.allowedCalls);
     const afterData = d.after.allowedData === "invalid" ? [] : d.after.allowedData;
     const beforeData = before.allowedData === "invalid" ? [] : before.allowedData;
     const maskAfter = activeMask(a);
@@ -528,10 +549,15 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
 
     // R1 action
     const hadAccess = b !== 0n;
+    // R13, fail closed: without the state before, a write that empties a controller's permissions is its removal (it
+    // can never be shown as "nothing changes"), and emptying one of its lists is a reduction
+    const blind = d.before === null;
+    const blindWipe = blind && d.writes.permissions && a === 0n;
+    const blindListCleared = blind && ((d.writes.allowedCalls && !afterCalls.length) || (d.writes.allowedData && !afterData.length));
     let action: BlockAction;
     let edit: EditKind | undefined;
-    if (isAgentKey && hadAccess && a === 0n && d.writes.permissions) action = "remove-self";
-    else if (hadAccess && a === 0n) action = "remove";
+    if (isAgentKey && (hadAccess || blindWipe) && a === 0n && d.writes.permissions) action = "remove-self";
+    else if ((hadAccess || blindWipe) && a === 0n) action = "remove";
     else if (!hadAccess && (a !== 0n || d.writes.listChange === "added")) action = "add";
     else {
       action = "edit";
@@ -539,6 +565,8 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
       const revokes = removed.length > 0 || scopeLost || (scopeRemoved.length > 0 && !scopeAdded.length);
       edit = grants && revokes ? "mixed" : grants ? "grant" : revokes ? "revoke" : scopeAdded.length || scopeRemoved.length || d.writes.listChange !== "none" ? "restrictions" : "noop";
       if (edit === "restrictions" && scopeAdded.length && scopeRemoved.length) edit = "mixed";
+      if (blindListCleared && edit !== "mixed") edit = grants ? "mixed" : "revoke";
+      else if (blind && edit === "noop") edit = "restrictions";
     }
 
     if (approval) {
@@ -571,18 +599,20 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
         if (input.universalReceiver && lower(input.universalReceiver) === lower(d.address)) removal.push(warn("W24", c));
       } else if (action === "edit" && (edit === "revoke" || edit === "mixed")) {
         if (removed.length) removal.push(warn("W17", c));
-        if (d.writes.allowedCalls && !afterCalls.length && beforeCalls.some((e) => (e.callTypes & maskBefore) !== 0)) removal.push(warn("W17a", c));
-        if (d.writes.allowedData && !afterData.length && beforeData.length && dataActiveBefore) removal.push(warn("W17b", c));
+        if (d.writes.allowedCalls && !afterCalls.length && (blind || beforeCalls.some((e) => (e.callTypes & maskBefore) !== 0))) removal.push(warn("W17a", c));
+        if (d.writes.allowedData && !afterData.length && (blind || (beforeData.length && dataActiveBefore))) removal.push(warn("W17b", c));
       }
       if (isAgentKey && action !== "remove-self") {
         if ((removedBits & P.ADDCONTROLLER) !== 0n) selfWarnings.push(warn("W19a", c));
         if ((removedBits & P.EDITPERMISSIONS) !== 0n) selfWarnings.push(warn("W19b", c));
       }
-      if (action === "edit" && edit === "noop" && !d.issues.length) info.push(warn("W15", c));
-      if (d.before === null) info.push(warn("W26", c));
+      if (action === "edit" && edit === "noop" && !d.issues.length && !blind) info.push(warn("W15", c));
+      if (blind) info.push(warn("W26", c));
     }
     if (action === "remove-self") removesSelf = true;
-    if (action === "remove" || action === "remove-self" || edit === "revoke" || edit === "mixed" || (d.writes.listChange === "removed" && a !== 0n)) reduces = true;
+    const reducing = action === "remove" || action === "remove-self" || edit === "revoke" || edit === "mixed" || (d.writes.listChange === "removed" && a !== 0n);
+    if (reducing) reduces = true;
+    if (blind ? d.writes.permissions && (a & REPAIR_PERMISSIONS) === 0n : reducing) lockRisk = true;
     // R20: two slides for a new controller, any admin or SUPER_ grant (not SUPER_STATICCALL), removals and reductions
     if (action === "add" || added.some((n) => PERMISSION_COPY[n].level === 3 || (n.startsWith("SUPER_") && n !== "SUPER_STATICCALL")) || unknownBits) double = true;
     level = max(level, blockLevel);
@@ -607,7 +637,8 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
       else level = max(level, 1);
       double = true;
     } else if (m.kind === "extension") {
-      const fn = KNOWN_EXTENSION_SELECTORS[m.selector.toLowerCase()]?.replace(/ \(.*$/, "") ?? text.names.fn?.(m.selector)?.replace(/\(.*$/, "") ?? `the function ${m.selector}`;
+      // a selector nobody can name is said as that, never shown as raw hex in a sentence
+      const fn = KNOWN_EXTENSION_SELECTORS[m.selector.toLowerCase()]?.replace(/ \(.*$/, "") ?? text.names.fn?.(m.selector)?.replace(/\(.*$/, "") ?? "an unknown function";
       if (m.issue) validity.push(warn(m.issue.id, undefined, { length: m.issue.length }));
       const w = m.after === null ? warn("E2", undefined, { function: fn }) : warn("E1", undefined, { function: fn, extension: text.names.who(m.after) });
       moduleWarnings.push(w);
@@ -626,18 +657,19 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
   }
 
   // R23 lock-out: judged after all writes, on every removal and revocation; an unreadable chain is a lock-out
-  const lockout = approval && reduces && input.adminCapableAfter.length === 0;
+  const lockout = approval && lockRisk && input.adminCapableAfter.length === 0;
   const lock: Danger[] = [];
   if (lockout) {
-    lock.push(warn("W20"));
-    if (removesSelf) lock.push(warn("W23"));
+    // W20u: the controllers could not be read, so nobody is known to keep admin rights: the worst case is said
+    lock.push(warn(input.snapshot === "fresh" ? "W20" : "W20u"));
+    if (removesSelf && input.snapshot === "fresh") lock.push(warn("W23"));
     if (input.contractAdminsAfter?.length) lock.push(warn("W20c", undefined, { list: input.contractAdminsAfter.map((x) => text.names.who(x)).join(", ") }));
   } else if (approval && reduces && input.snapshot === "fresh") {
     const n = input.adminCapableAfter.length;
     info.push(warn(removesSelf ? "W22" : "W20s", undefined, { count: `${n} ${n === 1 ? "controller" : "controllers"}` }));
   }
   if (removesSelf && approval) selfWarnings.unshift(warn("W21"));
-  if (reduces) double = true;
+  if (reduces || lockRisk) double = true;
   const invalid = validity.length > 0;
   if (invalid) validity.unshift(warn("W25"));
 
@@ -645,20 +677,24 @@ export function assessPermissionsChange(input: ChangeInput, text: AssessText): A
   // W19 turns red only together with the lock-out (Q16, R23)
   const self = selfWarnings.map((w) => (lockout && w.id.startsWith("W19") ? { ...w, tone: "danger" as const } : w));
   const several = blocks.length > 1 && approval ? [warn("W32", undefined, { count: blocks.length })] : [];
-  const all = [...validity, ...lock, ...self, ...moduleWarnings, ...levelWarnings.map(([, w]) => w), ...removal, ...several, ...info];
+  // Without the state before, a lock-out is certain enough to lead only when a controller is emptied; for a write
+  // that leaves it some permissions (it may just be a new controller) it follows what is known for sure: the level.
+  const lockLate = lockout && input.snapshot !== "fresh" && !blocks.some((b) => b.action === "remove" || b.action === "remove-self");
+  const all = [...validity, ...(lockLate ? [] : lock), ...self, ...moduleWarnings, ...levelWarnings.map(([, w]) => w), ...(lockLate ? lock : []), ...removal, ...several, ...info];
   const warnings = approval ? all : validity;
   // W5i ends a red notice when the request did not come from the human (R15, in-app variant)
   if (approval && warnings.some((w) => w.tone === "danger") && !invalid) warnings.splice(warnings.findLastIndex((w) => w.tone === "danger") + 1, 0, warn("W5i"));
   const seen = new Set<string>();
   const unique = warnings.filter((w) => (seen.has(w.text) ? false : (seen.add(w.text), true)));
 
-  const permissionWrite = blocks.length > 0;
+  const permissionWrite = blocks.length > 0 || (input.issues?.length ?? 0) > 0;
   let severity: Severity;
   if (invalid || lockout || level >= 2 || removesSelf) severity = "danger";
   else if (level === 1 || reduces) severity = "caution";
   else severity = permissionWrite || input.modules.length ? "notable" : "routine";
 
-  return { level, severity, tag: tagOf(blocks, input.modules), blocks, modules: moduleTexts, warnings: unique, lockout, invalid, confirm: double ? "double" : "single", permissionWrite };
+  const unreadable = (input.issues ?? []).some((i) => i.id === "W25f");
+  return { level, severity, tag: unreadable && !blocks.length && !input.modules.length ? "Unreadable permission change" : tagOf(blocks, input.modules), blocks, modules: moduleTexts, warnings: unique, lockout, invalid, confirm: double || unreadable ? "double" : "single", permissionWrite, ...(unreadable ? { unreadable } : {}) };
 }
 
 /** The window tag of the app (T1–T14). */

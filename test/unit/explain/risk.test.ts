@@ -344,8 +344,20 @@ describe("rules beyond the single examples", () => {
     const grant = assess(unavailable, [{ key: permissionsKey(D1), value: toBytes32(P.SUPER_CALL) }]);
     expect(grant.level).toBe(2);
     expect(ids(grant)).toContain("W26");
-    // an unknown before-state cannot show a removal as harmless: clearing an allowed list is treated as a reduction only
-    // when something was readable; a Permissions write to nothing with nobody counted as admin is a lock-out
+    // An unknown before-state cannot show a removal as harmless. Through buildChange, as the explainer calls it (the
+    // review of D1 found that a hand-built input with a state before hid a fail-open here): emptying a controller's
+    // permissions is its removal and, with nobody known to keep admin rights, a lock-out in the worst case.
+    for (const address of [D1, AGENT]) {
+      const removal = assess(unavailable, [{ key: permissionsKey(address), value: "0x" }]);
+      expect(removal, address).toMatchObject({ lockout: true, severity: "danger", confirm: "double" });
+      expect(removal.blocks[0].action).toBe(address === AGENT ? "remove-self" : "remove");
+      expect(ids(removal)).toContain("W20u");
+      expect(ids(removal)).not.toContain("W15");
+    }
+    // taking the admin rights away from a controller (it may be the last admin) is the same worst case
+    const downgrade = assess(unavailable, [{ key: permissionsKey(AGENT), value: toBytes32(P.SIGN) }]);
+    expect(downgrade).toMatchObject({ lockout: true, severity: "danger" });
+    // and an input that does carry a state before, with the chain unreadable, stays a lock-out
     const removal = assessPermissionsChange({ context: "approval", snapshot: "unavailable", agentKey: AGENT, controllers: [{ address: D1, before: { permissions: P.SIGN, allowedCalls: [], allowedData: [], listed: true }, after: { permissions: 0n, allowedCalls: [], allowedData: [], listed: false }, writes: { permissions: true, allowedCalls: false, allowedData: false, listChange: "removed" }, issues: [] }], adminCapableAfter: [], modules: [] }, text);
     expect(removal).toMatchObject({ lockout: true, severity: "danger" });
   });
