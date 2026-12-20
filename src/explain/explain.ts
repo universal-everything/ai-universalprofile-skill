@@ -118,7 +118,8 @@ interface Act {
 /**
  * The kinds of acts an ordinary action may consist of (Explanation.ordinary): a send (coins, tokens, NFTs, the gas
  * deposit), and contract calls the skill reads or can name. Not in it, on purpose: giving a right over assets
- * (approval), a function nobody can read (unknown-call), and every change of control (admin, ownership).
+ * (approval), a function nobody can read (unknown-call), and every change of control (ownership; admin: a control
+ * key written on another account. Control keys of the profile itself are judged by the permission assessment).
  */
 const ORDINARY_ACTS: ReadonlySet<Act["kind"]> = new Set(["send", "revoke", "social", "data", "deploy", "create-profile", "known-call", "read"]);
 
@@ -214,7 +215,9 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
         const where = onProfile ? "" : ` on ${target}`;
         const plain = onProfile && [DATA_KEYS.LSP3Profile].some((k) => eq(k, key));
         push({
-          kind: "data", title: `Change ${info.label}`, line: t(`${value === "0x" ? "clear" : "change"} ${info.label}${where}`, `${value === "0x" ? "cleared" : "changed"} ${info.label}${where}`),
+          // a controller, permission, allowed-list, extension or receiver key of ANOTHER account (a vault, a second
+          // profile): the same sentence, but a change of control there, so never part of an ordinary action
+          kind: routing.admin ? "admin" : "data", title: `Change ${info.label}`, line: t(`${value === "0x" ? "clear" : "change"} ${info.label}${where}`, `${value === "0x" ? "cleared" : "changed"} ${info.label}${where}`),
           severity: plain ? "routine" : "notable", dangers: [], reversible: "yes", reversibleNote: "Data can be changed again later.",
           ...(plain ? {} : { reason: onProfile ? "it changes data stored on the profile" : `it changes data stored on ${target}` }),
           change: { kind: "data", contract: c.to, key, value, ...(info.schemaName ? { keyName: info.schemaName } : {}), label: info.label, class: routing.class, text: `change ${info.label}${where}` },
@@ -536,8 +539,9 @@ export function explainAction(input: ActionInput): Explanation {
       }
       if (c.kind === "ownership" && eq(c.contract, L.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    // a right over the profile's assets or a new owner that only the simulation shows: not an ordinary action
-    if (rights.length || ownershipChange) ordinary = false;
+    // a right over the profile's assets that only the simulation shows, a new owner of any contract, or a control
+    // key written on any contract (another account the profile controls): not an ordinary action
+    if (rights.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || (c.kind === "data" && classifyDataKey(c.key).admin))) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");

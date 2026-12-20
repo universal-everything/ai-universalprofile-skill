@@ -35,6 +35,7 @@ const topic = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
 const uint = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}`;
 const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
 const OWNERSHIP_TRANSFERRED = "0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0";
+const DATA_CHANGED = "0xece574603820d07bc9b91f2a932baadf4628aabcb8afba49776529c14a6104b2";
 
 describe("ordinary: sends, transfers and readable calls", () => {
   const cases: [string, PlannedCall[], Partial<ActionInput>?][] = [
@@ -44,6 +45,7 @@ describe("ordinary: sends, transfers and readable calls", () => {
     ["a follow", [call(DEX, encodeFunctionData({ abi: follow, functionName: "follow", args: [MARIE] }))]],
     ["taking a right back", [call(TOKEN, encodeFunctionData({ abi: lsp7, functionName: "revokeOperator", args: [DEX, PROFILE, false, "0x"] }))]],
     ["a profile text and picture change", [call(PROFILE, setData([DATA_KEYS.LSP3Profile], ["0x1234"]))]],
+    ["plain data on another contract", [call(DEX, setData([DATA_KEYS.LSP3Profile], ["0x1234"]))]],
     ["a call the skill can name", [call(DEX, "0xa9059cbb")], { functionName: () => "swapExactTokens(uint256)" }],
     ["a send and a transfer together", [call(MARIE, "0x", LYX), call(TOKEN, encodeFunctionData({ abi: erc20, functionName: "transfer", args: [MARIE, 1n] }))]],
   ];
@@ -76,6 +78,9 @@ describe("never ordinary, whatever the severity", () => {
     ["accepting ownership", [call(PROFILE, encodeFunctionData({ abi: UP_ABI, functionName: "acceptOwnership" }))]],
     ["renouncing ownership", [call(PROFILE, encodeFunctionData({ abi: UP_ABI, functionName: "renounceOwnership" }))]],
     ["a send next to a permission change", [call(MARIE, "0x", LYX), call(PROFILE, setData([permissionsKey(MARIE)], [scoped]))], { snapshot }],
+    ["a new controller on another account (a vault, a second profile)", [call(DEX, setData([permissionsKey(MARIE)], [toBytes32(ALL_PERMISSIONS)]))]],
+    ["an extension of another account", [call(DEX, setData([extensionKey("0xaabbccdd")], [MARIE.toLowerCase() as Hex]))]],
+    ["the owner of another contract", [call(DEX, encodeFunctionData({ abi: UP_ABI, functionName: "transferOwnership", args: [MARIE] }))]],
     ["a send next to an allowance", [call(MARIE, "0x", LYX), call(TOKEN, encodeFunctionData({ abi: erc20, functionName: "approve", args: [DEX, 1n] }))]],
   ];
   it.each(cases)("%s", (_n, calls, over) => {
@@ -97,6 +102,15 @@ describe("never ordinary, whatever the severity", () => {
     const taken = explain([call(DEX, "0x4e71d92d")], { ...named, simulation: sim([owner]) });
     expect(taken.ordinary).toBeUndefined();
     expect(taken.severity).toBe("danger");
+    // also on another contract: a new owner, or a control key written there (an account the profile controls)
+    const otherOwner: RawLog = { address: DEX, topics: [OWNERSHIP_TRANSFERRED, topic(PROFILE), topic(MARIE)], data: "0x" };
+    expect(explain([call(DEX, "0x4e71d92d")], { ...named, simulation: sim([otherOwner]) }).ordinary).toBeUndefined();
+    const value = `0x${"20".padStart(64, "0")}${"20".padStart(64, "0")}${toBytes32(ALL_PERMISSIONS).slice(2)}`;
+    const otherControl: RawLog = { address: DEX, topics: [DATA_CHANGED, permissionsKey(MARIE)], data: value };
+    expect(explain([call(DEX, "0x4e71d92d")], { ...named, simulation: sim([otherControl]) }).ordinary).toBeUndefined();
+    // plain data written on another contract in the simulation changes nothing about it
+    const otherData: RawLog = { address: DEX, topics: [DATA_CHANGED, DATA_KEYS.LSP3Profile], data: value };
+    expect(explain([call(DEX, "0x4e71d92d")], { ...named, simulation: sim([otherData]) }).ordinary).toBe(true);
     // the same call with a quiet simulation is ordinary
     expect(explain([call(DEX, "0x4e71d92d")], named).ordinary).toBe(true);
   });

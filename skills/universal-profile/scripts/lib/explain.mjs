@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 2c8bb345e943 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1414,7 +1414,9 @@ function readCall(c, input, depth, out) {
         const where = onProfile ? "" : ` on ${target}`;
         const plain = onProfile && [DATA_KEYS3.LSP3Profile].some((k) => eq2(k, key));
         push({
-          kind: "data",
+          // a controller, permission, allowed-list, extension or receiver key of ANOTHER account (a vault, a second
+          // profile): the same sentence, but a change of control there, so never part of an ordinary action
+          kind: routing.admin ? "admin" : "data",
           title: `Change ${info.label}`,
           line: t(`${value === "0x" ? "clear" : "change"} ${info.label}${where}`, `${value === "0x" ? "cleared" : "changed"} ${info.label}${where}`),
           severity: plain ? "routine" : "notable",
@@ -1747,7 +1749,7 @@ function explainAction(input) {
       }
       if (c.kind === "ownership" && eq2(c.contract, L3.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    if (rights.length || ownershipChange) ordinary = false;
+    if (rights.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || c.kind === "data" && classifyDataKey3(c.key).admin)) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");
