@@ -11,18 +11,20 @@ Request Sentinel approval only for what each step needs, all HTTPS (port 443):
 | Step | Hosts |
 | --- | --- |
 | Download the skill | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` (GitHub release downloads redirect there) |
-| Install Node.js (only if missing) | `nodejs.org` |
+| Install or upgrade Node.js (only if it is missing or older than 22.14) | `nodejs.org` |
 | Use the skill | the RPC endpoints and explorers of the chains in use, the relayer if one is used; full list by category in `assets/registry/egress.json` after installation |
 
 Approve chain hosts per chain as they are needed (`node scripts/up.mjs chains rpc list <chain>` shows the endpoints of one chain) rather than every listed host at once.
 
-## 2. Node.js 22 or newer
+## 2. Node.js 22.14 or newer
+
+The skill needs Node.js 22.14 or newer (on an older one, also 22.0 to 22.13, it stops at start with "needs Node.js 22.14 or newer"). Check it:
 
 ```sh
-node --version
+node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 14) ? 0 : 1)' && echo "Node.js is new enough" || echo "install or upgrade Node.js"
 ```
 
-If it prints `v22` or higher, continue with step 3. Otherwise install Node in user space (after the human agreed):
+If it prints `Node.js is new enough`, continue with step 3. If it prints `install or upgrade Node.js` (there is no `node`, or it is older than 22.14), install a current Node.js 22 in user space (after the human agreed). This also upgrades an older one: the new `bin/` comes first in `PATH`.
 
 ```sh
 ARCH=$(uname -m); case "$ARCH" in x86_64) ARCH=x64;; aarch64|arm64) ARCH=arm64;; esac
@@ -36,7 +38,7 @@ export PATH="$HOME/.local/node/bin:$PATH"
 node --version
 ```
 
-Continue only if `sha256sum -c` printed `OK`. Add the `export PATH=…` line to `~/.profile` so later sessions find Node.
+Continue only if `sha256sum -c` printed `OK` and `node --version` now prints `v22.14` or higher. Add the `export PATH=…` line to `~/.profile` so later sessions find this Node.js first.
 
 ## 3. Download and verify the skill
 

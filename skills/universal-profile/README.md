@@ -8,14 +8,14 @@ Most "crypto skills" for AI agents hand the agent a raw private key. Whoever hol
 
 - 🌐 Website: https://universalprofile.ai (coming soon)
 - 🧩 This repository *is* the skill: a standard [Agent Skill](https://agentskills.io/specification) with [`SKILL.md`](SKILL.md) at the root (the agent reads that file; this README is for humans).
-- ⚙️ Runtime: Node.js 22 or newer. Nothing else.
+- ⚙️ Runtime: Node.js 22.14 or newer. Nothing else.
 - 📜 License: [MIT-0](LICENSE)
 
 ---
 
 ## What you can ask your agent
 
-Give it goals, not just single clicks: social, creative, community or financial. It plans the steps, shows you a preview of anything that spends, and then does the work as your profile:
+Give it goals, not just single clicks: social, creative, community or financial. It plans the steps, does the work as your profile inside the limits you set, tells you in plain words what a bigger step would do before it takes it, and asks you for a short one-time code for anything above those limits:
 
 - 🌐 **"Be my social scout on LUKSO.** Follow interesting creators and builders, read what they post on [Hup](https://www.hup.social) and share on [Forever Moments](https://forevermoments.life), send me a short daily digest of what's happening, and post our own moments with the pictures I send you."
 - 💵 **"Put my 1,000 USDC to work.** Find the best stablecoin yield on Ethereum, Base and Arbitrum at established lending markets like Aave or Morpho, move it there, check daily, and switch when another market pays clearly more after gas. Send me a short weekly report of what we earned."
@@ -111,13 +111,13 @@ Anything that spends or changes permissions follows the limits you set; outside 
 - **Hold and move value:** send native coins and tokens, receive assets, and list what the profile owns.
 - **Use any contract:** read, encode, simulate and call any function on any of the supported chains, with decoded results, errors and events.
 - **Sign as the profile:** produce ERC-1271 signatures that apps and other contracts can verify against the profile address.
-- **Give the profile a face:** set its name, description, links, tags, profile picture and background image ([LSP3](https://github.com/lukso-network/LIPs/blob/main/LSPs/LSP-3-Profile-Metadata.md)). Pictures you send in chat are checked, uploaded to IPFS, verified by hash and written on LUKSO after a dry run and your approval; the agent then shares the profile link (`profile.link/<name>`).
+- **Give the profile a face:** set its name, description, links, tags, profile picture and background image ([LSP3](https://github.com/lukso-network/LIPs/blob/main/LSPs/LSP-3-Profile-Metadata.md)). Pictures you send in chat are checked, uploaded to IPFS, verified by hash and written on LUKSO once you have seen the preview and said go; the agent then shares the profile link (`profile.link/<name>`).
 - **Be social:** follow and unfollow profiles, and read followers ([LSP26](https://github.com/lukso-network/LIPs/blob/main/LSPs/LSP-26-FollowerSystem.md)).
 - **Choose how to execute:** directly through the Key Manager, directly on the account, via relayers (gasless), or via ERC-4337.
 
 **Paying an API with x402** requires a deployed, funded profile, a controller with `SIGN` and a facilitator accepting ERC-1271. The [payment guide](references/protocols.md#x402-http-payments) covers public HTTPS GETs in native USDC on Base and Base Sepolia. Set per-payment and monthly limits to delegate purchases. Both start at zero and apply only to `x402 pay`. Anything above them needs your approval in chat for that one payment. Use `x402 status` to check a purchase without paying again. Native LUKSO settlement remains outside this command.
 
-The skill has 118 commands in total. Each is both a CLI command and an MCP tool. Full reference: [`references/verbs.md`](references/verbs.md).
+The skill has 123 commands in total. Each is both a CLI command and an MCP tool. Full reference: [`references/verbs.md`](references/verbs.md).
 
 ## How it fits together
 
@@ -232,7 +232,7 @@ For each standard, the full map of what the skill uses and how (function by func
 **Version 2.0.0** (not released yet) · [What's new](CHANGELOG.md) · [How versions work](#versions)
 <!-- version:end -->
 
-The skill follows [Semantic Versioning](https://semver.org): a **patch** version (0.2.**1**) fixes something without changing how you use it, a **minor** version (0.**3**.0) adds features and keeps everything that worked, and only a **major** version (**1**.0.0) may change or remove commands, options or results. This holds before 1.0 too: the next breaking change will be 1.0.0. The bundled network and contract data has its own `data-version` in `SKILL.md`.
+The skill follows [Semantic Versioning](https://semver.org): a **patch** version (1.1.**1**) fixes something without changing how you use it, a **minor** version (1.**1**.0) adds features and keeps everything that worked, and only a **major** version (**2**.0.0) may change or remove commands, options or results. 2.0.0 is such a version: "Upgrading from 1.x" below says what changes for you. The bundled network and contract data has its own `data-version` in `SKILL.md`.
 
 Release history (details in [`CHANGELOG.md`](CHANGELOG.md)):
 
@@ -258,7 +258,7 @@ Release history (details in [`CHANGELOG.md`](CHANGELOG.md)):
 - Before anything that is more than routine, your agent tells you in plain words what will happen and what could go wrong. Inside the limits you set, it just does things and tells you afterwards. Ask "What did you do today?" any time.
 - Words no longer approve anything. "Yes, go ahead" is answered with a code to type.
 - Token moves and sign-ins that your 1.x settings allowed still pass without a code. Two things now ask for one that did not before: signing a message that is not a website sign-in, and anything that changes your agent's limits, settings, keys or backups.
-- Optional: in an app that can show a confirmation box of its own, you can switch that box on for single actions (`UP_HOST_CONFIRM=1` in the app's settings for this skill; off after the upgrade). See [`references/platforms.md`](references/platforms.md), "The optional pop-up".
+- Optional: in an app that can show a confirmation box of its own, you can switch that box on for ordinary actions: sending coins, tokens or NFTs, and contract calls your agent can read (`UP_HOST_CONFIRM=1` in the app's settings for this skill; off after the upgrade). Everything else keeps the typed code. See [`references/platforms.md`](references/platforms.md), "The optional pop-up".
 
 **What changes under the hood** (details in [`CHANGELOG.md`](CHANGELOG.md))
 

@@ -6,7 +6,7 @@ Maps every requirement of the task definition (Obsidian note *Universal Profile 
 
 | # | Requirement | Implementation | Evidence |
 | --- | --- | --- | --- |
-| A1 | Runs locally on Windows, Linux, macOS | Node ≥ 22 bundle, no native modules; signer backends per OS (`src/signer/*`) | `unit/signer/*` (all backends, mocked per OS), live macOS Keychain test, CI matrix ubuntu/macos/windows |
+| A1 | Runs locally on Windows, Linux, macOS | Node ≥ 22.14 bundle, no native modules; signer backends per OS (`src/signer/*`) | `unit/signer/*` (all backends, mocked per OS), live macOS Keychain test, CI matrix ubuntu/macos/windows |
 | A2 | Runs in OpenAI dots and Meta Muse VMs | in-VM install recipe, `vm-protected-file` signer, egress list | `references/platforms.md`, `platforms/meta/README.md`, `unit/signer/choose-backend.test.ts`; live host trials pending (phase P7) |
 | A3 | Generic skill any agent can install | standard Agent Skill folder, CLI + MCP from one verb registry | `build/verify-skill.mjs`, `skills-ref validate`, `e2e/bundle.test.ts` |
 | A4 | Compatible with the skills catalogues | resolved: ClawHub, Agensi, SkillsMP, SkillsLLM — packaging rules enforced; listing is phase P9 | `build/verify-skill.mjs` (text-only, ≤ 1 MiB/file, ≤ 256 files, unminified) |
@@ -91,7 +91,7 @@ Maps every requirement of the task definition (Obsidian note *Universal Profile 
 | 12 | RPCs bundled + Chainlist self-healing | `src/chain/rpc.ts`, `chains rpc find` (`unit/core/mcp.test.ts`, live run on LUKSO Testnet) |
 | 13 | Reuse ClawHub slug `universal-profile` | SKILL.md `name: universal-profile` |
 | 14 | Bundled lightweight QR for funding addresses | `src/display/qr.ts` (plain address + EIP-681) |
-| 15 | Node only, no Python | entire runtime is Node ≥ 22 ES modules |
+| 15 | Node only, no Python | entire runtime is Node ≥ 22.14 ES modules |
 
 ## E. Product owner requirements after the first version
 

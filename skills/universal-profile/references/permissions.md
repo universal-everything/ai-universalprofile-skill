@@ -1,6 +1,6 @@
 # Permissions: what each controller may do
 
-A Universal Profile is owned by its LSP6 Key Manager. Every address that may act for the profile is a **controller**, and its powers are stored in the profile's own ERC725Y data **on each chain where the profile is deployed**: the same profile can have different controllers and permissions on different chains. Granting, changing or removing permissions is an **admin action**: always `--dry-run`, explain in plain words, and get the human's `--approval`. Read the current state with `up permissions list` (all controllers) and `up permissions show <address>` (one controller, decoded).
+A Universal Profile is owned by its LSP6 Key Manager. Every address that may act for the profile is a **controller**, and its powers are stored in the profile's own ERC725Y data **on each chain where the profile is deployed**: the same profile can have different controllers and permissions on different chains. Granting, changing or removing permissions is an **admin action**: explain it in plain words first (`--dry-run` gives you the explanation and the sentence to show). It then answers with a one-time code for the human (re-run with `--approval "<code from their reply>"`), unless their limits let you change control on your own (`allowAdmin`, off by default: `references/security.md`). Read the current state with `up permissions list` (all controllers) and `up permissions show <address>` (one controller, decoded).
 
 ## Permission bits (LSP6)
 

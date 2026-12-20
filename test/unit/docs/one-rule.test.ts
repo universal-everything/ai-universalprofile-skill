@@ -104,6 +104,7 @@ const MACHINE: [RegExp, string][] = [
   [/\bLSP6\b/, "LSP6"],
   [/scoped permissions/i, "scoped permissions"],
   [/\bcontroller key\b/i, "controller key"],
+  [/\bcontroller address\b/i, "controller address (say: my gas address)"],
   [/\bup [a-z]+ [a-z-]+ --/, "a command"],
 ];
 const plain = (text: string, label: string) => {

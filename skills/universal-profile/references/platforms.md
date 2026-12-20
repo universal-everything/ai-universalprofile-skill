@@ -8,7 +8,7 @@ Ask the human before installing software (the skill itself or Node). Never use `
 
 ## Node.js
 
-`node scripts/up-doctor.mjs` checks the version and prints the remedy. If `node` is missing or older than 22.14 (2.0.0 stops at start with "needs Node.js 22.14 or newer"), ask the human, then install it in user space:
+`node scripts/up-doctor.mjs` checks the version and prints the remedy. If `node` is missing or older than 22.14, also 22.0 to 22.13 (2.0.0 stops at start with "needs Node.js 22.14 or newer"), ask the human, then install or upgrade it in user space:
 - official binary archive from https://nodejs.org/en/download extracted under the home directory, with its `bin/` added to `PATH`;
 - or a version manager: nvm (https://github.com/nvm-sh/nvm), fnm (https://github.com/Schniz/fnm) or Volta (https://volta.sh);
 - on Windows, the official zip or `winget` in user scope where available.
@@ -80,7 +80,7 @@ A client's "always allow" setting for a tool is not the human's approval for a t
 
 ## The optional pop-up (the app's own confirmation box)
 
-Some apps can show the human a box of their own when a tool asks a question (MCP "elicitation"). The skill can use it for one thing: **a single action above the limits** (a send, a payment, a call). Instead of a code in the chat, the app shows a box with the action in plain words and one tick box, "Allow once".
+Some apps can show the human a box of their own when a tool asks a question (MCP "elicitation"). The skill can use it for one thing: **an ordinary action above the limits**: sending coins, sending tokens or NFTs, or a contract call the skill can read that carries no warning. Instead of a code in the chat, the app shows a box with the action in plain words and one tick box, "Allow once".
 
 **Off by default. Only the human can switch it on,** in the app's own configuration of this server, with one environment variable:
 
@@ -109,9 +109,21 @@ Some apps can show the human a box of their own when a tool asks a question (MCP
 | closes the box, confirms without the tick, or does not answer within 2 minutes; or the app fails to show it | the normal chat code. Its sentence starts: "No answer in the pop-up, so here's a code instead." |
 
 - **What the box shows:** who asks and what for, then the same plain sentence the chat code would carry (what, how much, to whom, on which network, why it is asked, the main danger). Never a code, and it never asks for a password or a key.
-- **What never uses the box:** changes to the limits (`LIMIT`), the level (`LEVEL`), settings such as relayers, connections and the default profile (`CONFIG`), keys (`KEYSTORE`) and backups (`EXPORT`). And among single actions: anything that only you may allow whatever the limits say (a typed-data signature, removing the last key that can repair the profile, paying a call from the gas address, renouncing ownership), and anything the skill explains as a danger (full control for a key, an unlimited allowance for a contract, giving the profile away). They always need the typed code, and their sentence then starts: "This one always needs a typed code, even with pop-ups on." A preview (`--dry-run`) never opens the box either.
+- **What the box takes: ordinary actions only.** It is a fixed list, and anything that is not on it keeps the typed code:
+  - sending coins;
+  - sending tokens or NFTs;
+  - a contract call the skill can read or name, when its explanation carries no warning (a follow, the profile's texts and pictures, a named function of a contract).
+- **What never uses the box,** whatever it looks like:
+  - any change to who controls the profile or what a controller may do: adding, changing or removing a controller, permissions, allowed lists, ownership, extensions, the receiver delegate, switching gasless operations on or off;
+  - any change to the limits, also one that only lowers them (`up policy set`), the level (`LEVEL`), settings such as relayers, connections and the default profile (`CONFIG`), keys (`KEYSTORE`) and backups (`EXPORT`);
+  - every signature, and every payment made by a signature (x402);
+  - giving anyone a right over the profile's assets (an allowance or an operator, limited or not);
+  - anything that only you may allow whatever the limits say (paying a call from the gas address, renouncing ownership);
+  - anything the skill cannot fully explain, or explains with a warning: a function it cannot read, a preview that failed, a danger, and any action for which it has no explanation at all.
+
+  They always need the typed code, and their sentence then starts: "This one always needs a typed code, even with pop-ups on." A preview (`--dry-run`) never opens the box either. `up autonomy show` says the same in one sentence: *"Pop-ups are on: for an ordinary action above my limits (sending coins, tokens or NFTs, or a contract call I can read that carries no warning), this app asks you in its own box instead of with a code. Everything else always needs a typed code: changes to who controls the profile or what its controllers may do, changes to my limits, settings, keys and backups, signatures, and anything I can't fully explain."*
 - **Inside the limits nothing is asked,** with or without pop-ups. The limits decide first; the box only replaces the code.
-- **While a box is open,** other changes of the same setup wait behind it (they run one at a time); reading (balances, status) goes on. After 2 minutes without an answer the skill stops waiting. If the app itself stops waiting for the tool earlier (many do after about a minute) and cancels the call, the skill withdraws the box and nothing runs; ask again and you get the box or a code.
+- **While a box is open,** other changes of the same setup wait behind it (they run one at a time); reading (balances, status) goes on. After 2 minutes without an answer the skill stops waiting. If the app itself stops waiting for the tool earlier (many do after about a minute) and cancels the call, the skill withdraws the box and nothing runs; ask again and you get the box or a code. A call the app cancelled before its box opened never opens one, so nothing waits for an answer nobody will give.
 - `up autonomy show` and `up doctor` say whether pop-ups are on: on, off, switched on but this app cannot show them, or not used here (the command line has none).
 
 **Honest note: the box is a convenience, not a stronger wall than the code.** The skill cannot see who answers a box. Some apps let a script or setting answer it without the human, pass it to the AI, or run without any window. In such an app, switching pop-ups on lets the AI approve ordinary actions above the limits by itself. So:
@@ -152,7 +164,7 @@ The box uses the request `elicitation/create` of the MCP revisions 2025-06-18 an
 | `UP_AGENT_NAME` | the agent's own public display name (never a secret): the default backup file name starts with it when `--bot-name` is not given, and the pop-up names it. Not set by default; the skill never guesses a name |
 | `UP_ASSETS_DIR` | override the bundled `assets/` location (development only) |
 | `UP_RPC_TIMEOUT_MS` | RPC timeout in milliseconds (default 15000) |
-| `UP_HOST_CONFIRM` | `1` switches on the app's own confirmation box for single actions above the limits ("The optional pop-up" above). Set only by the human in the app's MCP server configuration; read once at server start, never by a verb, `config.json` or a tool argument. Limits, levels, settings, key stores and backups always need the typed code. Switch it on only in an app that shows the box to the human: it is a convenience, not a stronger wall than the code |
+| `UP_HOST_CONFIRM` | `1` switches on the app's own confirmation box for ordinary actions above the limits: sends of coins, tokens or NFTs and contract calls the skill can read ("The optional pop-up" above). Set only by the human in the app's MCP server configuration; read once at server start, never by a verb, `config.json` or a tool argument. Changes of control, limits, levels, settings, key stores, backups, signatures and anything the skill cannot fully explain always need the typed code. Switch it on only in an app that shows the box to the human: it is a convenience, not a stronger wall than the code |
 | `UP_SIMULATE` | `off`: the skill sends no preview request (`eth_simulateV1`) before an action; previews, refusals and results then say that nothing was previewed. Default: on. The decision is never affected, only the explanation (`references/security.md`, "Previews") |
 | `UP_SIMULATE_TIMEOUT_MS` | how long a preview request may take, in milliseconds (default 8000) |
 
