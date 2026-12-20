@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2c8bb345e943 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint e96843693c38 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1319,7 +1319,7 @@ var TOKEN_SELECTORS = new Set(
 );
 var isTokenCall = (data) => TOKEN_SELECTORS.has(data.slice(0, 10).toLowerCase());
 var t = (will, did) => ({ will, did });
-var ORDINARY_ACTS = /* @__PURE__ */ new Set(["send", "revoke", "social", "data", "deploy", "create-profile", "known-call", "read"]);
+var ORDINARY_ACTS = /* @__PURE__ */ new Set(["send", "revoke", "social", "data", "create-profile", "known-call", "read"]);
 var ZERO2 = "0x0000000000000000000000000000000000000000";
 var eq2 = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 var sel = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
@@ -1328,13 +1328,31 @@ var KM_EXECUTE = parseAbi2(["function execute(bytes payload) payable returns (by
 var KM_EXECUTE_SELECTOR = "0x09c5eabe";
 var ACCEPT_OWNERSHIP = "0x79ba5097";
 var MAX_SAME_DANGER = 5;
-function readCall(c, input, depth, out) {
+function readCall(c, input, depth, out, holder = "my profile") {
   const L3 = input.lookup;
   const fromKey = c.operation === void 0;
   const source = fromKey ? "my key's gas money" : "my profile";
   const target = who(c.to, L3);
   const valueNote = c.value > 0n ? ` and send ${nativeAmount(c.value, L3)} with it` : "";
   const push = (a) => out.acts.push(a);
+  if (c.operation !== void 0 && (![0, 1, 2, 3].includes(c.operation) || c.operation === 3 && c.value > 0n)) {
+    const unreadable = { kind: "unknown-call", severity: "danger", reversible: "no", reversibleNote: "Nobody can take back what this does with the account." };
+    if (c.operation === 4) push({
+      ...unreadable,
+      title: `Run the code of ${target} with a DELEGATECALL`,
+      line: t(`run the code of ${target} with a DELEGATECALL`, `ran the code of ${target} with a DELEGATECALL`),
+      dangers: [{ id: "X14", tone: "danger", text: `This is a DELEGATECALL: it runs someone else's code with full control of ${holder}. That code can take everything in it and change who owns it, and no preview can show all it does.` }],
+      reason: `it runs someone else's code with full control of ${holder}`
+    });
+    else push({
+      ...unreadable,
+      title: `Make a call of a kind I don't know to ${target}`,
+      line: t(`make a call of a kind I don't know to ${target}${valueNote}`, `made a call of a kind I don't know to ${target}`),
+      dangers: [{ id: "X15", tone: "danger", text: c.operation === 3 ? `This is marked as a read but carries ${nativeAmount(c.value, L3)}. A standard account refuses that, so I can't say what it does with ${holder}.` : `This asks ${holder} for a kind of call I don't know (not a call, a read or a new contract), so I can't say what it does.` }],
+      reason: "it is a kind of call I can't read"
+    });
+    return;
+  }
   if (c.operation === 1 || c.operation === 2) {
     push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile" });
     return;
@@ -1433,10 +1451,14 @@ function readCall(c, input, depth, out) {
       out.modules.push({ kind: "ownership", fn: up.functionName, contract: c.to, onProfile, ...up.functionName === "transferOwnership" ? { newOwner: getAddress4(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}, ...up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {} });
       return;
     }
+    if (up.functionName === "batchCalls" && depth < 3 && c.value === 0n) {
+      for (const data of a[0]) readCall({ ...c, data }, input, depth + 1, out, holder);
+      return;
+    }
     if ((up.functionName === "execute" || up.functionName === "executeBatch") && depth < 3) {
       const inner = up.functionName === "execute" ? [{ operation: Number(a[0]), to: getAddress4(a[1]), value: BigInt(a[2]), data: a[3] }] : a[0].map((op, i) => ({ operation: Number(op), to: getAddress4(a[1][i]), value: BigInt(a[2][i]), data: a[3][i] }));
       const before = out.acts.length;
-      for (const x of inner) readCall(x, input, depth + 1, out);
+      for (const x of inner) readCall(x, input, depth + 1, out, onProfile ? void 0 : target);
       if (!onProfile) for (const act of out.acts.slice(before)) {
         act.line = t(`${act.line.will} (through ${target})`, `${act.line.did} (through ${target})`);
         if (act.severity === "routine") {
@@ -1444,6 +1466,19 @@ function readCall(c, input, depth, out) {
           act.reason = `it acts through another account, ${target}`;
         }
       }
+      return;
+    }
+    if (up.functionName === "execute" || up.functionName === "executeBatch" || up.functionName === "batchCalls") {
+      push({
+        kind: "unknown-call",
+        title: `Make calls I can't open on ${target}`,
+        line: t(`make calls on ${target} that are wrapped in a way I can't open${valueNote}`, `made calls on ${target} that were wrapped in a way I couldn't open`),
+        severity: "danger",
+        dangers: [{ id: "X16", tone: "danger", text: "These calls are wrapped in more layers than I open, so they could hide anything, also code that takes an account over." }],
+        reversible: "unknown",
+        reversibleNote: "I can't tell whether this can be undone.",
+        reason: "its calls are wrapped in a way I can't open"
+      });
       return;
     }
   }

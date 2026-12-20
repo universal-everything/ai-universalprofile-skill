@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 2c8bb345e943 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint e96843693c38 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8121,7 +8121,7 @@ __export(version_exports, {
   VERSION: () => VERSION
 });
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "2c8bb345e943" : "source";
+var SOURCE = true ? "e96843693c38" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -12173,7 +12173,7 @@ ${m.profile}`;
       next = metadataNext;
     }
     return {
-      data: { ...out, manifestSaved: out.status !== "dry-run", sentBy: signer.address, ...say ? { say } : {}, next: next?.length ? next : void 0 },
+      data: { ...out, manifestSaved: !ctx.flags.dryRun, sentBy: signer.address, ...say ? { say } : {}, next: next?.length ? next : void 0 },
       text: [
         `${out.status === "dry-run" ? "DRY RUN — " : ""}profile ${m.profile} (${out.status}) on chain ${chainId}`,
         `key manager ${m.keyManager}`,
