@@ -37,7 +37,7 @@ The skill decides `force` from the recipient unless you pass `--force`: a plain 
 
 ## Operators and allowances
 
-- Approvals let someone else move the profile's tokens. They are value-moving actions: approval-gated, exact amounts preferred, never "unlimited" without the human saying so explicitly.
+- Approvals let someone else move the profile's tokens. They are value-moving actions and never routine: explain first (`explain.sayLong`: who may take how much, and that it stays until it is removed), exact amounts preferred, never "unlimited" without the human saying so explicitly. A token without a budget in the limits answers with a code; an unlimited approval does so unless the token's budget is "unlimited".
 - The owner of every approval is the profile, and the spender is the contract that will pull the tokens (a router, Permit2, an allowance holder), never the agent's key. Approve from the profile (`up token approve`), never from the key.
 - LSP7 operator changes notify the operator through LSP1. To change an existing non-zero allowance, use `increaseAllowance` / `decreaseAllowance` (or revoke first) rather than overwriting it.
 - LSP8 operators are per token id; there is no "all tokens" operator.
@@ -69,7 +69,7 @@ Anyone can send tokens to a profile, so `up token list` will show assets nobody 
 1. `up token metadata --chain <id>` for the token: standard, name, symbol, decimals, transferability.
 2. `up token balance` for the profile: enough balance on **that chain**?
 3. Recipient: is it a profile (LSP1) or a plain wallet? Decide `force`. Is the recipient address what the human asked for, on the right chain?
-4. `up token transfer … --dry-run`: read the confirmation block and warnings (force, hooks, non-transferable token, missing callbacks).
-5. Execute with `--yes` (inside policy) or `--approval`, then report the receipt and the new balance.
+4. `up token transfer … --dry-run` when you are unsure: read `data.explain` and the warnings (force, hooks, non-transferable token, missing callbacks).
+5. Run it: with `--yes` inside the limits (the token has a budget that covers it); otherwise it answers with a code: show `details.approval.say` word for word and re-run with `--approval "<code from their reply>"`. Then say in one line what happened and the new balance.
 
 Non-transferable LSP7/LSP8 extensions can block transfers (`LSP7TransferDisabled`, transfer-lock periods); report that rather than trying workarounds.

@@ -23,7 +23,8 @@ The folders to protect (defaults; `UP_HOME` moves all of them):
 | --- | --- | --- |
 | `UP_AGENT_HOST=dots\|muse\|vm` | the human, in the host's MCP or server configuration | declares a cloud agent VM: `auto` then picks `vm-protected-file` without a code. Declared by the agent itself (`up start --host`), the same choice needs the human's `KEYSTORE` code |
 | `UP_HOME` | the human | the state folder. New keys in the macOS keychain, systemd-creds, the desktop keyring and DPAPI are bound to its real path (`KEY_BOUND_ELSEWHERE` from any other folder; `up key rebind` with a `KEYSTORE` code after a real move) |
-| `UP_HOST_CONFIRM=1` | the human, in the host's MCP server configuration | the optional host confirmation box for ordinary actions (`references/platforms.md`); never for `LIMIT`, `LEVEL`, `CONFIG`, `KEYSTORE` or `EXPORT` |
+| `UP_HOST_CONFIRM=1` | the human, in the host's MCP server configuration | the optional pop-up: the app's own confirmation box for single actions above the limits (`references/platforms.md`, "The optional pop-up"); never for `LIMIT`, `LEVEL`, `CONFIG`, `KEYSTORE` or `EXPORT`. Read once when the server starts; nothing the agent can pass or write sets it. Do not switch it on where something can answer the box without you (a hook, an approve-everything mode, a headless run): there it would let the agent approve such actions itself |
+| `UP_SIMULATE=off`, `UP_SIMULATE_TIMEOUT_MS` | the operator | no preview request before an action, or its time limit (default 8000 ms). Changes only what is explained, never what is allowed (`references/security.md`, "Previews") |
 
 ## Per host
 
@@ -31,11 +32,12 @@ The folders to protect (defaults; `UP_HOME` moves all of them):
 
 - **Prefer the MCP install** over letting the agent run `node scripts/up.mjs` in its shell.
 - **Deny rules (unverified):** Claude Code has permission rules in its settings files (user, project and local settings) with an allow / deny list. A deny rule for reads of the state folder, for example `Read(~/.universal-profile/**)`, is the kind of rule `up doctor` looks for. The exact rule syntax, which tools a read rule covers (file tools versus shell commands), and the settings file locations are **unverified**: check the Claude Code documentation on settings and permissions.
+- **Pop-ups:** Claude Code documents hooks that can answer a confirmation box without showing it (`Elicitation`, `ElicitationResult`). If you switch pop-ups on (`UP_HOST_CONFIRM=1`), set up no such hook for this server, and leave pop-ups off for headless runs.
 - **Sandbox (unverified):** Claude Code documents a sandbox for shell commands. Whether and how it can exclude a folder from reads is **unverified**; no setting name is claimed here.
 
 ### Claude Desktop and other MCP-only hosts
 
-- The agent reaches the skill only through MCP tools: the local limits, approval codes and the safe-channel rules hold. Do not add a general shell or file-system tool to the same agent if you want them to keep holding.
+- The agent reaches the skill only through MCP tools: the local limits, approval codes and the safe-channel rules hold. This is also where the optional pop-up fits best: an app that shows its box to you and has nothing that answers it for you. Do not add a general shell or file-system tool to the same agent if you want them to keep holding.
 - No setting names are claimed for other MCP servers' file access (**unverified**); give the agent no file-system server that can read the home folder.
 
 ### OpenClaw

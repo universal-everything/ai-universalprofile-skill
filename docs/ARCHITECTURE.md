@@ -2,7 +2,7 @@
 
 The repository has two branches: `main` is exactly the shipped skill (`SKILL.md` at the root, what every installer fetches), and `source` (this branch) contains:
 
-1. **The shipped Agent Skill** in [`skills/universal-profile/`](../skills/universal-profile) — `SKILL.md`, `references/`, `assets/` (ABIs, registry, bytecode) and the pre-built, unminified tools in `scripts/`. This folder is what users and catalogues install; `build/publish-main.mjs` publishes it as the tree of `main` (one commit per publish, no history rewrite), together with `main`'s `test` check (`.github/workflows/test.yml` from `build/main-ci/test.yml` and `.github/scripts/verify-skill.mjs`, not part of the skill), through a pull request to `main`. It needs only Node.js ≥ 22; it has no `node_modules`.
+1. **The shipped Agent Skill** in [`skills/universal-profile/`](../skills/universal-profile) — `SKILL.md`, `references/`, `assets/` (ABIs, registry, bytecode) and the pre-built, unminified tools in `scripts/`. This folder is what users and catalogues install; `build/publish-main.mjs` publishes it as the tree of `main` (one commit per publish, no history rewrite), together with `main`'s `test` check (`.github/workflows/test.yml` from `build/main-ci/test.yml` and `.github/scripts/verify-skill.mjs`, not part of the skill), through a pull request to `main`. It needs only Node.js ≥ 22.14; it has no `node_modules`.
 2. **The source** in `src/` (TypeScript), the generators in `build/`, and the tests in `test/`. `npm ci && npm run build` reproduces `skills/universal-profile/scripts/` byte-for-byte (checked in CI). The source fingerprint stamped into the bundles and `scripts/BUILD.json` (`build/fingerprint.mjs`) covers exactly the files the build reads: the modules esbuild bundled, the build scripts and the package manifests. Local files that nothing imports (`.DS_Store`, tool databases) cannot change it.
 
 ## Runtime layout (shipped)
@@ -11,21 +11,73 @@ The repository has two branches: `main` is exactly the shipped skill (`SKILL.md`
 scripts/up.mjs          CLI           node scripts/up.mjs <verb> [args] [--options]
 scripts/up-mcp.mjs      MCP (stdio)   every verb is a tool named up_<verb_words>
 scripts/up-doctor.mjs   doctor        environment + signer + RPC checks
-scripts/lib/app.mjs     application code (all modules below)
+scripts/lib/app.mjs     application code (every module below that is not in an on-demand file)
 scripts/lib/backup.mjs  the code behind the backup verbs (src/backup/run.ts; also the local state `profile identity` reads), loaded on demand
 scripts/lib/authorize.mjs  the code behind the authorization-link verbs (src/lsp/authorize-run.ts and authorize-link.ts), loaded on demand
 scripts/lib/tokens.mjs  token transfer planning and holdings discovery (src/tokens/run.ts: plan.ts, holdings.ts), loaded on demand by the token verbs
 scripts/lib/x402.mjs    exact USDC HTTP payments, loaded on demand
+scripts/lib/approval.mjs  the one decision for an action and the one-time codes (src/core/approval.ts), loaded on demand
+scripts/lib/autonomy.mjs  policy v2, the autonomy levels, autonomy show and the doctor lines for limits and the pop-up (src/verbs/autonomy-run.ts), loaded on demand
+scripts/lib/sign.mjs    message and typed-data signing with the sign-in rule (src/lsp/sign-run.ts), loaded on demand
+scripts/lib/explain.mjs  explain before you act: simulation, state changes, the risk model, plain sentences, the activity summary (src/explain/run.ts), loaded on demand
+scripts/lib/mcp.mjs     the stdio MCP server and the optional host pop-up (src/mcp/server.ts, elicit.ts), loaded when up-mcp.mjs starts
 scripts/lib/vendor-*.mjs viem, erc725.js, qrcode — separate files so each stays < 1 MiB
 ```
 
 The on-demand chunks bundle only the modules app.mjs does not contain and read every other module from app.mjs, so each module exists once (`build/build.mjs` step 2 refuses a module in two files and a static import of a chunk). A verb group moves into a chunk when its verbs file only declares the verbs and loads its run module with `import()`, and the run module is listed in `LAZY` in `build/build.mjs`.
 
+**Why so many files.** Every shipped file must stay under 1 MiB (the limit of OpenClaw managed skill bundles; `build/build.mjs` and the package gate fail above it, and the limit is never raised). `app.mjs` is close to it, so new code goes into an on-demand file. Two rules keep that sound: a chunk reaches another chunk only through a door that is part of `app.mjs` (`loadExplain` in `src/explain/load.ts`, `loadApproval` in `src/core/policy.ts`), so no module is bundled twice; and a chunk that only explains may fail to load without changing a decision (see "Explain before you act" below).
+
+## Deciding and explaining (2.0.0)
+
+One rule runs through the code and the documents: **inside the limits the agent acts alone; an action the human asked for that is more than routine is explained first; above the limits the human answers with a one-time code; under a standing instruction nothing comes back inside the limits, and everything is logged.**
+
+### Approval core (`src/core/approval.ts`, `approval-kinds.ts`, `policy-eval.ts`)
+
+- **One decision function** (`decide`, reached only through `ctx.consent` → `requireConsent`). Order: read-only verbs pass; refusals no code can lift (the x402 suspension); words instead of a code are refused (`APPROVAL_CODE_REQUIRED`); `--dry-run` previews and, when the action would need a code, issues it; inside the limits with `--yes` → decision `policy`; a valid code for this exact action and kind → decision `code` (consumed before anything is sent); kind `action` with the host pop-up on → decision `host`; otherwise `CONSENT_REQUIRED` (or `POLICY_DENIED` with `--yes`) carrying a new code.
+- **Kinds** (`approval-kinds.ts`, one row per verb; a test fails for a verb without a row): `action`, and `LIMIT`, `LEVEL`, `CONFIG`, `KEYSTORE`, `EXPORT`, whose code is accepted only with its word in front. The five sensitive kinds always need the typed code: no limit, no `--yes` and no pop-up covers them.
+- **The digest.** A code is bound to the SHA-256 of the canonical action: verb, kind, chain, profile, signing key, every resolved call (recipient, value, data, operation), the verb's resolved body (a quote, the hash of the resulting limits file, a backup's hash), the relay validity duration, the fee ceiling of a gasless operation, the password source and the verb's reasons. `test/unit/core/digest-pin.test.ts` pins the digests of fixed actions; sentences and explanations are display only and never part of it.
+- **The pending store** (`$UP_HOME/approvals/pending.json`, 0600, under its own lock): salted hashes of codes, never a code; five minutes; three wrong tries for one action or ten in ten minutes clear codes; the error says which happened. A generated backup password waits there sealed with a key derived from the code.
+- **The honest limit.** In chat the agent is the messenger and sees the code. The code stops mistakes, a blanket "yes", replay and swapped or stale approvals. It does not stop an agent told to copy a code from its own output; only the on-chain limits do. The documents say so in the same words.
+
+### Limits and levels (`src/core/policy.ts`, `policy-eval.ts`, `src/verbs/autonomy-run.ts`)
+
+- **`policy.json` version 2:** chains, targets, functions, native value per transaction and per UTC day per chain, token budgets per token per day, the day's number of actions, sign-in domains, the longest relay window, `allowAdmin`, the two x402 limits, the Budget source. A 1.x file (or none in a 1.x folder) is converted in memory and never rewritten by the skill itself; a damaged or unknown file gives the Look only ceilings (fail closed).
+- **Evaluation** (`policy-eval.ts`): every call of an action is checked, calls nested in `execute`/`executeBatch` are unpacked (three levels), amounts are added up over the whole transaction, token amounts are decoded per standard, and what cannot be counted needs a code. The day's counters live in `cache/spend-<day>.json`; actions approved by a code or the pop-up count too, so approving never raises a limit.
+- **Changing limits is itself coded:** `policy set` needs `LIMIT` when any effective value loosens (an action code when it only tightens), `policy preset <level>` needs `LEVEL`; the hash of the resulting file and of the file it starts from are in the digest.
+- **Levels:** Look only, Social, Ask me, Budget, Own account, each with local ceilings, an on-chain preset and a stated worst case. `init` in a brand-new folder writes the Own-account limits with no level yet (`UNCHOSEN_POLICY`); `account deploy` names them Own account once the agent's own profile exists (`chooseOwnAccount`: same limits, nothing loosened); on a human's own profile the human picks a level with a `LEVEL` code.
+- **`autonomy show`** answers "what may you do on your own?" in one paragraph (`data.say`) and reads the key's real permissions on chain; **`activity`** turns the audit log into plain lines.
+
+### Explain before you act (`src/explain/`, `lib/explain.mjs`)
+
+- **Simulation** (`simulate.ts`): `eth_simulateV1` with transfer tracing, read-only, against the latest block, through `RpcManager.ask` (one request to the endpoint in use: no failover, no demotion, so asking never changes which endpoint sends). Relayed calls and gasless operations are simulated as the same action sent directly by the agent's key, and the output says so. Fallback: `eth_call` ("I only checked that it won't fail"), then nothing. `UP_SIMULATE=off` sends no request; `UP_SIMULATE_TIMEOUT_MS` bounds it.
+- **State changes** (`changes.ts`): logs from the simulation or the receipt become plain lines (coins and tokens in and out, approvals and operators, data keys by name, ownership steps, new contracts); an event the skill cannot read is listed, never hidden.
+- **Risk model** (`risk.ts`, `copy.ts`, `keys.ts`): a port of the Universal Profile mobile app's model for controllers and permissions (levels, Super permissions, allowed lists in words, the lock-out guard).
+- **The explanation** (`explain.ts`, `signature.ts`): pure functions from an action or a signature request to `{ severity, headline, what, effects, dangers, reversible, sayShort, sayLong, confirmFirst, … }`. Two readings are compared (what the calls say, what the simulation shows); a difference is a danger of its own. `confirmFirst` is true exactly when the severity is above routine.
+- **Sentences** (`say.ts`): the approval sentence, the pop-up's first line, limits and levels in words, failure sentences. Text from outside (token names, revert reasons, names inside what is signed) is cleaned, cut, quoted, and loses anything shaped like one of the skill's codes (`format.ts`).
+- **It never decides.** The explanation is attached to previews, refusals and results (`core/output.ts`) and never changes a decision. If the chunk cannot be loaded or the network does not answer, the action is decided exactly as without it (`test/unit/explain/missing-chunk.test.ts`).
+
+### Host pop-up (`src/mcp/elicit.ts`, `server.ts`, `lib/mcp.mjs`)
+
+- **Switch:** `UP_HOST_CONFIRM=1` in the host's own MCP server configuration, read once in `runMcpServer`; `configureHostApproval` is called nowhere else, and no verb, argument or config key names the switch (tested). **Capability:** recorded at `initialize` (`capabilities.elicitation`, form mode; MCP revisions 2025-06-18 and 2025-11-25).
+- **The server sends requests:** an outgoing id space (`up-1`, `up-2`, …), a map of waiting requests, and routing of incoming messages that carry `result` or `error` without `method`; such a message is never answered. A request ends after 120 seconds (the server then sends `notifications/cancelled`), when the client cancels the tool call that asked, or when the connection closes.
+- **Provider** (`HostApprovalProvider`, `host-elicitation`): `askHost` offers it kind `action` only, after the limits decided that a code would be needed. Accept with the tick → `host`; decline → refused; anything else → the code, with the sentence "No answer in the pop-up, so here's a code instead." The box shows a first line ("<name> wants to …") and the same sentence the code would carry; no code exists yet when it opens, and its schema has one yes/no field, so it cannot ask for a secret.
+- **Waiting:** the question is asked from inside the tool call, so inside the write lock and the server's write queue: other writes wait behind it, reads do not (lines are handled concurrently). The lock goes stale after 15 minutes, far above the 120 seconds.
+- **Not a stronger wall:** a host that answers the box without the human lets the agent approve ordinary actions above the limits. The documents say so (`references/platforms.md`, `references/security.md`).
+
+### Key storage (`src/signer/`, `src/backup/`, `src/core/secret-guard.ts`)
+
+- **Stores:** macOS keychain, systemd-creds, the desktop keyring, Windows DPAPI, a protected file (plain; approved inside agent VMs). `auto` picks the strongest and is free; any other choice needs a `KEYSTORE` code. Each store has one honest sentence (`plainProtection`), pinned by a test.
+- **Binding:** new keys carry a hash of the real path of `UP_HOME` next to the key (keychain comment, keyring attributes, credential name, DPAPI entropy), never inside it; from another folder they are refused (`KEY_BOUND_ELSEWHERE`) until `key rebind` (`KEYSTORE`). Plain key files cannot be bound.
+- **Leaving the store:** only through `exportForBackup`, for an encrypted file, with an `EXPORT` code. The password is generated inside the confirmation (or the human's own) and never appears with the file; `handling` carries the safe-channel rules.
+- **Output guard:** every loaded key and backup password is registered, and every result, error, log line and MCP response is checked against them before it is written.
+- **What it does not do:** nothing here stops a program running as the same user, the agent's own shell included. `up doctor` reports what it sees (`key-binding`, `host-guard`) and never says "safe"; the wall is on chain.
+
 ## Source modules
 
 | Module | Responsibility |
 | --- | --- |
-| `src/core/` | Shared contracts (`types.ts`), verb registry (one definition → CLI command + MCP tool), argv parsing, consent/delegation policy, state dir (`$UP_HOME`, 0700/0600, atomic writes), profile records (`profile-record.ts`: the shared per-profile file, linked per-chain addresses), cross-process locks (`lock.ts`: per state folder, owner token, heartbeat, breaker-guarded take-over and release), JSON/redaction, output envelope, errors with stable codes |
+| `src/core/` | Shared contracts (`types.ts`), verb registry (one definition → CLI command + MCP tool), argv parsing, the approval core and the limits (`approval.ts`, `approval-kinds.ts`, `policy.ts`, `policy-eval.ts`; see "Deciding and explaining"), state dir (`$UP_HOME`, 0700/0600, atomic writes), profile records (`profile-record.ts`: the shared per-profile file, linked per-chain addresses), cross-process locks (`lock.ts`: per state folder, owner token, heartbeat, breaker-guarded take-over and release), JSON/redaction, output envelope, errors with stable codes |
 | `src/chain/` | Registry (bundled mirror of lsp-smart-contracts `deployments/` + local overlay), RPC manager (ranked endpoints, `eth_chainId` verification, freshness, failover, health cache), Chainlist discovery + remote registry refresh, transaction pipeline (simulate → estimate → fees → sign locally → send → receipt), revert decoding with all LSP/ERC725/EntryPoint errors |
 | `src/signer/` | Signer backends: macOS login keychain via `/usr/bin/security`, Linux `systemd-creds`, Secret Service, Windows DPAPI (and WSL2 bridge), protected file (owner-approved inside agent VMs), remote signer interface; key selection per chain (`select.ts`: default key plus optional chain-specific keys); key lifecycle verbs (keys are permanent: additional keys can be added and switched to, no key is ever replaced or deleted) |
 | `src/backup/` | Account backups in the Universal Profile mobile app's format (LSP-30 file version 2): `lsp30-crypto.ts` (PBKDF2-HMAC-SHA256 at the count the file states as `secrets.iterations`: 600,000 by default, 10,000 with `--legacy` or when the property is absent, never guessed; AES-256-GCM; tolerant reader), `lsp30-format.ts` (serializer in the app's key order plus `secrets.iterations`, tolerant validator that refuses a stated count outside 1 to 5,000,000), `lsp23-decode.ts` (deployment calldata → controllers, profile address re-derivation, verified manifest), `build.ts` (local state → file), `restore.ts` (the app's eligibility rules, key and record writes), `password.ts`, `store.ts` (`<UP_HOME>/backups` and its append-only index), `verbs.ts` (declares `backup export|list|inspect|verify|import`) and `run.ts` (their code, loaded on demand). Free text from a file and MCP identifiers go through `src/core/safe-text.ts` (key-shaped text is never repeated). Keys are recorded before they are stored and never overwritten; the backup password may pass through chat, keys never |
@@ -39,7 +91,10 @@ The on-demand chunks bundle only the modules app.mjs does not contain and read e
 | `src/tokens/` | LSP7/LSP8/ERC-20/721/1155 balance, metadata, transfer, approvals/operators, asset discovery (LSP5, Envio, Blockscout, log scan) |
 | `src/social/` | LSP26 follower system |
 | `src/display/` | Blockies identicon PNG (port of the algorithm LUKSO uses), QR codes (plain address + EIP-681), funding/address cards, image header parsing for profile pictures (`image-info.ts`: PNG/JPEG/GIF/WebP size in pure JS, SVG refused) |
-| `src/knowledge/` | `docs`, `standards list` |
+| `src/knowledge/` | `docs`, `standards list`, the onboarding choices |
+| `src/explain/` | Explain before you act: simulation, state changes, the risk model, the explanation, plain sentences, the activity summary (one on-demand file; see "Deciding and explaining") |
+| `src/mcp/` | The stdio MCP server (`server.ts`: tools, resources, the write queue) and the optional host pop-up (`elicit.ts`: outgoing requests, response routing, the approval provider) |
+| `src/verbs/` | `start` (the welcome), `doctor`, `config`, `policy show`, `policy set`, `policy preset`, `autonomy show`, `activity`, `profile identity` |
 
 ## Data generation
 

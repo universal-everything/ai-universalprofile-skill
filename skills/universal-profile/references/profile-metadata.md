@@ -7,7 +7,7 @@ A Universal Profile shows a name, a description, links, tags, a profile picture 
 | Verb | What it does |
 | --- | --- |
 | `up profile metadata show` | Reads `LSP3Profile`, fetches the JSON, checks its hash, shows the fields and the profile URL. `--verify-images` also checks every image hash. Read-only. |
-| `up profile metadata set` | Changes the metadata: loads and checks the images, uploads them and the JSON to IPFS, verifies the uploads, writes `LSP3Profile` as the profile. Write action (dry-run first, then approval or policy). |
+| `up profile metadata set` | Changes the metadata: loads and checks the images, uploads them and the JSON to IPFS, verifies the uploads, writes `LSP3Profile` as the profile. Write action: dry-run first, show the summary, and on the human's go run it with `--yes` (inside the limits; a code only if the refusal carries one). |
 | `up profile url` | The profile's web address to share. Read-only. |
 
 `profile metadata set` flags: `--name`, `--description`, `--links "Title=https://…,Title2=https://…"` (or a JSON array of `{"title","url"}`), `--tags a,b`, `--profile-image <path|https URL|ipfs://>`, `--background-image <…>`, `--avatar <…>` (optional: an image or a `.glb` 3D model), `--remove <fields>` (`name`, `description`, `links`, `tags`, `profile-image`, `background-image`, `avatar`), `--replace`, and the usual `--via`, `--dry-run`, `--yes`, `--approval`.
@@ -83,4 +83,4 @@ LSP23 deployment can also write `LSP3Profile` in the deployment transaction (`up
 
 ## Privacy
 
-Anything uploaded to IPFS is public, can be copied by anyone and cannot be deleted. Upload only what the human chose to publish on their profile, after their approval of the dry-run summary. Do not upload pictures of other people or documents without the human making that choice explicitly.
+Anything uploaded to IPFS is public, can be copied by anyone and cannot be deleted. Upload only what the human chose to publish on their profile, after they saw the dry-run summary and said go (inside the limits that go is enough: `--yes`, no code). Do not upload pictures of other people or documents without the human making that choice explicitly.
