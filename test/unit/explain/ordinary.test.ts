@@ -36,6 +36,16 @@ const uint = (v: bigint) => `0x${v.toString(16).padStart(64, "0")}`;
 const APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925";
 const OWNERSHIP_TRANSFERRED = "0x8be0079c531659141344cd1fd0a4f28419497f9722a3daafe3b4186f6b6457e0";
 const DATA_CHANGED = "0xece574603820d07bc9b91f2a932baadf4628aabcb8afba49776529c14a6104b2";
+const VAULT = getAddress("0x1000000000000000000000000000000000000055");
+const CODE = getAddress("0x1000000000000000000000000000000000000066");
+const NOBODY = "0x0000000000000000000000000000000000000000" as Address;
+const followMarie = encodeFunctionData({ abi: follow, functionName: "follow", args: [MARIE] });
+/** ERC725X execute / executeBatch / batchCalls of an account (the profile, a vault), as calldata. */
+const execute = (operation: number | bigint, to: Address, data: Hex = "0x", value = 0n): Hex => encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [BigInt(operation), to, value, data] });
+const executeBatch = (items: [number, Address, Hex][]): Hex => encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [items.map((x) => BigInt(x[0])), items.map((x) => x[1]), items.map(() => 0n), items.map((x) => x[2])] });
+const batchCalls = (payloads: Hex[]): Hex => encodeFunctionData({ abi: UP_ABI, functionName: "batchCalls", args: [payloads] });
+/** `inner` wrapped in n more execute calls of the vault. */
+const wrapped = (n: number, inner: Hex): Hex => (n === 0 ? inner : execute(0, VAULT, wrapped(n - 1, inner)));
 
 describe("ordinary: sends, transfers and readable calls", () => {
   const cases: [string, PlannedCall[], Partial<ActionInput>?][] = [
@@ -121,5 +131,128 @@ describe("never ordinary, whatever the severity", () => {
     const words = { chain: () => "LUKSO", symbol: () => "LYX" };
     const setting = explainSetting({ verb: "relayer add", risk: "config", summary: {}, body: { name: "x", baseUrl: "https://relayer.example", chainIds: [42] } }, "CONFIG", words);
     expect(setting?.ordinary).toBeUndefined();
+  });
+});
+
+// Review D2 re-check, finding 1: the operation of a call is read at every depth. A DELEGATECALL runs the target's
+// code inside the calling account (it can rewrite the owner and every key without an event), so it is a danger that
+// names itself and the account it would control; an operation number ERC725X does not know is a danger too. Neither
+// is ever ordinary: with or without a preview, at the top level, inside execute, executeBatch or batchCalls, and
+// below the depth that is opened.
+describe("DELEGATECALL and unknown operations: a danger at any depth, never ordinary", () => {
+  const dangerOf = (e: Explanation, id: string) => e.dangers.find((d) => d.id === id);
+  const both = (calls: PlannedCall[], over: Partial<ActionInput> = {}) => [explain(calls, over), explain(calls, { ...over, simulation: undefined }), explain(calls, { ...over, simulation: { report: { method: "none", exact: false, caveats: [] }, logs: [] } })];
+  const neverOrdinary = (e: Explanation) => {
+    expect(e.ordinary, e.sayShort).toBeUndefined();
+    expect("ordinary" in e).toBe(false);
+    expect(e.severity, e.sayShort).toBe("danger");
+    expect(e.confirmFirst).toBe(true);
+  };
+  const named = { functionName: (s: string) => ({ "0x44c028fe": "execute(uint256,address,uint256,bytes)", "0x31858452": "executeBatch(uint256[],address[],uint256[],bytes[])", "0x6963d438": "batchCalls(bytes[])" })[s] };
+
+  const delegatecalls: [string, PlannedCall[], string, Partial<ActionInput>?][] = [
+    ["at the top level", [{ to: CODE, value: 0n, data: followMarie, operation: 4 }], "my profile"],
+    ["in the profile's own execute (a raw payload)", [], "my profile", { payload: execute(4, CODE, followMarie) }],
+    ["nested in a vault's execute", [call(VAULT, execute(4, CODE, followMarie))], "0x1000…0055"],
+    ["nested in a vault's executeBatch, next to a plain follow", [call(VAULT, executeBatch([[0, DEX, followMarie], [4, CODE, followMarie]]))], "0x1000…0055"],
+    ["inside a vault's batchCalls", [call(VAULT, batchCalls([execute(4, CODE, followMarie)]))], "0x1000…0055"],
+    ["inside the profile's batchCalls (a raw payload)", [], "my profile", { payload: batchCalls([execute(4, CODE, followMarie)]) }],
+    ["two accounts deep", [call(VAULT, wrapped(2, execute(4, CODE, followMarie)))], "0x1000…0055"],
+    ["with empty calldata and with money", [call(VAULT, execute(4, CODE, "0x", LYX))], "0x1000…0055"],
+  ];
+  it.each(delegatecalls)("a DELEGATECALL %s", (name, calls, account, over) => {
+    for (const e of both(calls, { ...named, ...over })) {
+      neverOrdinary(e);
+      expect(dangerOf(e, "X14")?.tone).toBe("danger");
+      expect(dangerOf(e, "X14")!.text).toBe(`This is a DELEGATECALL: it runs someone else's code with full control of ${account}. That code can take everything in it and change who owns it, and no preview can show all it does.`);
+      expect(e.sayShort).toContain("DELEGATECALL");
+      expect(e.sayShort).toContain("run the code of 0x1000…0066");
+      // it is told as what it is, never as the harmless call its calldata spells; and it is the reason to ask first
+      if (!name.includes("next to")) {
+        expect(e.sayLong).not.toContain("follow");
+        expect(e.confirmReason).toBe(`it runs someone else's code with full control of ${account}`);
+      }
+      expect(e.reversible).toBe("no");
+    }
+  });
+
+  const unknown: [string, PlannedCall[], string][] = [
+    ["at the top level", [{ to: CODE, value: 0n, data: followMarie, operation: 5 }], "my profile"],
+    ["nested in a vault's execute", [call(VAULT, execute(99, CODE, followMarie))], "0x1000…0055"],
+    ["nested in a vault's executeBatch", [call(VAULT, executeBatch([[0, DEX, followMarie], [7, CODE, followMarie]]))], "0x1000…0055"],
+    ["a number far too large", [call(VAULT, execute(2n ** 256n - 1n, CODE, followMarie))], "0x1000…0055"],
+    ["a number that only looks like DELEGATECALL in its low bits", [call(VAULT, execute(2n ** 64n + 4n, CODE, followMarie))], "0x1000…0055"],
+  ];
+  it.each(unknown)("an operation ERC725X does not know %s", (_n, calls, account) => {
+    for (const e of both(calls, named)) {
+      neverOrdinary(e);
+      expect(dangerOf(e, "X15")).toEqual({ id: "X15", tone: "danger", text: `This asks ${account} for a kind of call I don't know (not a call, a read or a new contract), so I can't say what it does.` });
+      expect(e.sayShort).toContain("a call of a kind I don't know to 0x1000…0066");
+    }
+  });
+
+  it("below the depth that is opened nothing is taken on its name: calls wrapped deeper are a danger too", () => {
+    // three accounts deep the DELEGATECALL is still read
+    for (const e of both([call(VAULT, wrapped(2, execute(4, CODE, followMarie)))], named)) expect(dangerOf(e, "X14")).toBeDefined();
+    for (const n of [3, 4, 7]) for (const inner of [execute(4, CODE, followMarie), executeBatch([[4, CODE, followMarie]]), batchCalls([execute(4, CODE, followMarie)]), execute(0, DEX, followMarie)]) {
+      for (const e of both([call(VAULT, wrapped(n, inner))], named)) {
+        neverOrdinary(e);
+        expect(dangerOf(e, "X16"), `${n} deep`).toEqual({ id: "X16", tone: "danger", text: "These calls are wrapped in more layers than I open, so they could hide anything, also code that takes an account over." });
+        expect(e.sayShort).not.toMatch(/call "(execute|executeBatch|batchCalls)"/);
+      }
+    }
+    // a bundle that carries money is not opened either (a standard account takes none with batchCalls)
+    for (const e of both([call(VAULT, batchCalls([execute(4, CODE, followMarie)]), LYX)], named)) {
+      neverOrdinary(e);
+      expect(dangerOf(e, "X16")).toBeDefined();
+    }
+  });
+
+  it("STATICCALL: a read changes nothing and stays ordinary; a read that carries money is no read", () => {
+    for (const e of both([{ to: DEX, value: 0n, data: followMarie, operation: 3 }])) expect(e).toMatchObject({ ordinary: true, severity: "routine", dangers: [] });
+    for (const e of both([call(VAULT, execute(3, DEX, followMarie))])) {
+      expect(e).toMatchObject({ ordinary: true, severity: "notable" });
+      expect(e.sayShort).toContain("read from 0x1000…0033 (nothing changes) (through 0x1000…0055)");
+    }
+    for (const e of both([call(VAULT, execute(3, DEX, followMarie, LYX))])) {
+      neverOrdinary(e);
+      expect(dangerOf(e, "X15")!.text).toBe("This is marked as a read but carries 1 LYX. A standard account refuses that, so I can't say what it does with 0x1000…0055.");
+    }
+  });
+
+  it("what the same wrappers carry when it is plain stays what it was: a follow through a vault, a bundle of sends", () => {
+    for (const e of both([call(VAULT, execute(0, DEX, followMarie))])) expect(e).toMatchObject({ ordinary: true, severity: "notable", dangers: [] });
+    for (const e of both([call(VAULT, executeBatch([[0, DEX, followMarie], [0, MARIE, "0x"]]))])) expect(e.ordinary).toBe(true);
+    const transfer = encodeFunctionData({ abi: erc20, functionName: "transfer", args: [MARIE, 5_000_000n] });
+    const bundle = explain([call(TOKEN, batchCalls([transfer, transfer]))]);
+    expect(bundle).toMatchObject({ ordinary: true, severity: "routine" });
+    expect(bundle.effects).toEqual(["Send 5 USDC from my profile to 0x1234…5678", "Send 5 USDC from my profile to 0x1234…5678"]);
+    // and a right given inside a bundle is read as the right it is
+    const approve = encodeFunctionData({ abi: erc20, functionName: "approve", args: [DEX, 2n ** 256n - 1n] });
+    const hidden = explain([call(TOKEN, batchCalls([transfer, approve]))]);
+    expect(hidden.ordinary).toBeUndefined();
+    expect(hidden.severity).toBe("danger");
+  });
+});
+
+// Review D2 re-check, finding 2: a new contract made from bytecode (CREATE, CREATE2) is nothing the skill can read,
+// so it is not an ordinary action, with or without a preview. Creating the agent's own profile through the LSP23
+// factory is a call it reads, and stays one.
+describe("a new contract from bytecode is not ordinary", () => {
+  const cases: [string, PlannedCall[]][] = [
+    ["CREATE", [{ to: NOBODY, value: 0n, data: "0x6080604052", operation: 1 }]],
+    ["CREATE2", [{ to: NOBODY, value: 0n, data: "0x6080604052", operation: 2 }]],
+    ["CREATE with money", [{ to: NOBODY, value: LYX, data: "0x6080604052", operation: 1 }]],
+    ["CREATE through a vault", [call(VAULT, execute(1, NOBODY, "0x6080604052"))]],
+    ["a send next to a CREATE", [call(MARIE, "0x", LYX), { to: NOBODY, value: 0n, data: "0x6080604052", operation: 1 }]],
+  ];
+  it.each(cases)("%s", (_n, calls) => {
+    for (const simulation of [sim(), undefined, { report: { method: "none" as const, exact: false, caveats: [] }, logs: [] }]) {
+      const e = explain(calls, { simulation });
+      expect(e.ordinary, e.sayShort).toBeUndefined();
+      expect("ordinary" in e).toBe(false);
+      expect(e.sayShort).toContain("create a new smart contract from my profile");
+      expect(e.confirmFirst).toBe(true);
+    }
   });
 });

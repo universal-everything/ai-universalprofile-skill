@@ -486,6 +486,43 @@ describe("switch on, a client with the box", () => {
       expect(confirm).not.toHaveBeenCalled();
     });
 
+    it("a DELEGATECALL or an unknown operation, at the top level or nested, keeps the typed code and carries its danger; so does a new contract from bytecode (review D2 re-check, 1 and 2)", async () => {
+      // the day's actions are used up: every one of them is above the limits, also the calls that carry no money
+      writeFileSync(paths.policy(home), JSON.stringify({ ...INITIAL_POLICY, maxTxPerDay: 0 }, null, 2) + "\n");
+      const VAULT = getAddress("0x1000000000000000000000000000000000000055");
+      const CODE = getAddress("0x1000000000000000000000000000000000000066");
+      const follow = encodeFunctionData({ abi: parseAbi(["function follow(address addr)"]), functionName: "follow", args: [KEY] });
+      const execute = (operation: number, data: `0x${string}` = follow) => encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [BigInt(operation), CODE, 0n, data] });
+      const executeBatch = (operation: number) => encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [[0n, BigInt(operation)], [TO, CODE], [0n, 0n], [follow, follow]] });
+      const batchCalls = encodeFunctionData({ abi: UP_ABI, functionName: "batchCalls", args: [[execute(4)]] });
+      const deep = [1, 2, 3, 4].reduce((inner) => encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [0n, VAULT, 0n, inner] }), execute(4));
+      const through = (data: `0x${string}`) => [{ to: VAULT, value: 0n, data, operation: 0 }];
+      const cases: [string, ConsentRequest["calls"], string | undefined][] = [
+        ["a DELEGATECALL nested in execute", through(execute(4)), "X14"],
+        ["a DELEGATECALL nested in executeBatch", through(executeBatch(4)), "X14"],
+        ["a DELEGATECALL inside batchCalls", through(batchCalls), "X14"],
+        ["a DELEGATECALL at the top level", [{ to: CODE, value: 0n, data: follow, operation: 4 }], "X14"],
+        ["a DELEGATECALL wrapped deeper than calls are opened", through(deep), "X16"],
+        ["an unknown operation nested in execute", through(execute(99)), "X15"],
+        ["an unknown operation nested in executeBatch", through(executeBatch(7)), "X15"],
+        ["an unknown operation at the top level", [{ to: CODE, value: 0n, data: follow, operation: 9 }], "X15"],
+        ["a new contract from bytecode (CREATE)", [{ to: "0x0000000000000000000000000000000000000000", value: 0n, data: "0x6080604052", operation: 1 }], undefined],
+        ["a new contract from bytecode (CREATE2), with money", [{ to: "0x0000000000000000000000000000000000000000", value: LYX, data: "0x6080604052", operation: 2 }], undefined],
+      ];
+      for (const [name, calls, danger] of cases) {
+        const e = await typedOnly(name, { ...base, verb: "exec send", calls });
+        expect(e.details.explain, name).toBeDefined();
+        expect(e.details.explain.ordinary, name).toBeUndefined();
+        expect(boxMayAsk({ ...base, calls }, "action", e.details.explain), name).toBe(false);
+        if (!danger) continue;
+        expect(e.details.explain.severity, name).toBe("danger");
+        expect(e.details.explain.dangers.filter((d: any) => d.tone === "danger").map((d: any) => d.id), name).toContain(danger);
+        // the human reads what it is in the sentence that carries the code
+        if (danger === "X14") expect(e.details.approval.say, name).toMatch(/This is a DELEGATECALL: it runs someone else's code with full control of (its profile|my profile|0x1000…0055)/);
+      }
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
     it("no explanation, no box: an action nothing could explain keeps the typed code (fail closed)", async () => {
       // a write without calls (nothing to read), and one whose explanation is simply not there
       // (the day's actions are used up, so each of them is above the limits)

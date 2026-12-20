@@ -24,7 +24,7 @@ export interface PlannedCall {
   to: Address;
   value: bigint;
   data: Hex;
-  /** ERC725X operation (0 CALL, 1 CREATE, 2 CREATE2, 3 STATICCALL); undefined: a plain transaction from the agent's key. */
+  /** ERC725X operation (0 CALL, 1 CREATE, 2 CREATE2, 3 STATICCALL, 4 DELEGATECALL); undefined: a plain transaction from the agent's key. */
   operation?: number;
 }
 
@@ -118,10 +118,12 @@ interface Act {
 /**
  * The kinds of acts an ordinary action may consist of (Explanation.ordinary): a send (coins, tokens, NFTs, the gas
  * deposit), and contract calls the skill reads or can name. Not in it, on purpose: giving a right over assets
- * (approval), a function nobody can read (unknown-call), and every change of control (ownership; admin: a control
- * key written on another account. Control keys of the profile itself are judged by the permission assessment).
+ * (approval), a function or code nobody can read (unknown-call: also a DELEGATECALL, an operation ERC725X does not
+ * know and calls wrapped deeper than they are opened), a new contract made from bytecode nobody can read (deploy),
+ * and every change of control (ownership; admin: a control key written on another account. Control keys of the
+ * profile itself are judged by the permission assessment).
  */
-const ORDINARY_ACTS: ReadonlySet<Act["kind"]> = new Set(["send", "revoke", "social", "data", "deploy", "create-profile", "known-call", "read"]);
+const ORDINARY_ACTS: ReadonlySet<Act["kind"]> = new Set(["send", "revoke", "social", "data", "create-profile", "known-call", "read"]);
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
@@ -134,8 +136,11 @@ const ACCEPT_OWNERSHIP = "0x79ba5097";
 /** At most this many dangers of one kind are spelled out; the rest are counted. */
 const MAX_SAME_DANGER = 5;
 
-/** Reads one call. Admin writes (setData on the profile, ownership functions) are returned as writes and modules. */
-function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts: Act[]; writes: { key: Hex; value: Hex }[]; modules: ModuleChange[] }): void {
+/**
+ * Reads one call. Admin writes (setData on the profile, ownership functions) are returned as writes and modules.
+ * `holder` is the account that makes the call: the profile, or the account a nested execute runs on (a vault).
+ */
+function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts: Act[]; writes: { key: Hex; value: Hex }[]; modules: ModuleChange[] }, holder = "my profile"): void {
   const L = input.lookup;
   const fromKey = c.operation === undefined;
   const source = fromKey ? "my key's gas money" : "my profile";
@@ -143,6 +148,24 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
   const valueNote = c.value > 0n ? ` and send ${nativeAmount(c.value, L)} with it` : "";
   const push = (a: Act) => out.acts.push(a);
 
+  // An operation that is no plain call, read or new contract, at any depth. DELEGATECALL (4) runs the target's code
+  // inside the calling account: it can rewrite the owner and every key without an event, so neither the call nor a
+  // preview bounds it. A number ERC725X does not know, or a read that carries money, is nothing a standard account
+  // does. Each is a danger and never part of an ordinary action (the kind of a call nobody can read).
+  if (c.operation !== undefined && (![0, 1, 2, 3].includes(c.operation) || (c.operation === 3 && c.value > 0n))) {
+    const unreadable = { kind: "unknown-call", severity: "danger", reversible: "no", reversibleNote: "Nobody can take back what this does with the account." } as const;
+    if (c.operation === 4) push({
+      ...unreadable, title: `Run the code of ${target} with a DELEGATECALL`, line: t(`run the code of ${target} with a DELEGATECALL`, `ran the code of ${target} with a DELEGATECALL`),
+      dangers: [{ id: "X14", tone: "danger", text: `This is a DELEGATECALL: it runs someone else's code with full control of ${holder}. That code can take everything in it and change who owns it, and no preview can show all it does.` }],
+      reason: `it runs someone else's code with full control of ${holder}`,
+    });
+    else push({
+      ...unreadable, title: `Make a call of a kind I don't know to ${target}`, line: t(`make a call of a kind I don't know to ${target}${valueNote}`, `made a call of a kind I don't know to ${target}`),
+      dangers: [{ id: "X15", tone: "danger", text: c.operation === 3 ? `This is marked as a read but carries ${nativeAmount(c.value, L)}. A standard account refuses that, so I can't say what it does with ${holder}.` : `This asks ${holder} for a kind of call I don't know (not a call, a read or a new contract), so I can't say what it does.` }],
+      reason: "it is a kind of call I can't read",
+    });
+    return;
+  }
   if (c.operation === 1 || c.operation === 2) {
     push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile" });
     return;
@@ -229,11 +252,16 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
       out.modules.push({ kind: "ownership", fn: up.functionName, contract: c.to, onProfile, ...(up.functionName === "transferOwnership" ? { newOwner: getAddress(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}), ...(up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {}) });
       return;
     }
+    if (up.functionName === "batchCalls" && depth < 3 && c.value === 0n) {
+      // each payload is a call of the target to itself, made by the same caller: read each one
+      for (const data of a[0] as Hex[]) readCall({ ...c, data }, input, depth + 1, out, holder);
+      return;
+    }
     if ((up.functionName === "execute" || up.functionName === "executeBatch") && depth < 3) {
       // a call the target makes on (the profile itself, a vault, another account): read what it carries
       const inner: PlannedCall[] = up.functionName === "execute" ? [{ operation: Number(a[0]), to: getAddress(a[1]), value: BigInt(a[2]), data: a[3] }] : (a[0] as bigint[]).map((op, i) => ({ operation: Number(op), to: getAddress(a[1][i]), value: BigInt(a[2][i]), data: a[3][i] }));
       const before = out.acts.length;
-      for (const x of inner) readCall(x, input, depth + 1, out);
+      for (const x of inner) readCall(x, input, depth + 1, out, onProfile ? undefined : target);
       if (!onProfile) for (const act of out.acts.slice(before)) {
         act.line = t(`${act.line.will} (through ${target})`, `${act.line.did} (through ${target})`);
         if (act.severity === "routine") {
@@ -241,6 +269,16 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           act.reason = `it acts through another account, ${target}`;
         }
       }
+      return;
+    }
+    if (up.functionName === "execute" || up.functionName === "executeBatch" || up.functionName === "batchCalls") {
+      // calls inside calls that are not opened (more than 3 layers, or money attached to a bundle): what they carry
+      // is unknown, also a DELEGATECALL, so this is a danger too and never a call with a name
+      push({
+        kind: "unknown-call", title: `Make calls I can't open on ${target}`, line: t(`make calls on ${target} that are wrapped in a way I can't open${valueNote}`, `made calls on ${target} that were wrapped in a way I couldn't open`),
+        severity: "danger", dangers: [{ id: "X16", tone: "danger", text: "These calls are wrapped in more layers than I open, so they could hide anything, also code that takes an account over." }],
+        reversible: "unknown", reversibleNote: "I can't tell whether this can be undone.", reason: "its calls are wrapped in a way I can't open",
+      });
       return;
     }
   }
