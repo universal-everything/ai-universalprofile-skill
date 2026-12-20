@@ -2,9 +2,12 @@
 //
 // Off by default. It exists only when the human set UP_HOST_CONFIRM=1 in the host's own MCP server configuration
 // (read once at server start, server.ts) AND the client declared `capabilities.elicitation` at initialize. Then an
-// ordinary action above the limits (kind `action`, not one only the human may allow whatever the limits say, not one
-// explained as a danger: approval.ts boxMayAsk) is asked in the host's own box instead of with a chat code. The box is a convenience, not a stronger wall than the code: a host that passes the box to the model,
-// answers it with a hook or offers "always allow" lets the agent approve such actions itself.
+// ordinary action above the limits is asked in the host's own box instead of with a chat code. Ordinary is an
+// allow-list (approval.ts boxMayAsk): a send of coins, tokens or NFTs, or a contract call the skill can read, rated
+// routine or notable by its explanation. Every change of control (controllers, permissions, allowed lists,
+// ownership, extensions), `policy set`, every signature, and any action without an explanation keep the typed code.
+// The box is a convenience, not a stronger wall than the code: a host that passes the box to the model, answers it
+// with a hook or offers "always allow" lets the agent approve such ordinary actions itself.
 //
 // What the box shows: one line that names who asks and for what, the plain sentence of the action (the same one the
 // chat code would carry: what, how much, to whom, on which network, why, the main danger), and one tick box "Allow
@@ -17,6 +20,9 @@
 //
 // The request waits inside the write lock of the tool call that asked (other writes wait behind it; reads do not:
 // incoming lines are handled concurrently). The lock goes stale after 15 minutes, far above the 120 s here.
+// A tool call the client cancelled never opens a box (server.ts remembers the cancellation while the call is
+// handled), and one cancelled while its box is open has the box withdrawn at once: the lock is never held for a
+// box nobody waits for.
 //
 // Protocol: a server-sent request `elicitation/create` exists in the MCP revisions 2025-06-18 and 2025-11-25 (the
 // two this server negotiates that have it). A newer revision that carries elicitation inside results is never
@@ -130,15 +136,21 @@ const SCHEMA = {
 
 /**
  * The approval provider of core/approval.ts for this server: asks through `write` (the server's own output).
- * `asker` names the tool call that is running (writes run one at a time, and only a write can ask).
+ * `asker` names the tool call that is running (writes run one at a time, and only a write can ask). `isCancelled`
+ * says whether the client has cancelled that call: then no box is opened at all (nobody waits for its answer, and an
+ * unanswered box would hold the write lock for its whole 120 s); the call ends in the normal chat code instead.
+ * A cancellation that arrives while the box is open withdraws it (abandonRequests). Nothing is awaited between the
+ * check and the moment the request is registered, so a cancellation cannot slip in between.
  */
-export function hostProvider(write: (msg: unknown) => void, timeoutMs: number = ELICIT_TIMEOUT_MS, asker?: () => string | number | undefined): HostApprovalProvider {
+export function hostProvider(write: (msg: unknown) => void, timeoutMs: number = ELICIT_TIMEOUT_MS, asker?: () => string | number | undefined, isCancelled?: (id: string | number) => boolean): HostApprovalProvider {
   return {
     id: "host-elicitation",
     available: clientShowsBox,
     async confirm(ask): Promise<HostAnswer> {
       if (!client.form || ask.kind !== "action") return "unavailable";
-      const reply = await request(write, "elicitation/create", { ...(client.namesMode ? { mode: "form" } : {}), message: boxMessage(ask), requestedSchema: SCHEMA }, timeoutMs, asker?.());
+      const owner = asker?.();
+      if (owner !== undefined && isCancelled?.(owner)) return "unavailable";
+      const reply = await request(write, "elicitation/create", { ...(client.namesMode ? { mode: "form" } : {}), message: boxMessage(ask), requestedSchema: SCHEMA }, timeoutMs, owner);
       if (!reply || reply.error !== undefined || !isObject(reply.result)) return "no-answer";
       const { action, content } = reply.result;
       if (action === "decline") return "decline";

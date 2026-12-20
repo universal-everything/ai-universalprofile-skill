@@ -34,8 +34,20 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
   writeQueue = run.catch(() => undefined);
   return run;
 }
-/** Request ids cancelled by the client (notifications/cancelled) before their tool started. */
+/**
+ * Tool calls being handled (queued, waiting for the write lock, or running), by JSON-RPC id, and those of them the
+ * client cancelled (notifications/cancelled). A cancellation is remembered for as long as its call is handled: a
+ * call cancelled before it started never runs, and one cancelled while it prepares (lock, preflight, simulation)
+ * never opens the host's box (elicit.ts asks isCancelled before it sends). Both sets are bounded by the calls in
+ * flight: an id is added when its call arrives and removed when its call ends; a cancellation of anything else (a
+ * finished or unknown request) is ignored, as the protocol allows.
+ */
+const active = new Set<string | number>();
 const cancelled = new Set<string | number>();
+export const isCancelled = (id: string | number | undefined): boolean => id !== undefined && cancelled.has(id);
+/** How many calls are handled, and how many cancellations are remembered (tests: both return to 0). */
+export const callsInFlight = (): { active: number; cancelled: number } => ({ active: active.size, cancelled: cancelled.size });
+const CANCELLED_BEFORE_START = "request cancelled by the client before it started; nothing was signed or sent";
 /** The write tool call that is running (they run one at a time): the one that may have a host box open. */
 let runningWrite: string | number | undefined;
 export const runningWriteId = () => runningWrite;
@@ -100,7 +112,9 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
       case "notifications/initialized":
         return undefined;
       case "notifications/cancelled":
-        if (params?.requestId !== undefined) {
+        if (params?.requestId !== undefined && active.has(params.requestId)) {
+          // remembered until the call ends: it does not start, and it opens no box later (lock, preflight and
+          // simulation come before the box)
           cancelled.add(params.requestId);
           // a call that is already running and waits for the host's box: the box is withdrawn, the call ends in the code
           abandonRequests(params.requestId);
@@ -121,12 +135,15 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
       case "tools/call": {
         const v = verbFromToolName(params?.name);
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
+        // from here (before anything is awaited) until the call ends, a cancellation of this id is remembered
+        const tracked = isRequest && (typeof id === "string" || typeof id === "number") && !active.has(id);
+        if (tracked) active.add(id);
         try {
           // free text never approves anything (2.0.0): refused before the arguments are read or the tool runs, on every tool
           if (params?.arguments?.approval !== undefined) (await loadApproval()).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
-            if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
+            if (isCancelled(id)) throw new UpError("BAD_ARGS", CANCELLED_BEFORE_START);
             // the approval value is handed unread to the decision (src/core/approval.ts)
             const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
             try {
@@ -134,6 +151,8 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
               const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
                 // re-read the config inside the lock: another command may have switched keys meanwhile
                 await ctx.refreshConfig?.();
+                // cancelled while it waited for the lock: it does not start
+                if (isCancelled(id)) throw new UpError("BAD_ARGS", CANCELLED_BEFORE_START);
                 runningWrite = id;
                 try {
                   return await v.run(ctx, args);
@@ -157,6 +176,12 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
           const err = asUpError(e);
           const payload = redact({ ok: false, verb: v.name, error: err.toJSON() });
           return ok({ content: [{ type: "text", text: JSON.stringify(payload, replacer, 2) }], structuredContent: JSON.parse(JSON.stringify(payload, replacer)), isError: true });
+        } finally {
+          // the call ended (result, refusal or error): its id and a cancellation of it are forgotten
+          if (tracked) {
+            active.delete(id);
+            cancelled.delete(id);
+          }
         }
       }
       case "resources/list":
@@ -176,9 +201,9 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
 
 export async function runMcpServer(): Promise<void> {
   // The host box (WP3) is the human's switch in the host's own MCP server configuration, read once here at start:
-  // no verb, config.json key or tool argument can turn it on. Kind action only (approval.ts askHost).
+  // no verb, config.json key or tool argument can turn it on. Ordinary actions only (approval.ts boxMayAsk).
   const approval = await loadApproval();
-  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true, hostProvider(send, undefined, runningWriteId));
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true, hostProvider(send, undefined, runningWriteId, isCancelled));
   process.env.UP_MCP_SERVER = "1"; // standard input carries the protocol: verbs must not read it (backup --password-stdin)
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set<Promise<void>>();
