@@ -296,7 +296,7 @@ defineVerb({
       next = metadataNext;
     }
     return {
-      data: { ...out, manifestSaved: out.status !== "dry-run", sentBy: signer.address, ...(say ? { say } : {}), next: next?.length ? next : undefined },
+      data: { ...out, manifestSaved: !ctx.flags.dryRun, sentBy: signer.address, ...(say ? { say } : {}), next: next?.length ? next : undefined },
       text: [
         `${out.status === "dry-run" ? "DRY RUN — " : ""}profile ${m.profile} (${out.status}) on chain ${chainId}`,
         `key manager ${m.keyManager}`,

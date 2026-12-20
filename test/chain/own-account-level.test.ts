@@ -54,6 +54,7 @@ describe("account deploy names Own account only for a fresh deployment of the ag
     const cfg = readFileSync(join(a.home, "config.json"), "utf8");
     const r = await run(testContext(a.home, a.signer, { dryRun: true }), "account deploy", { salt: salt(1) });
     expect(r.data.status).toBe("dry-run");
+    expect(r.data.manifestSaved).toBe(false);
     await expectNoLevel(a, "dry run");
     expect(readFileSync(join(a.home, "config.json"), "utf8")).toBe(cfg);
     expect(config(a.home).defaultProfile).toBeUndefined();
@@ -75,6 +76,7 @@ describe("account deploy names Own account only for a fresh deployment of the ag
   it("the agent's own profile, deployed now by its own key: the first limits are named Own account (same limits)", async () => {
     const r = await run(testContext(a.home, a.signer), "account deploy", { salt: salt(1) });
     expect(r.data.status).toBe("deployed");
+    expect(r.data.manifestSaved).toBe(true);
     profileA = r.data.profile;
     txA = r.data.txHash;
     expect(config(a.home).defaultProfile).toBe(profileA);
@@ -90,13 +92,15 @@ describe("account deploy names Own account only for a fresh deployment of the ag
     const args = { salt: salt(1), controller: a.signer.address, "creation-tx": txA };
     const cfg = readFileSync(join(b.home, "config.json"), "utf8");
     const dry = await run(testContext(b.home, b.signer, { dryRun: true }), "account deploy", args);
-    expect(dry.data).toMatchObject({ status: "already-deployed", profile: profileA });
+    // a dry run saves no manifest, and says so, also for a profile that is already there (review D2 re-check, 3)
+    expect(dry.data).toMatchObject({ status: "already-deployed", profile: profileA, manifestSaved: false });
     await expectNoLevel(b, "already deployed, dry run");
     // a dry run changes no settings either (it used to make this profile the default one)
     expect(readFileSync(join(b.home, "config.json"), "utf8")).toBe(cfg);
     expect(existsSync(paths.profile(b.home, profileA))).toBe(false);
     const real = await run(testContext(b.home, b.signer), "account deploy", args);
-    expect(real.data).toMatchObject({ status: "already-deployed", profile: profileA });
+    expect(real.data).toMatchObject({ status: "already-deployed", profile: profileA, manifestSaved: true });
+    expect(existsSync(paths.profile(b.home, profileA))).toBe(true);
     await expectNoLevel(b, "already deployed");
   });
 
