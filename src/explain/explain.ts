@@ -115,6 +115,13 @@ interface Act {
   kind: "send" | "approval" | "revoke" | "social" | "data" | "admin" | "ownership" | "deploy" | "create-profile" | "known-call" | "unknown-call" | "read";
 }
 
+/**
+ * The kinds of acts an ordinary action may consist of (Explanation.ordinary): a send (coins, tokens, NFTs, the gas
+ * deposit), and contract calls the skill reads or can name. Not in it, on purpose: giving a right over assets
+ * (approval), a function nobody can read (unknown-call), and every change of control (admin, ownership).
+ */
+const ORDINARY_ACTS: ReadonlySet<Act["kind"]> = new Set(["send", "revoke", "social", "data", "deploy", "create-profile", "known-call", "read"]);
+
 const ZERO = "0x0000000000000000000000000000000000000000";
 const eq = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 const sel = (data: Hex | undefined): string => (data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x");
@@ -440,6 +447,8 @@ export function explainAction(input: ActionInput): Explanation {
   }
 
   let severity: Severity = "routine";
+  // ordinary (types.ts): only sends and readable calls, and no change of control, declared or seen in the simulation
+  let ordinary = parts.acts.length > 0 && parts.acts.every((a) => ORDINARY_ACTS.has(a.kind)) && !assessment && !writes.length && !parts.modules.length;
   const dangers: Danger[] = [];
   const effects: string[] = [];
   const reasons: string[] = [];
@@ -527,6 +536,8 @@ export function explainAction(input: ActionInput): Explanation {
       }
       if (c.kind === "ownership" && eq(c.contract, L.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
+    // a right over the profile's assets or a new owner that only the simulation shows: not an ordinary action
+    if (rights.length || ownershipChange) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");
@@ -626,6 +637,7 @@ export function explainAction(input: ActionInput): Explanation {
     confirmFirst, ...(confirmFirst ? { confirmReason: reasons[0] ?? top?.text ?? "it is more than a routine action" } : {}),
     simulation: report, stateChanges: simChanges.length ? simChanges : parts.acts.map((a) => a.change).filter((c): c is StateChange => !!c && c.text !== ""), done,
     ...(parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call") ? { unread: parts.acts.filter((a) => a.kind === "unknown-call" || a.kind === "known-call").length } : {}),
+    ...(ordinary ? { ordinary: true as const } : {}),
   };
 }
 

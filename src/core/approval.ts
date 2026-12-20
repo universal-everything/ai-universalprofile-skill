@@ -554,7 +554,7 @@ export async function clearPending(home: string): Promise<void> {
  */
 export type HostAnswer = "accept" | "decline" | "no-answer" | "unavailable";
 
-/** An approval provider besides the chat code. Only kind `action` is ever offered to one. */
+/** An approval provider besides the chat code. Only an ordinary action (boxMayAsk, an allow-list) is ever offered to one. */
 export interface HostApprovalProvider {
   readonly id: "host-elicitation";
   /** Whether the connected client can show the box at all (declared at initialize). Absent: yes. */
@@ -587,14 +587,26 @@ export const HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead
 export const HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
 
 /**
- * Whether the host box may be asked for this request at all: an ordinary action above the limits. Never a sensitive
- * kind; never an action its verb marks as the human's own decision whatever the limits say (`needsHuman`: a
- * typed-data signature, removing the last key that can repair the profile, paying from the gas address, renouncing);
- * never one whose explanation is a danger (full control for a key, an unlimited allowance, giving the profile away).
- * Those keep the typed code, so a host that answers boxes without the human cannot approve them.
+ * Whether the host box may be asked for this request at all. An allow-list, so anything it does not name keeps the
+ * typed code (fail closed): a host that answers boxes without the human can then approve ordinary actions only.
+ *
+ * Asked in the box: kind `action`, a verb of risk class `write`, whose explanation says everything it does is
+ * ordinary (explain/explain.ts `ordinary`: sending coins, tokens or NFTs, or contract calls the skill can read) and
+ * rates it routine or notable.
+ *
+ * Never asked, whatever the explanation says:
+ *  - a sensitive kind (LIMIT, LEVEL, CONFIG, KEYSTORE, EXPORT);
+ *  - risk class `admin`: every controller, permission, allowed-list, ownership, extension and receiver-delegate verb,
+ *    and any profile payload that writes such data (exec/common.ts derives the class from the payload itself);
+ *  - `policy set` (also one that only tightens) and `profile link` (ALWAYS_HUMAN_VERBS);
+ *  - what a verb marks as the human's own decision (`needsHuman`: a typed-data signature, paying from the gas
+ *    address, renouncing, locking the profile);
+ *  - an action without an explanation (the explain chunk is missing, or it could not read the request), a signature,
+ *    anything that gives someone a right over the profile's assets, anything rated caution or danger.
  */
-export function boxMayAsk(req: ConsentRequest, kind: ApprovalKind, explain?: Pick<Explanation, "severity">): boolean {
-  return kind === "action" && !req.needsHuman && explain?.severity !== "danger";
+export function boxMayAsk(req: ConsentRequest, kind: ApprovalKind, explain?: Pick<Explanation, "severity" | "ordinary">): boolean {
+  if (kind !== "action" || req.risk !== "write" || req.needsHuman || ALWAYS_HUMAN_VERBS.has(req.verb)) return false;
+  return explain?.ordinary === true && (explain.severity === "routine" || explain.severity === "notable");
 }
 
 /** Asks the host box, only for an ordinary action (boxMayAsk), only when the human switched it on and the client can show it. */
@@ -658,7 +670,7 @@ async function auditDecision(home: string, d: Decision, req: ConsentRequest): Pr
  *  4. --dry-run: nothing is sent; when the action would need approval, the preview issues its code.
  *  5. inside the limits with --yes: decision "policy" (policy-eval.ts recordAction: the day's count goes up).
  *  6. a valid code for this exact action and kind: decision "code" (consumed now, before anything is sent).
- *  7. kind action, the host box switched on by the human (MCP, WP3): decision "host".
+ *  7. an ordinary action (boxMayAsk: an allow-list), the host box switched on by the human (MCP, WP3): decision "host".
  *  8. otherwise CONSENT_REQUIRED (POLICY_DENIED with --yes) carrying a new code in details.approval.
  * Approving never raises a limit: a code approves one action and counts toward the day's actions.
  */
@@ -679,8 +691,10 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   // is shown in previews, refusals and results and never changes the decision; a failure to explain blocks nothing.
   const explain = await explanationOf(ctx, req, kind);
   const withExplain = explain ? { explain } : {};
-  // why the limits do not cover it, for the sentence (S3); a change of control without allowAdmin has its own words
-  const plain: LimitReason | undefined = human ? (req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : undefined) : limitReasonOf(req);
+  // why the limits do not cover it, for the sentence (S3); a change of control without allowAdmin has its own words,
+  // and so has a change of the limits themselves (`policy set`, also one that only tightens: it is no change of control)
+  const always: LimitReason | undefined = req.verb === "policy set" ? { code: "limits" } : req.risk === "admin" && !ALWAYS_HUMAN_VERBS.has(req.verb) ? { code: "admin" } : undefined;
+  const plain: LimitReason | undefined = human ? (kind === "action" && !req.needsHuman ? always : undefined) : limitReasonOf(req);
   // the host box asks ordinary actions only (boxMayAsk): with pop-ups on, the sentence of anything else says why a code is asked anyway
   const typedOnly = !boxMayAsk(req, kind, explain) && hostApprovalState().available;
   const sayParts = { ctx, ...(plain ? { reason: plain } : {}), ...withExplain, ...(typedOnly ? { lead: HOST_TYPED_ONLY } : {}) };

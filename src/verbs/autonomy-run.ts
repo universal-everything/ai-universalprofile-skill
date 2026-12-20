@@ -342,13 +342,21 @@ export async function policyCheck(home: string): Promise<{ name: string; ok: boo
 }
 
 /**
+ * What the pop-up takes and what it never takes, as the human hears it (the same rule as approval.ts boxMayAsk, and
+ * the same words as references/platforms.md "The optional pop-up": a test compares them).
+ */
+export const POPUP_ON =
+  "Pop-ups are on: for an ordinary action above my limits (sending coins, tokens or NFTs, or a contract call I can read that carries no warning), this app asks you in its own box instead of with a code. " +
+  "Everything else always needs a typed code: changes to who controls the profile or what its controllers may do, changes to my limits, settings, keys and backups, signatures, and anything I can't fully explain.";
+
+/**
  * Whether the host's own confirmation box (plan WP3) is in use, in plain words. Only the human can switch it on,
  * in the host's MCP server configuration (UP_HOST_CONFIRM=1, read once when the server starts); nothing here can.
  */
 export async function popupState(): Promise<{ state: "on" | "on-no-box" | "off" | "not-here"; say: string }> {
   if (process.env.UP_MCP_SERVER !== "1") return { state: "not-here", say: "Pop-ups are not used here: they exist only where a chat app runs me as its own tool server and you switched them on in that app's settings. Here I ask with codes." };
   const s = (await loadApproval()).hostApprovalState();
-  if (s.available) return { state: "on", say: "Pop-ups are on: for a single action above my limits, this app asks you in its own box instead of with a code. Changes to my limits, settings, keys and backups always need a typed code." };
+  if (s.available) return { state: "on", say: POPUP_ON };
   if (s.enabled) return { state: "on-no-box", say: "Pop-ups are switched on, but this app can't show them, so I ask with codes." };
   return { state: "off", say: "Pop-ups are off: above my limits I ask with a code. Only you can switch them on, in this app's settings for me; I can't." };
 }

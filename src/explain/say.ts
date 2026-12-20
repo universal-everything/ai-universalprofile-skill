@@ -13,7 +13,7 @@ import type { Explanation, Lookup, TokenFacts } from "./types.ts";
 export interface LimitReason {
   code:
     | "native-per-tx" | "native-per-day" | "token-no-budget" | "token-per-tx" | "token-per-day" | "unlimited-grant" | "actions-per-day"
-    | "chain" | "target" | "function" | "relay-window" | "relay-unlimited" | "fee-ceiling" | "uncounted" | "admin" | "other";
+    | "chain" | "target" | "function" | "relay-window" | "relay-unlimited" | "fee-ceiling" | "uncounted" | "admin" | "limits" | "other";
   chainId?: number;
   token?: string;
   /** Base units (wei, token units) or seconds, as decimal strings. */
@@ -71,6 +71,8 @@ export function whyInWords(r: LimitReason, w: Words): string {
       return "it moves assets in a way I can't count against a budget";
     case "admin":
       return "changing who controls the profile, or what its controllers may do, always needs your OK";
+    case "limits":
+      return "any change to my limits needs your OK, also one that only lowers them";
     default:
       return "it is outside what I may do on my own";
   }

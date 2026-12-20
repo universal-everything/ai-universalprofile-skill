@@ -109,6 +109,13 @@ export interface Explanation {
   done: boolean;
   /** How many of its calls the skill could not read in detail (an unknown function, or one it can only name). */
   unread?: number;
+  /**
+   * true when everything the action does is ordinary: it sends coins, tokens or NFTs, or makes contract calls the
+   * skill can read or name. Never set when any part gives someone a right over the profile's assets, changes who
+   * controls or owns the profile or which code runs for it, is a function the skill cannot read, or when the request
+   * is a signature or a settings change. The host's own box takes ordinary actions only (core/approval.ts boxMayAsk).
+   */
+  ordinary?: true;
 }
 
 /** A signature request, as the signing verbs describe it to the explainer. */
