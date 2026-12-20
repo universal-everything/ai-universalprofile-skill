@@ -76,7 +76,7 @@ export function onboardingPaths(ctx: VerbContext, website: string | undefined = 
     {
       id: "existing-profile",
       title: "Use a Universal Profile you already have",
-      subtitle: "You give me the profile's address and allow me to act for it, with the permissions you choose. You stay in control.",
+      subtitle: "You open one link from me and tick what I'm allowed to do. The profile stays yours and you keep control. (No profile yet? You can create one at https://universalprofile.app.)",
       gas: "a relayer, or you fund the agent's controller address",
       journey: "J2",
       // LUKSO: one link the human opens with their UP extension or app; other networks: the manual hand-over

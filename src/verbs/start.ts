@@ -31,7 +31,7 @@ export function welcomeMessage(ctx: VerbContext): string {
   const [own, relayer, existing] = onboardingPaths(ctx);
   const others = listWords(RECOMMENDED_CHAINS.filter((id) => id !== 42).map((id) => chainName(ctx, id)));
   return [
-    "I'm ready to set up my own Universal Profile: a smart account that I can act with, while you stay in control of what I'm allowed to do.",
+    "I'm ready to set up my own Universal Profile: an account I use to act for you.",
     "",
     "How would you like to do it?",
     `1. ${own.title}: ${own.subtitle}`,
@@ -41,7 +41,8 @@ export function welcomeMessage(ctx: VerbContext): string {
     `If you're not sure, I recommend option 1, starting on LUKSO. I can also add ${others} at any time.`,
     "",
     // owner warning (2026-12-14): the default setup gives the AI its own profile, so say plainly what that means
-    "Good to know: with options 1 and 2, I control this profile and everything in it. Only send what you are OK with me managing. If you want limits, choose option 3: you authorize me on your own profile with scoped permissions instead.",
+    // (UX review M6: one voice, no promise of control that the next line takes back, no jargon)
+    "Good to know: with options 1 and 2 the profile is mine. I control it and everything you send to it, so only send what you're happy for me to manage. If you'd rather decide exactly what I may do, option 3 is the way: the profile stays yours.",
   ].join("\n");
 }
 
@@ -159,6 +160,7 @@ defineVerb({
           "Before offering a new profile, make sure `up profile identity` found nothing saved (run it first in every chat): if it lists a profile, use that one and never create another.",
           "Show `say` and wait for the human's choice. Ask one question at a time; never mention commands, scripts, files or key stores.",
           "Choice 1 → references/onboarding.md J1 (suggest LUKSO first). Choice 2 → J2-relayer. Choice 3 → J2.",
+          "Once the profile exists (or they let you into theirs), once each and one at a time: how the codes work, the daily amount, the level for their own profile, and how you report what you did (references/onboarding-ux.md, steps \"First code\", \"Daily amount\", \"Level\" and \"Receipts\").",
           "If your environment or policy does not let you hold crypto or send transactions yourself, say so first: what the skill normally does, what you may not do here, and which choice still works (2 or 3). See SKILL.md \"If your environment restricts crypto transactions\".",
           ...(custody.length ? ["Custody notes for later (mention only when recommending the human as a second controller): " + custody.join(" | ")] : []),
         ],

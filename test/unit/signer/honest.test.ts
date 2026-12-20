@@ -16,7 +16,7 @@ describe("F12: one honest sentence per store", () => {
     ["windows-dpapi", "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could."],
     ["wsl-dpapi", "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could."],
     ["protected-file", "My key is a plain file that only this user can read. It is not encrypted. Anyone or anything that can read this user's files, including me, a backup or a disk snapshot, can copy it."],
-    ["vm-protected-file", "My key is a plain file inside this VM. The VM keeps other people out. It does not keep it from me."],
+    ["vm-protected-file", "My key is a plain file on this cloud computer. Other people can't reach it. I can, because I sign with it: so the real limits are what my profile holds and what it is allowed to do."],
   ])("%s", (id, sentence) => {
     expect(plainProtection(internalBackend(id).protectionInfo())).toBe(sentence);
   });
