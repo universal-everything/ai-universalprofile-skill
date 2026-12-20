@@ -449,6 +449,7 @@ describe("2.0.0 verb-table guard: approval kinds and codes", () => {
       // kind action: only an ordinary action the skill can explain (here a plain send, read from its call) is asked in the box
       const send = { verb: "exec send", risk: "write" as const, chainId: 42, profile: "0x00000000000000000000000000000000000000A1" as const, summary: {}, calls: [{ to: "0x1000000000000000000000000000000000000022" as const, value: 1n, data: "0x" as const, operation: 0 }] };
       vi.stubEnv("UP_SIMULATE", "off");
+      vi.stubGlobal("fetch", (async () => { throw new Error("network blocked in this test"); }) as any);
       await expect(decideFor(home, { yes: true }, send)).resolves.toMatchObject({ via: "host", kind: "action" });
       // a dry run never opens the box and always issues the code
       await expect(decideFor(home, { dryRun: true }, send)).resolves.toMatchObject({ via: "preview", approval: { kind: "action" } });
@@ -461,6 +462,7 @@ describe("2.0.0 verb-table guard: approval kinds and codes", () => {
     } finally {
       configureHostApproval(false);
       vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
     }
     // the switch is read only by the MCP server at start: no verb, config key or tool argument names it
     for (const v of allVerbs()) for (const p of v.params) expect(p.name.toLowerCase(), v.name).not.toMatch(/host.?confirm/);

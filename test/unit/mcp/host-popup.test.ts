@@ -84,12 +84,16 @@ beforeEach(() => {
   vi.stubEnv("UP_HOME", home);
   vi.stubEnv("UP_SIMULATE", "off");
   vi.stubEnv("UP_MCP_SERVER", "1");
+  // nothing here may reach a network: what an explanation would read from a chain fails at once, and it then says
+  // what the calls themselves say (the explanation of a plain send needs no network at all)
+  vi.stubGlobal("fetch", (async () => { throw new Error("network blocked in this test"); }) as any);
   writeFileSync(paths.policy(home), JSON.stringify(INITIAL_POLICY, null, 2) + "\n", { mode: 0o600 });
 });
 afterEach(() => {
   configureHostApproval(false);
   noteClient({}, "2025-11-25");
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 /** The human's switch, as the server sets it at start (runMcpServer reads UP_HOST_CONFIRM once). */
