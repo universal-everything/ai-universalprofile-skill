@@ -122,6 +122,12 @@ describe("without lib/explain.mjs", () => {
     const err = new UpError("RPC_UNAVAILABLE", "x");
     expect(await withFailureSay(ctx, err)).toBe(err);
   });
+  it("up activity: a plain sentence instead of an internal error with a file path (fix cycle 1 of D1, open point 3)", async () => {
+    const e = await refusal(run("activity", {}));
+    expect(e).toMatchObject({ code: "NOT_SUPPORTED", details: { say: expect.stringMatching(/^I can't put together what I did right now: a part of my skill is missing on this computer\. The record of what I did is still there\.$/) } });
+    expect(`${e.message} ${e.hint} ${JSON.stringify(e.details)}`).not.toMatch(/Cannot find module|\/Users\/|[A-Z]:\\|node_modules/);
+    expect(e.hint).toMatch(/up doctor/);
+  });
   it("every use of the chunk in a writing path is guarded (x402 pay cannot run here without a paid server)", () => {
     const src = (f: string) => readFileSync(new URL(`../../../src/${f}`, import.meta.url), "utf8");
     // no caller awaits the loader bare: each one catches its failure (or is the read-only activity verb)
