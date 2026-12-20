@@ -323,7 +323,7 @@ export const initVerb = defineVerb({
         });
       }
       ctx.log(`controller key created in ${backend.id}: ${address}`);
-      const policy = brandNew && (await writeInitialPolicy(ctx.home)) ? { written: true, level: "own-account", note: "Own account: on its own profile the agent controls the profile and everything in it; it spends no money until the human names a daily amount (up autonomy show)" } : undefined;
+      const policy = brandNew && (await writeInitialPolicy(ctx.home)) ? { written: true, level: null, note: "first limits written, no level yet: the agent spends no money on its own. The level is named when the human has picked a path: Own account once the agent's own profile exists (account deploy); on the human's own profile the agent offers a level (up autonomy show)" } : undefined;
       return {
         data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody, ...(policy && { policy }) },
         text: protectionText(address, backend.id, custody),

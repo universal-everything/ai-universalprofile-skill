@@ -229,13 +229,31 @@ describe("autonomy show (offline)", () => {
     }
     // ceilings wider than the level's preset are flagged
     await savePolicy(home, { ...presetPolicy("look"), maxTxPerDay: 5 });
-    expect((await run(home, "autonomy show", { offline: true })).data.flags.join(" ")).toMatch(/wider than the Look preset/);
+    expect((await run(home, "autonomy show", { offline: true })).data.flags.join(" ")).toMatch(/wider than the Look only preset/);
     // a damaged file: the Look ceilings, said plainly
     writeFileSync(join(home, "policy.json"), "{");
     const d = await run(home, "autonomy show", { offline: true });
     expect(d.data.level).toBe("look");
     expect(d.data.converted[0]).toMatch(/could not be read/);
     expect(describeLimits(policyFromFile(undefined)).alone.join(" ")).toMatch(/50 actions a day/);
+  });
+});
+
+describe("authorize-link --level names the level's worst case (D2 follow-up)", () => {
+  it("look, social and ask-me: in data.worstCase and in the text; budget and own-account ask for nothing on the human's profile", async () => {
+    const home = tmp();
+    writeFileSync(join(home, "config.json"), JSON.stringify({ version: 1, defaultChain: 42, chains: [42], controller: { address: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", backend: "memory", createdAt: "2026-12-20T00:00:00Z" } }));
+    const worst: Record<string, string> = { look: "Nothing can be moved or signed.", social: "Unwanted follows or a changed profile picture.", "ask-me": "Whatever the ticked contracts allow, if the agent goes around the skill." };
+    for (const [level, text] of Object.entries(worst)) {
+      // Ask me asks only for what the human ticks, so it needs something to tick
+      const r = await run(home, "permissions authorize-link", { level, "bot-name": "Nova", "dry-run": true, ...(level === "ask-me" ? { for: "social" } : {}) }, { dryRun: true });
+      expect(r.data, level).toMatchObject({ status: "link-ready", granted: false, level, worstCase: text });
+      expect(r.text, level).toContain(`Level ${level}. Worst case: ${text}`);
+      expect(WORST_CASE[level as "look"], level).toBe(text);
+    }
+    for (const level of ["budget", "own-account"]) {
+      await expect(run(home, "permissions authorize-link", { level, "bot-name": "Nova", "dry-run": true }, { dryRun: true }), level).rejects.toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/needs no permission on the human's profile/) });
+    }
   });
 });
 
@@ -249,9 +267,23 @@ describe("doctor: the policy line (plan 4.1)", () => {
     expect(v1.detail).toMatch(/level Custom; policy.json is a 1.x file.*maxValuePerDay.*"unlimited".*siweDomains/);
     expect(v1.remedy).toMatch(/narrow it/);
     await savePolicy(home, presetPolicy("look"));
-    expect(policy(await run(home, "doctor", { offline: true }))).toEqual({ name: "policy", ok: true, detail: "level Look" });
+    expect(policy(await run(home, "doctor", { offline: true }))).toEqual({ name: "policy", ok: true, detail: "level Look only" });
     writeFileSync(join(home, "policy.json"), "[1");
     expect(policy(await run(home, "doctor", { offline: true }))).toMatchObject({ ok: false, detail: expect.stringMatching(/could not be read/) });
+  });
+
+  it("a 1.x file with values that are not valid is named as such (not as \"converted\"), by doctor, autonomy show and policy show", async () => {
+    const home = tmp();
+    for (const broken of [{ version: 1, allowTokenMoves: "yes" }, { maxTxPerDay: "many" }, { version: 1, maxValuePerTx: ["1"] }]) {
+      writeFileSync(join(home, "policy.json"), JSON.stringify(broken));
+      const check = (await run(home, "doctor", { offline: true })).data.checks.find((c: any) => c.name === "policy");
+      expect(check, JSON.stringify(broken)).toMatchObject({ ok: false, detail: expect.stringMatching(/^level Look only; policy\.json is not a valid 1\.x policy: the Look only ceilings apply \(every write needs a code\)/) });
+      expect(check.detail).not.toMatch(/converted in memory/);
+      const show = await run(home, "autonomy show", { offline: true });
+      expect(show.data.level).toBe("look");
+      expect(show.data.converted).toEqual([expect.stringMatching(/not a valid 1\.x policy/)]);
+      expect((await run(home, "policy show", {})).data.converted).toEqual([expect.stringMatching(/not a valid 1\.x policy/)]);
+    }
   });
 });
 

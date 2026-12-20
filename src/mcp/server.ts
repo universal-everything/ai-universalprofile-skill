@@ -3,11 +3,17 @@
 // tools/list, tools/call, resources/list, resources/read (bundled references).
 // Each verb is one tool named up_<verb_words>. Tool results carry the same JSON
 // payload as the CLI (structuredContent + text), plus generated media paths.
+// The server also sends one kind of request itself: the optional host pop-up (elicit.ts, plan WP3). Responses to
+// it are routed to the waiting question and never answered.
+//
+// This module is a lazy chunk of the bundle (lib/mcp.mjs): app.mjs loads it when a host starts the server.
 import { createInterface } from "node:readline";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { allVerbs, coerceArgs, inputSchema, mcpAnnotations, mcpToolName, verbFromToolName } from "../core/verbs.ts";
 import { createContext, preloadConfig } from "../core/context.ts";
+import { loadApproval } from "../core/policy.ts";
+import { abandonRequests, hostProvider, noteClient, routeResponse } from "./elicit.ts";
 import { withLock } from "../core/lock.ts";
 import { asUpError, UpError } from "../core/errors.ts";
 import { redact, replacer } from "../core/json.ts";
@@ -30,6 +36,9 @@ function serialised<T>(fn: () => Promise<T>): Promise<T> {
 }
 /** Request ids cancelled by the client (notifications/cancelled) before their tool started. */
 const cancelled = new Set<string | number>();
+/** The write tool call that is running (they run one at a time): the one that may have a host box open. */
+let runningWrite: string | number | undefined;
+export const runningWriteId = () => runningWrite;
 /** Messages being handled whose response is not written yet (a failed call flushes all pending passwords only when it is the only one). */
 let inFlight = 0;
 
@@ -65,6 +74,8 @@ function referenceFiles(): { uri: string; name: string; path: string }[] {
 }
 
 export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
+  // a response to a request this server sent (the host pop-up): routed to whoever waits for it, never answered
+  if (routeResponse(msg)) return undefined;
   const { id, method, params } = msg ?? {};
   const isRequest = id !== undefined && id !== null;
   const ok = (result: unknown) => (isRequest ? { jsonrpc: "2.0", id, result } : undefined);
@@ -76,6 +87,8 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
         if (floor) return fail(-32603, floor);
         const requested = params?.protocolVersion;
         const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
+        // whether this client can show the host's own confirmation box (used only when the human switched it on)
+        noteClient(params, protocolVersion);
         return ok({
           protocolVersion,
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
@@ -87,7 +100,11 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
       case "notifications/initialized":
         return undefined;
       case "notifications/cancelled":
-        if (params?.requestId !== undefined) cancelled.add(params.requestId);
+        if (params?.requestId !== undefined) {
+          cancelled.add(params.requestId);
+          // a call that is already running and waits for the host's box: the box is withdrawn, the call ends in the code
+          abandonRequests(params.requestId);
+        }
         return undefined;
       case "ping":
         return ok({});
@@ -106,7 +123,7 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
         try {
           // free text never approves anything (2.0.0): refused before the arguments are read or the tool runs, on every tool
-          if (params?.arguments?.approval !== undefined) (await import("../core/approval.ts")).parseApproval(String(params.arguments.approval));
+          if (params?.arguments?.approval !== undefined) (await loadApproval()).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
             if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
@@ -117,7 +134,12 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
               const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
                 // re-read the config inside the lock: another command may have switched keys meanwhile
                 await ctx.refreshConfig?.();
-                return v.run(ctx, args);
+                runningWrite = id;
+                try {
+                  return await v.run(ctx, args);
+                } finally {
+                  runningWrite = undefined;
+                }
               }));
               return withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
             } catch (e) {
@@ -154,9 +176,9 @@ export async function handleMcpMessage(msg: any): Promise<unknown | undefined> {
 
 export async function runMcpServer(): Promise<void> {
   // The host box (WP3) is the human's switch in the host's own MCP server configuration, read once here at start:
-  // no verb, config.json key or tool argument can turn it on. Kind action only; session D adds the provider.
-  const approval = await import("../core/approval.ts");
-  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true);
+  // no verb, config.json key or tool argument can turn it on. Kind action only (approval.ts askHost).
+  const approval = await loadApproval();
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true, hostProvider(send, undefined, runningWriteId));
   process.env.UP_MCP_SERVER = "1"; // standard input carries the protocol: verbs must not read it (backup --password-stdin)
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = new Set<Promise<void>>();
@@ -186,5 +208,6 @@ export async function runMcpServer(): Promise<void> {
     p.finally(() => pending.delete(p));
   });
   await new Promise<void>((resolve) => rl.on("close", resolve));
+  abandonRequests(); // nobody can answer an open box any more
   await Promise.allSettled([...pending]);
 }

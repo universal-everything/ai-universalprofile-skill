@@ -354,6 +354,16 @@ const short = (a: string) => (/^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}�
  */
 const plainText = (v: unknown): string | undefined =>
   typeof v === "string" && v.trim() ? v.trim().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").replace(/["“”„‟«»`´]/g, "'").slice(0, 300) : undefined;
+/**
+ * A reason for the fallback sentence, where it stands in brackets: it can quote what is signed (an EIP-712 type or
+ * app name, a sign-in domain), so no apostrophe or bracket of it reaches the sentence, and a signing verb's reason
+ * is not repeated at all (RECHECK2-D1 low 1).
+ */
+const plainWhy = (req: ConsentRequest): string => {
+  if (/^sign /.test(req.verb)) return " (a signature always needs your code)";
+  const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter((x): x is string => !!x).map((x) => x.replace(/['‘’()[\]{}]/g, ""));
+  return reasons.length ? ` (${reasons.join("; ")})` : "";
+};
 
 /**
  * What is approved, as a phrase that completes "I'd like to …", from the request alone: the verb's own sentence, else
@@ -364,7 +374,8 @@ const plainText = (v: unknown): string | undefined =>
 export function describeAction(req: ConsentRequest): string {
   const s = req.summary ?? {};
   const plain = plainText;
-  const what = plain(req.describe) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
+  // (the description of sign typed-data quotes the type's name, which is the signer's input: not repeated here)
+  const what = (req.verb === "sign typed-data" ? "sign structured data" : plain(req.describe)) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
   return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
 
@@ -393,9 +404,7 @@ async function sayFor(home: string, req: ConsentRequest, kind: ApprovalKind, rep
   } catch {
     const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
     const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
-    const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter(Boolean);
-    const why = reasons.length ? ` (${reasons.join("; ")})` : "";
-    return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
+    return `${head}I'd like to ${describeAction(req)}.${plainWhy(req)}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
   }
 }
 
@@ -406,6 +415,8 @@ async function sayFor(home: string, req: ConsentRequest, kind: ApprovalKind, rep
 export interface IssueOptions extends Omit<SayParts, "password" | "passwordReplaces"> {
   /** EXPORT: generate the backup password now and show it in `say` (passwordSource "generated"). */
   generatePassword?: boolean;
+  /** A fixed sentence of the skill in front of `say` (the host box got no answer; a kind the box never asks). Display only. */
+  lead?: string;
 }
 
 /**
@@ -437,7 +448,7 @@ export async function issueCode(home: string, req: ConsentRequest, opts: IssueOp
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const say = await sayFor(home, req, kind, reply, { ...(opts.reason ? { reason: opts.reason } : {}), ...(opts.explain ? { explain: opts.explain } : {}), ...(opts.ctx ? { ctx: opts.ctx } : {}), ...(password ? { password, passwordReplaces } : {}) });
+  const say = (opts.lead ? `${opts.lead} ` : "") + await sayFor(home, req, kind, reply, { ...(opts.reason ? { reason: opts.reason } : {}), ...(opts.explain ? { explain: opts.explain } : {}), ...(opts.ctx ? { ctx: opts.ctx } : {}), ...(password ? { password, passwordReplaces } : {}) });
   const offer: ApprovalOffer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say, ...(req.handling !== undefined ? { handling: req.handling } : {}) };
   if (password) {
     releaseKeys(offer, "say");
@@ -533,17 +544,23 @@ export async function clearPending(home: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// Host decisions (provider interface; session D implements host-elicitation, WP3)
+// Host decisions (plan WP3): the host's own confirmation box, MCP elicitation (src/mcp/elicit.ts)
 // ---------------------------------------------------------------------------
 
-/** What the host box answered. accept → decision "host"; decline → refused; unavailable (cancel, timeout, error, no capability) → the code. */
-export type HostAnswer = "accept" | "decline" | "unavailable";
+/**
+ * What the host box answered. accept (with "Allow once" ticked) → decision "host"; decline → refused; no-answer (the
+ * box was shown but cancelled, dismissed, submitted without the tick, timed out or failed) → the code, and the
+ * sentence says so; unavailable (the switch is off, the client has no box, the kind never uses it) → the code.
+ */
+export type HostAnswer = "accept" | "decline" | "no-answer" | "unavailable";
 
 /** An approval provider besides the chat code. Only kind `action` is ever offered to one. */
 export interface HostApprovalProvider {
   readonly id: "host-elicitation";
-  /** Shows `say` to the human in the host's own box (never asks for secrets) and returns their answer. */
-  confirm(ask: { kind: "action"; say: string; digest: string; summary: Record<string, unknown> }): Promise<HostAnswer>;
+  /** Whether the connected client can show the box at all (declared at initialize). Absent: yes. */
+  available?(): boolean;
+  /** Shows `title` and `say` to the human in the host's own box (never a code, never asks for secrets) and returns their answer. */
+  confirm(ask: { kind: "action"; title: string; say: string; digest: string; summary: Record<string, unknown> }): Promise<HostAnswer>;
 }
 
 /** The environment variable a human sets in the host's MCP server configuration to allow the host box. */
@@ -553,25 +570,42 @@ let host: { enabled: boolean; provider?: HostApprovalProvider } = { enabled: fal
 
 /**
  * The host-box switch. Set ONCE by the MCP server at start from process.env.UP_HOST_CONFIRM === "1"; no verb,
- * config.json key or tool argument reaches it. Without a provider (session D) it stays unused.
+ * config.json key or tool argument reaches it.
  */
 export function configureHostApproval(enabled: boolean, provider?: HostApprovalProvider): void {
   host = { enabled, provider };
 }
 
-export function hostApprovalState(): { enabled: boolean; provider?: string } {
-  return { enabled: host.enabled, ...(host.provider ? { provider: host.provider.id } : {}) };
+/** enabled: the human's switch. available: switched on, and this client can show the box (so kind action may use it). */
+export function hostApprovalState(): { enabled: boolean; available: boolean; provider?: string } {
+  const available = host.enabled && !!host.provider && host.provider.available?.() !== false;
+  return { enabled: host.enabled, available, ...(host.provider ? { provider: host.provider.id } : {}) };
 }
 
-/** Asks the host box, only for kind `action`, only when the human switched it on and a provider exists. */
+/** What the agent tells the human when the box is on but a code is asked anyway (fixed sentences of the skill). */
+export const HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead.";
+export const HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
+
+/** Asks the host box, only for kind `action`, only when the human switched it on and the client can show it. */
 export async function askHost(req: ConsentRequest, kind: ApprovalKind, home?: string, parts: SayParts = {}): Promise<HostAnswer> {
-  if (kind !== "action" || !host.enabled || !host.provider) return "unavailable";
+  if (kind !== "action" || !hostApprovalState().available) return "unavailable";
   try {
-    // the same plain sentence as the chat code's (what, how much, to whom, why, the danger), without a code
-    const say = home !== undefined ? await sayFor(home, req, kind, undefined, parts) : `I'd like to ${describeAction(req)}. Allow this once?`;
-    return await host.provider.confirm({ kind: "action", say, digest: digestOf(req, kind), summary: req.summary });
+    // the same plain sentence as the chat code's (what, how much, to whom, why, the danger), without a code: no
+    // code exists yet when the box opens (one is issued only after it stayed unanswered)
+    let title = `Your AI wants to ${describeAction(req)}`;
+    let say = `I'd like to ${describeAction(req)}. Allow this once?`;
+    if (home !== undefined) {
+      say = await sayFor(home, req, kind, undefined, parts);
+      try {
+        const ctx = parts.ctx ?? { home, registry: createRegistry(home), config: () => readConfigFile(home) };
+        const { ctx: _c, ...rest } = parts;
+        title = await (await loadExplain()).popupTitleFor(ctx, { req, kind, kindSentence: "", ...rest }, process.env.UP_AGENT_NAME);
+      } catch {}
+    }
+    const answer = await host.provider!.confirm({ kind: "action", title, say, digest: digestOf(req, kind), summary: req.summary });
+    return answer === "accept" || answer === "decline" || answer === "unavailable" ? answer : "no-answer";
   } catch {
-    return "unavailable";
+    return "no-answer";
   }
 }
 
@@ -634,7 +668,9 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   const withExplain = explain ? { explain } : {};
   // why the limits do not cover it, for the sentence (S3); a change of control without allowAdmin has its own words
   const plain: LimitReason | undefined = human ? (req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : undefined) : limitReasonOf(req);
-  const sayParts = { ctx, ...(plain ? { reason: plain } : {}), ...withExplain };
+  // the host box never asks a sensitive kind: with pop-ups on, its sentence says why a code is asked anyway
+  const typedOnly = isSensitive(kind) && hostApprovalState().available;
+  const sayParts = { ctx, ...(plain ? { reason: plain } : {}), ...withExplain, ...(typedOnly ? { lead: HOST_TYPED_ONLY } : {}) };
 
   if (flags.dryRun) {
     if (!reason) return { via: "preview", kind, digest, ...withExplain };
@@ -657,16 +693,18 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
       details: { confirmation: block, ...withExplain },
     });
   }
-  const host = await askHost(req, kind, home, sayParts);
-  if (host === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
-  if (host === "decline") throw new UpError("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
-  const approval = await issueCode(home, req, sayParts);
+  const box = await askHost(req, kind, home, sayParts);
+  if (box === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
+  if (box === "decline") throw new UpError("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no: no code was issued and nothing was sent. Do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined", say: "OK, I won't do that." } });
+  // the box stayed unanswered (dismissed, timed out, the client failed): the code, and its sentence says why
+  const approval = await issueCode(home, req, { ...sayParts, ...(box === "no-answer" ? { lead: HOST_NO_ANSWER } : {}) });
+  const popup = box === "no-answer" ? { popup: { asked: true, answered: false, say: HOST_NO_ANSWER } } : typedOnly ? { popup: { asked: false, reason: "typed-code-only", say: HOST_TYPED_ONLY } } : {};
   // S2: what approving does, per kind (a LIMIT or LEVEL code does change the limits: to exactly what is shown)
   const effect = kind === "LIMIT" || kind === "LEVEL" ? "Approving saves exactly the new limits shown and nothing else" : kind === "action" ? "Approving lets this one action through and never changes the limits" : "Approving allows exactly this one change and nothing else";
   const hint = `show the human details.approval.say word for word (it says what, why a code is needed and the main danger; details.explain.sayLong holds the full explanation if they want it), and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. ${effect}`;
   const handling = req.handling !== undefined ? { handling: req.handling } : {};
-  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
-  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+  if (flags.yes && !human) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling, ...popup } });
+  throw new UpError("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling, ...popup } });
 }
 
 /**

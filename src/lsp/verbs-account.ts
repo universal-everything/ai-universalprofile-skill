@@ -7,6 +7,7 @@ import { getAddress, isAddress, type Address, type Hex } from "viem";
 import "../exec/index.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
+import { chooseOwnAccount } from "../core/policy.ts";
 import { assertSafeOutputPath, writeNewFileExclusive } from "../core/home.ts";
 
 import { toJson } from "../core/json.ts";
@@ -258,10 +259,12 @@ defineVerb({
         cfg.defaultProfile = m.profile;
         await ctx.saveConfig(cfg);
       }
+      // the agent's own profile exists now: a first policy.json nobody changed is named Own account (same limits; S5)
+      await chooseOwnAccount(ctx.home);
       if (getAddress(m.controller) === signer.address && !(m.extraControllers ?? []).length) warnings.push("the agent's key is the only admin controller: if it is lost, control is lost. Recommended now: up controller add <human address> --preset human-admin (shares no key, the address stays the same)");
     }
     // a new profile on the metadata chain (LUKSO mainnet) has no name or pictures yet: offer them (optional)
-    const metadataNext = out.status === "deployed" && chainId === metadataHooks().defaultChainId && !m.lsp3 ? ["ask the human whether they want a profile name, description, profile picture and background image (all optional, can be done later): up profile metadata set --dry-run, then with their approval"] : [];
+    const metadataNext = out.status === "deployed" && chainId === metadataHooks().defaultChainId && !m.lsp3 ? ["ask the human whether they want a profile name, description, profile picture and background image (all optional, can be done later): up profile metadata set --dry-run, show the preview, then on their go with --yes (inside the limits: no code)"] : [];
     // What the human hears next, and what the agent does: the agent's key always sends and pays
     // the deployment. Without this, agents filled the gap with wallet habits ("sign it in your wallet").
     const chainName = (() => { try { return ctx.registry.chain(chainId).name; } catch { return `chain ${chainId}`; } })();
@@ -271,7 +274,7 @@ defineVerb({
     let next: string[] | undefined;
     if (out.status === "dry-run" && g && g.enough) {
       say = `Everything is ready to create my profile on ${chainName}. I send and pay this myself from my gas address (it uses at most ${g.maxCost} ${g.symbol} of the ${g.balance} ${g.symbol} there), so you don't need to sign anything. Shall I create it now?`;
-      next = ["When they agree: run the same command without --dry-run, with --approval \"<the code from their reply>\".", noWallet];
+      next = ["When they say go: run the same command without --dry-run, with --yes. Creating my own profile is inside my own limits: no code is needed, and their go is part of the conversation, not an approval. Only if it answers with details.approval (their limits do not cover it): show details.approval.say and wait for the code.", noWallet];
     } else if (out.status === "dry-run" && g) {
       say = `To create my profile on ${chainName} I need a little gas on my gas address first. You only send a small amount once; you don't sign or approve anything else.`;
       next = [`Run up funding suggest --chain ${chainId} and send its text together with the one QR of your gas address ${g.payer} (references/onboarding-ux.md, step 4). At least ${g.suggestedFunding ?? g.missing} ${g.symbol} is needed for the deployment itself.`, "When the gas has arrived, run this dry run again, then ask whether to create the profile.", noWallet];

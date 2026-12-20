@@ -13,7 +13,7 @@ import { UpError } from "../core/errors.ts";
 import { toJson } from "../core/json.ts";
 import { readJson } from "../core/home.ts";
 import {
-  DEFAULT_POLICY, INITIAL_POLICY, LEVELS, budgetFor, perChain, readPolicyFile, savePolicy, spendFile, utcDay,
+  DEFAULT_POLICY, INITIAL_POLICY, LEVELS, budgetFor, levelUnchosen, loadApproval, perChain, readPolicyFile, savePolicy, spendFile, utcDay,
   type DaySpend, type DelegationPolicy, type Level, type TokenBudget,
 } from "../core/policy.ts";
 import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
@@ -111,7 +111,7 @@ export function convertV1(v1: Record<string, any>): DelegationPolicy | undefined
 // Levels
 // ---------------------------------------------------------------------------
 
-export const LEVEL_NAMES: Record<Level, string> = { look: "Look", social: "Social", "ask-me": "Ask me", budget: "Budget", "own-account": "Own account", custom: "Custom" };
+export const LEVEL_NAMES: Record<Level, string> = { look: "Look only", social: "Social", "ask-me": "Ask me", budget: "Budget", "own-account": "Own account", custom: "Custom" };
 /** The worst case of each level, in the plan's words (what an agent that goes around the skill could do). */
 export const WORST_CASE: Record<Level, string> = {
   look: "Nothing can be moved or signed.",
@@ -204,7 +204,7 @@ export function levelPreset(level: string, opts: RecommendationOptions): Omit<Pr
     });
     if (wide) throw bad("level ask-me asks only for the contracts the human ticks: no wildcard address with CALL or VALUE", "list the exact contracts with --allow-targets");
   }
-  if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
+  if (level === "look") return { ...reader, name: "level look", permissions: P.STATICCALL, summary: "Look only: STATICCALL on token contracts only; no SIGN.", notes: ["Worst case: nothing can be moved or signed."] };
   if (level === "social") {
     const follow = ["0x4dbf27cc", "0x015a4ead", "0xcf8711c8", "0x8dd1e47e"].map((selector) => ({ callTypes: CALLTYPE.CALL, address: lsp26Registry().address, standard: "0xffffffff" as Hex, selector: selector as Hex }));
     return { ...reader, name: "level social", permissions: P.CALL | P.SETDATA | P.EXECUTE_RELAY_CALL, summary: "Social: follow/unfollow on the follower registry and the profile metadata key.", allowedCalls: follow, allowedDataKeys: [DATA_KEYS.LSP3Profile], notes: ["Worst case: unwanted follows or a changed profile picture."] };
@@ -306,11 +306,13 @@ async function current(home: string): Promise<{ policy: DelegationPolicy; fileSh
 
 /** The fields a 1.x file was converted to (plan 4.1), each with what it means. */
 export function conversionNotes(raw: unknown, state: "none" | "file" | "damaged"): string[] {
-  if (state === "damaged") return ["policy.json could not be read: the Look ceilings apply (every write needs a code) until a coded policy set or policy preset writes a new file"];
+  if (state === "damaged") return ["policy.json could not be read: the Look only ceilings apply (every write needs a code) until a coded policy set or policy preset writes a new file"];
   const v = raw as { version?: unknown } | undefined;
-  if (v && typeof v === "object" && v.version === 2) return isPolicyV2({ ...INITIAL_POLICY, ...v }) ? [] : ["policy.json is not a valid version-2 policy: the Look ceilings apply (every write needs a code)"];
-  if (v !== undefined && !(typeof v === "object" && v !== null && (v.version === undefined || v.version === 1))) return ["policy.json has an unknown version: the Look ceilings apply (every write needs a code)"];
+  if (v && typeof v === "object" && v.version === 2) return isPolicyV2({ ...INITIAL_POLICY, ...v }) ? [] : ["policy.json is not a valid version-2 policy: the Look only ceilings apply (every write needs a code)"];
+  if (v !== undefined && !(typeof v === "object" && v !== null && (v.version === undefined || v.version === 1))) return ["policy.json has an unknown version: the Look only ceilings apply (every write needs a code)"];
   const p = policyFromFile(raw);
+  // a 1.x file whose values are not valid (allowTokenMoves not true or false, amounts that are no numbers …) is not converted
+  if (p === LOOK_CEILINGS) return ["policy.json is not a valid 1.x policy: the Look only ceilings apply (every write needs a code) until a coded policy set or policy preset writes a new file"];
   return [
     `${state === "none" ? "no policy.json: the 1.x defaults are used" : "policy.json is a 1.x file"}, converted in memory (the file is not rewritten until a coded policy set or policy preset)`,
     "level: custom (1.x limits; review them with up autonomy show)",
@@ -320,6 +322,9 @@ export function conversionNotes(raw: unknown, state: "none" | "file" | "damaged"
     "maxRelayValiditySeconds: 3600 (relay windows longer than one hour need a code)",
   ];
 }
+
+/** The level as doctor and autonomy show name it: the first limits of a new setup have none yet (S5). */
+const NO_LEVEL = "not chosen yet";
 
 /** The doctor line for policy.json: the level, each conversion of a 1.x file, the widest settings; not ok for a damaged or unknown file. */
 export async function policyCheck(home: string): Promise<{ name: string; ok: boolean; detail: string; remedy?: string }> {
@@ -331,9 +336,27 @@ export async function policyCheck(home: string): Promise<{ name: string; ok: boo
   return {
     name: "policy",
     ok: !bad,
-    detail: [`level ${LEVEL_NAMES[policy.level]}`, ...notes, ...widest].join("; "),
+    detail: [levelUnchosen(f.text) ? `level ${NO_LEVEL} (the first limits: no money moves without a code)` : `level ${LEVEL_NAMES[policy.level]}`, ...notes, ...widest].join("; "),
     ...(bad ? { remedy: "every write needs the human's code until a coded up policy preset or up policy set writes a valid file" } : widest.length ? { remedy: "narrow it with up policy set (the human's code), e.g. a per-day token amount instead of \"unlimited\"" } : {}),
   };
+}
+
+/**
+ * Whether the host's own confirmation box (plan WP3) is in use, in plain words. Only the human can switch it on,
+ * in the host's MCP server configuration (UP_HOST_CONFIRM=1, read once when the server starts); nothing here can.
+ */
+export async function popupState(): Promise<{ state: "on" | "on-no-box" | "off" | "not-here"; say: string }> {
+  if (process.env.UP_MCP_SERVER !== "1") return { state: "not-here", say: "Pop-ups are not used here: they exist only where a chat app runs me as its own tool server and you switched them on in that app's settings. Here I ask with codes." };
+  const s = (await loadApproval()).hostApprovalState();
+  if (s.available) return { state: "on", say: "Pop-ups are on: for a single action above my limits, this app asks you in its own box instead of with a code. Changes to my limits, settings, keys and backups always need a typed code." };
+  if (s.enabled) return { state: "on-no-box", say: "Pop-ups are switched on, but this app can't show them, so I ask with codes." };
+  return { state: "off", say: "Pop-ups are off: above my limits I ask with a code. Only you can switch them on, in this app's settings for me; I can't." };
+}
+
+/** doctor: the policy file and the host pop-up. */
+export async function doctorChecks(home: string): Promise<{ name: string; ok: boolean; detail: string; remedy?: string }[]> {
+  const popup = await popupState().catch(() => undefined);
+  return [await policyCheck(home), ...(popup ? [{ name: "host-popup", ok: true, detail: `${popup.state}: ${popup.say}` }] : [])];
 }
 
 export async function runPolicyShow(ctx: VerbContext): Promise<VerbResult> {
@@ -538,18 +561,27 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
     const word = x ? await x.profileWord(ctx, await ctx.identity(a.profile)) : "the";
     role = word === "my" ? "own" : word === "your" ? "joined" : "unknown";
   } catch {}
+  const unchosen = levelUnchosen(f.text);
+  if (unchosen && role === "joined") flags.push("no level is chosen yet and this profile belongs to the human: offer the levels once, one line each with its worst case (references/permissions.md), and set the one they pick with up policy preset and their LEVEL code");
   if (role === "joined" && policy.level === "own-account") flags.push("the level is Own account, but this profile belongs to the human: offer Ask me (or Budget when they give you money to spend) with up policy preset and their LEVEL code");
   const agentKey = (chain?.agentKey as { permissions?: string[] } | undefined)?.permissions;
-  let say = `Autonomy level: ${LEVEL_NAMES[policy.level]}. Worst case: ${WORST_CASE[policy.level]}`;
+  const levelName = unchosen ? NO_LEVEL : LEVEL_NAMES[policy.level];
+  const worstCase = unchosen ? "What the profile holds and what the agent's key is allowed to do there." : WORST_CASE[policy.level];
+  let say = `Autonomy level: ${levelName}. Worst case: ${worstCase}`;
   try {
-    if (x) say = x.autonomySay(policy, today, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, policy)), role, agentKey?.length ? [x.permissionWords(agentKey)] : undefined);
+    if (x) say = x.autonomySay(policy, today, await x.wordsFor(ctx, await x.cachedTokenFacts(ctx, policy)), role, agentKey?.length ? [x.permissionWords(agentKey)] : undefined, unchosen);
   } catch {}
+  // the host's own confirmation box (WP3): said in the paragraph only when the human switched it on
+  const popup = await popupState().catch(() => undefined);
+  if (popup && (popup.state === "on" || popup.state === "on-no-box")) say += ` ${popup.say}`;
   const data = {
     say,
     profileRole: role,
     level: policy.level,
-    levelName: LEVEL_NAMES[policy.level],
-    worstCase: WORST_CASE[policy.level],
+    levelChosen: !unchosen,
+    levelName,
+    worstCase,
+    ...(popup && { popup }),
     alone: limits.alone,
     needsCode: limits.needsCode,
     today,
@@ -561,7 +593,8 @@ export async function runAutonomyShow(ctx: VerbContext, a: Record<string, any>):
   const text = [
     say,
     "",
-    `Autonomy level: ${LEVEL_NAMES[policy.level]}. Worst case: ${WORST_CASE[policy.level]}`,
+    `Autonomy level: ${levelName}. Worst case: ${worstCase}`,
+    ...(popup ? [popup.say] : []),
     "I do alone:", ...limits.alone.map((l) => `  - ${l}`),
     "Needs your code:", ...limits.needsCode.map((l) => `  - ${l}`),
     `Today (${today.day} UTC): ${today.actionsLeft} actions left`,

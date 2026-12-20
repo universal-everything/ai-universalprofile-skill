@@ -125,7 +125,7 @@ export function plainReason(text: string, w: Words): string {
 // ---------------------------------------------------------------------------
 
 export const LEVEL_WORDS: Record<Level, { name: string; means: string; worstCase: string }> = {
-  look: { name: "Look", means: "I can look but never change or send anything", worstCase: "nothing can be moved or signed" },
+  look: { name: "Look only", means: "I can look but never change or send anything", worstCase: "nothing can be moved or signed" },
   social: { name: "Social", means: "I can follow people and update the profile's name and pictures", worstCase: "an odd follow or a changed picture" },
   "ask-me": { name: "Ask me", means: "I ask you for every action", worstCase: "only what you ticked when you let me in" },
   budget: { name: "Budget", means: "I have my own profile and spend only what you give it", worstCase: "the money in my profile plus any allowance you gave it" },
@@ -231,19 +231,25 @@ export function limitChangesInWords(before: DelegationPolicy, after: DelegationP
 /** "Switch me to Budget: I have my own profile and spend only what you give it. I may … Worst case: …". */
 export function levelSentence(level: Level, policy: DelegationPolicy, w: Words): string {
   const l = LEVEL_WORDS[level];
-  return `switch to ${l.name}: ${l.means}. On my own I may ${joinAnd(limitsInWords(policy, w))}. Worst case if I make a mistake: ${l.worstCase}`;
+  // a level without actions of my own (Look only, Ask me) has nothing to list: its meaning already says it
+  const alone = policy.maxTxPerDay === 0 ? "" : ` On my own I may ${joinAnd(limitsInWords(policy, w))}.`;
+  return `switch to ${l.name}: ${l.means}.${alone} Worst case if I make a mistake: ${l.worstCase}`;
 }
 
-/** The answer to "what may you do on your own?" (M7). */
-export function autonomySay(policy: DelegationPolicy, today: { actionsLeft: number; nativeSpent: Record<string, string>; tokensSpent?: Record<string, string> }, w: Words, role: "own" | "joined" | "unknown" = "unknown", onChain?: string[]): string {
+/**
+ * The answer to "what may you do on your own?" (M7). `unchosen`: the first limits of a new setup, before the human
+ * picked a level (S5): the sentence then names no level and says what holds meanwhile.
+ */
+export function autonomySay(policy: DelegationPolicy, today: { actionsLeft: number; nativeSpent: Record<string, string>; tokensSpent?: Record<string, string> }, w: Words, role: "own" | "joined" | "unknown" = "unknown", onChain?: string[], unchosen = false): string {
   const l = LEVEL_WORDS[policy.level];
   const spent = Object.entries(today.nativeSpent).filter(([, v]) => v !== "0").map(([k, v]) => `${coins(v, k, w)} on ${w.chain(k)}`);
-  const head = role === "joined"
-    ? `Right now I'm on ${l.name}, and this profile is yours, not mine: on it I can only do what you allowed when you let me in${onChain?.length ? ` (${joinAnd(onChain)})` : ""}.`
-    : `Right now I'm on ${l.name}: ${l.means}.`;
-  const alone = policy.maxTxPerDay === 0 ? "I ask you for every action." : `On my own I may ${joinAnd(limitsInWords(policy, w))}.`;
+  const yours = `this profile is yours, not mine: on it I can only do what you allowed when you let me in${onChain?.length ? ` (${joinAnd(onChain)})` : ""}`;
+  const head = unchosen
+    ? role === "joined" ? `You haven't picked a level for me yet, and ${yours}.` : "No level is set for me yet: that happens once my profile exists or you pick one."
+    : role === "joined" ? `Right now I'm on ${l.name}, and ${yours}.` : `Right now I'm on ${l.name}: ${l.means}.`;
+  const alone = policy.maxTxPerDay === 0 ? "I ask you for every action." : `${unchosen ? "Until then, on" : "On"} my own I may ${joinAnd(limitsInWords(policy, w))}.`;
   const left = policy.maxTxPerDay === 0 ? "" : ` Today: ${plural(today.actionsLeft, "action")} left${spent.length ? `, ${joinAnd(spent)} spent` : ""}.`;
-  const worst = role === "joined" ? "what you allowed me on your profile" : l.worstCase;
+  const worst = role === "joined" ? "what you allowed me on your profile" : unchosen ? "what my profile holds and what its key is allowed to do" : l.worstCase;
   return `${head} ${alone}${left} For anything above that I'll ask you for a code. Worst case if I make a mistake: ${worst}.`;
 }
 
@@ -381,12 +387,9 @@ export interface SayInput {
   words: Words;
 }
 
-/**
- * The sentence the agent shows word for word. Shape: what, on which network, why a code is needed, the most serious
- * danger, then how to answer.
- */
-export function approvalSay(i: SayInput): string {
-  const { req, kind, words } = i;
+/** What is asked, as a phrase that completes "I'd like to …" (and an optional second sentence): the same for the code's sentence and the host's box. */
+function approvalWhat(i: SayInput): { what: string; note?: string } {
+  const { req, words } = i;
   const chain = req.chainId !== undefined ? words.chain(req.chainId) : undefined;
   const own = whatInWords(req, words);
   let what: string;
@@ -410,6 +413,28 @@ export function approvalSay(i: SayInput): string {
   if (req.feeCeiling !== undefined && req.chainId !== undefined) what += `, with a fee of at most ${coins(req.feeCeiling, req.chainId, words)} from the profile's gas deposit`;
   const bundler = (req.summary?.bundlerOverride as { bundler?: unknown } | undefined)?.bundler;
   if (typeof bundler === "string") what += `, through the bundler ${host(bundler)} for this one time`;
+  return { what, ...(note ? { note } : {}) };
+}
+
+/**
+ * The first line of the host's own box (plan WP3): who asks and for what, e.g. "Nova wants to send 5 LYX from its
+ * profile to 0x12…78 on LUKSO". The name is the host's UP_AGENT_NAME (cleaned like any text from outside), else
+ * "Your AI". Never a code, never raw units.
+ */
+export function popupTitle(i: SayInput, name?: string): string {
+  const who = safeLabel(name, 40) ?? "Your AI";
+  const what = approvalWhat(i).what.replace(/\bmy\b/g, "its").replace(/\bI\b/g, "it").replace(/\bme\b/g, "it");
+  const title = `${who} wants to ${what}`;
+  return title.length > 160 ? `${title.slice(0, 159)}…` : title;
+}
+
+/**
+ * The sentence the agent shows word for word. Shape: what, on which network, why a code is needed, the most serious
+ * danger, then how to answer.
+ */
+export function approvalSay(i: SayInput): string {
+  const { req, kind, words } = i;
+  const { what, note } = approvalWhat(i);
   const head = kind === "action" || !i.kindSentence ? "" : `${i.kindSentence} `;
   const reasons = [i.why, req.needsHuman ? plainReason(req.needsHuman, words) : undefined, req.outside ? plainReason(req.outside, words) : undefined].filter((x): x is string => !!x);
   const why = reasons.length ? ` I'm asking because ${reasons.join("; ")}.` : "";

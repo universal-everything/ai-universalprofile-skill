@@ -17,7 +17,7 @@
 // stays under its 1 MiB limit).
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import type { ConsentRequest, Decision, VerbContext } from "./types.ts";
-import { paths, writeJson, ensureDir } from "./home.ts";
+import { paths, writeJson, ensureDir, writeFileAtomic } from "./home.ts";
 import { toJson } from "./json.ts";
 
 export type Level = "look" | "social" | "ask-me" | "budget" | "own-account" | "custom";
@@ -143,19 +143,41 @@ export async function savePolicy(home: string, p: DelegationPolicy | PolicyV1): 
 }
 
 /**
+ * What init writes in a brand-new state folder: the Own-account limits (money 0), but no level yet. The human has
+ * not picked a path at that point (own profile, or their own profile with the agent let in), so the file must not
+ * say "Own account" (UX review S5). `level: "custom"` with exactly these limits is "no level chosen yet".
+ */
+export const UNCHOSEN_POLICY: DelegationPolicy = { ...INITIAL_POLICY, level: "custom" };
+const unchosenText = () => toJson(UNCHOSEN_POLICY) + "\n";
+
+/** True when policy.json is still exactly what init wrote: nobody has chosen a level yet. */
+export const levelUnchosen = (text: string | undefined) => text === unchosenText();
+
+/**
  * init in a brand-new state folder (no controller in config.json, no policy.json before this init) writes the first
- * policy.json (Own account, money limits 0) with an exclusive create: never over an existing file (plan WP2 "Initial
- * policy"). True when it wrote the file.
+ * policy.json (the Own-account limits, money 0, no level chosen yet) with an exclusive create: never over an existing
+ * file (plan WP2 "Initial policy"). True when it wrote the file.
  */
 export async function writeInitialPolicy(home: string): Promise<boolean> {
   await ensureDir(home);
   try {
-    await writeFile(paths.policy(home), toJson(INITIAL_POLICY) + "\n", { flag: "wx", mode: 0o600 });
+    await writeFile(paths.policy(home), unchosenText(), { flag: "wx", mode: 0o600 });
     return true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw e;
   }
+}
+
+/**
+ * The agent's own profile now exists (account deploy): a first policy.json that nobody changed becomes Own account
+ * (owner decision D1). The limits are byte for byte the same (INITIAL_POLICY against UNCHOSEN_POLICY), so this names
+ * the level and loosens nothing; any other file is left alone. True when it wrote the file.
+ */
+export async function chooseOwnAccount(home: string): Promise<boolean> {
+  if (!levelUnchosen((await readPolicyFile(home)).text)) return false;
+  await writeFileAtomic(paths.policy(home), toJson(INITIAL_POLICY) + "\n", 0o600);
+  return true;
 }
 
 /** Day of the UTC calendar (the counters' key). */
@@ -183,13 +205,16 @@ export function budgetFor(p: DelegationPolicy, chainId: number | string, token: 
   return get(`${chainId}:${t}`) ?? get(`*:${t}`) ?? get(`${chainId}:*`) ?? get("*:*");
 }
 
+/** The one door to the approval chunk (lib/approval.mjs) for the other lazy chunks, so it is bundled exactly once. */
+export const loadApproval = () => import("./approval.ts");
+
 /**
  * The one decision for an action (plan WP1): see decide() in approval.ts (a lazy chunk of the bundle, so the
  * order, the per-call checks and the code handling live there). Returns how the action was allowed or throws.
  */
 export async function requireConsent(ctx: VerbContext, approvalInput: string | undefined, req: ConsentRequest): Promise<Decision> {
   if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
-  return (await import("./approval.ts")).decide(ctx, approvalInput, req);
+  return (await loadApproval()).decide(ctx, approvalInput, req);
 }
 
 /**

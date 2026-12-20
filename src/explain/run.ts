@@ -29,7 +29,7 @@ import { buildActivity, parseSince, type AuditLine } from "./activity.ts";
 import { tokensInLogs } from "./changes.ts";
 import { KM_EXECUTE_SELECTOR, explainAction, isTokenCall, type ActionInput, type PlannedCall } from "./explain.ts";
 import { REPAIR_PERMISSIONS, type Snapshot, type SnapshotController } from "./risk.ts";
-import { approvalSay, failureSay, whatInWords, type LimitReason, type Words, whyInWords } from "./say.ts";
+import { approvalSay, failureSay, popupTitle, whatInWords, type LimitReason, type Words, whyInWords } from "./say.ts";
 import { explainSignature, type SignatureInput } from "./signature.ts";
 import { runSimulation, simulationPlan } from "./simulate.ts";
 import { SEVERITY_EMOJI, type Explanation, type Lookup, type RawLog, type SignatureRequest, type TokenFacts } from "./types.ts";
@@ -399,6 +399,17 @@ export async function sayApproval(
   // without an explanation from the decision (a code issued directly): what the calls themselves say, read offline
   const explain = o.explain ?? (await readOffline(ctx, o.req)) ?? (o.kind === "action" ? undefined : explainSetting(o.req, o.kind, words));
   return approvalSay({ req: o.req, kind: o.kind, kindSentence: o.kindSentence, ...(o.reply ? { reply: o.reply } : {}), words, ...(o.reason ? { why: whyInWords(o.reason, words) } : {}), ...(explain ? { explain } : {}), ...(o.password ? { password: o.password, passwordReplaces: o.passwordReplaces === true } : {}) });
+}
+
+/** The first line of the host's own box for a request (plan WP3): "<name> wants to <what>", from the same parts as the sentence. */
+export async function popupTitleFor(
+  ctx: Pick<VerbContext, "registry" | "config" | "home"> & Partial<Pick<VerbContext, "rpc">>,
+  o: { req: ConsentRequest; kind: ApprovalKind; kindSentence: string; explain?: Explanation },
+  name?: string,
+): Promise<string> {
+  const words = await wordsFor(ctx, {});
+  const explain = o.explain ?? (await readOffline(ctx, o.req));
+  return popupTitle({ req: o.req, kind: o.kind, kindSentence: "", words, ...(explain ? { explain } : {}) }, name);
 }
 
 // ---------------------------------------------------------------------------

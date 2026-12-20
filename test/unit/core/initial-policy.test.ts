@@ -1,13 +1,14 @@
-// Plan WP2 "Initial policy" (F3, D1, F15): the first policy.json (Own account, money limits 0) is written only by init
-// in a brand-new state folder, with an exclusive create; nothing else ever writes or changes it.
+// Plan WP2 "Initial policy" (F3, D1, F15): the first policy.json (the Own-account limits, money 0) is written only by
+// init in a brand-new state folder, with an exclusive create. It names no level before the human has picked a path
+// (UX review S5); once the agent's own profile exists, account deploy names it Own account, with the same limits.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import "../../../src/verbs/index.ts";
 import { createTestContext } from "../../support/context.ts";
 import { coerceArgs, getVerb } from "../../../src/core/verbs.ts";
 import { paths } from "../../../src/core/home.ts";
-import { DEFAULT_POLICY, INITIAL_POLICY, loadPolicy, writeInitialPolicy } from "../../../src/core/policy.ts";
+import { DEFAULT_POLICY, INITIAL_POLICY, UNCHOSEN_POLICY, chooseOwnAccount, levelUnchosen, loadPolicy, writeInitialPolicy } from "../../../src/core/policy.ts";
 import { policyFromFile } from "../../../src/verbs/autonomy-run.ts";
 import { setBackendsForTests } from "../../../src/signer/index.ts";
 import { resetMemoryBackend } from "../../../src/signer/memory.ts";
@@ -36,19 +37,53 @@ describe("initial policy: only init in a brand-new state folder writes it", () =
   const run = async (name: string, raw: Record<string, unknown> = {}): Promise<any> => getVerb(name)!.run(ctx(), coerceArgs(getVerb(name)!, raw));
   const file = () => paths.policy(home.dir);
 
-  it("init in a brand-new folder writes Own account (money limits 0) once; a re-run and onboarding leave it byte-identical", async () => {
+  it("init in a brand-new folder writes the first limits (money 0) once, with no level yet (S5); a re-run and onboarding leave it byte-identical", async () => {
     const r = await run("init", { backend: "memory" });
-    expect(r.data).toMatchObject({ created: true, policy: { written: true, level: "own-account" } });
-    expect(r.data.policy.note).toMatch(/Own account/);
+    expect(r.data).toMatchObject({ created: true, policy: { written: true, level: null } });
+    expect(r.data.policy.note).toMatch(/no level yet/);
     const text = readFileSync(file(), "utf8");
-    expect(JSON.parse(text)).toEqual(INITIAL_POLICY);
+    // the Own-account limits, but the file does not say Own account before the human has picked a path
+    expect(JSON.parse(text)).toEqual(UNCHOSEN_POLICY);
+    expect(UNCHOSEN_POLICY).toEqual({ ...INITIAL_POLICY, level: "custom" });
+    expect(text).not.toMatch(/own-account/);
+    expect(levelUnchosen(text)).toBe(true);
     expect(INITIAL_POLICY).toMatchObject({ level: "own-account", maxValuePerTx: { "*": "0" }, maxValuePerDay: { "*": "0" }, tokenBudgets: {}, maxTxPerDay: 50, allowAdmin: false });
-    expect(await loadPolicy(home.dir)).toEqual(INITIAL_POLICY);
+    expect(await loadPolicy(home.dir)).toEqual(UNCHOSEN_POLICY);
     const again = await run("init", { backend: "memory" });
     expect(again.data.created).toBe(false);
     expect(again.data.policy).toBeUndefined();
     await run("onboarding options");
     expect(readFileSync(file(), "utf8")).toBe(text);
+    // what the human is told meanwhile: no level, the limits that hold, and nothing about "this profile is mine"
+    const show = await run("autonomy show", { offline: true });
+    expect(show.data).toMatchObject({ level: "custom", levelChosen: false, levelName: "not chosen yet" });
+    expect(show.data.say).toMatch(/^No level is set for me yet: that happens once my profile exists or you pick one\. Until then, on my own I may do up to 50 actions a day, spend no coins without asking you/);
+    expect(show.data.say).not.toMatch(/Own account|Custom|set by hand/);
+    expect((await run("doctor", { offline: true })).data.checks.find((c: any) => c.name === "policy").detail).toMatch(/^level not chosen yet/);
+  });
+
+  it("the agent's own profile exists (account deploy): the untouched first file is named Own account, with the same limits; any other file is left alone", async () => {
+    await run("init", { backend: "memory" });
+    const before = JSON.parse(readFileSync(file(), "utf8"));
+    expect(await chooseOwnAccount(home.dir)).toBe(true);
+    const after = JSON.parse(readFileSync(file(), "utf8"));
+    expect(after).toEqual(INITIAL_POLICY);
+    expect({ ...after, level: before.level }).toEqual(before); // nothing but the level's name changed
+    expect((await run("autonomy show", { offline: true })).data).toMatchObject({ level: "own-account", levelChosen: true, levelName: "Own account" });
+    // a second time, a file a human changed, a level a human chose, a 1.x folder without a file: never touched
+    expect(await chooseOwnAccount(home.dir)).toBe(false);
+    for (const other of [{ ...UNCHOSEN_POLICY, maxTxPerDay: 49 }, { ...INITIAL_POLICY, level: "ask-me", maxTxPerDay: 0 }, { ...UNCHOSEN_POLICY, maxValuePerDay: { "*": "1" } }]) {
+      const text = JSON.stringify(other, null, 2) + "\n";
+      writeFileSync(file(), text);
+      expect(await chooseOwnAccount(home.dir)).toBe(false);
+      expect(readFileSync(file(), "utf8")).toBe(text);
+    }
+    rmSync(file());
+    expect(await chooseOwnAccount(home.dir)).toBe(false);
+    expect(existsSync(file())).toBe(false);
+    // only account deploy calls it
+    const src = join(import.meta.dirname, "..", "..", "..", "src");
+    expect(readFileSync(join(src, "lsp", "verbs-account.ts"), "utf8").match(/chooseOwnAccount\(/g)).toHaveLength(1);
   });
 
   it("a refused KEYSTORE code (a store the agent picks) writes no policy.json and makes no key", async () => {
