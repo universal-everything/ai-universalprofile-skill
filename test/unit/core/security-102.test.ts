@@ -446,12 +446,21 @@ describe("2.0.0 verb-table guard: approval kinds and codes", () => {
         await expect(decideFor(home, { yes: true }, { verb: `sample ${kind}`, risk: "admin", kind, summary: {} }), kind).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind } } });
       }
       expect(confirm).not.toHaveBeenCalled();
-      await expect(decideFor(home, { yes: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).resolves.toMatchObject({ via: "host", kind: "action" });
+      // kind action: only an ordinary action the skill can explain (here a plain send, read from its call) is asked in the box
+      const send = { verb: "exec send", risk: "write" as const, chainId: 42, profile: "0x00000000000000000000000000000000000000A1" as const, summary: {}, calls: [{ to: "0x1000000000000000000000000000000000000022" as const, value: 1n, data: "0x" as const, operation: 0 }] };
+      vi.stubEnv("UP_SIMULATE", "off");
+      await expect(decideFor(home, { yes: true }, send)).resolves.toMatchObject({ via: "host", kind: "action" });
       // a dry run never opens the box and always issues the code
-      await expect(decideFor(home, { dryRun: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).resolves.toMatchObject({ via: "preview", approval: { kind: "action" } });
+      await expect(decideFor(home, { dryRun: true }, send)).resolves.toMatchObject({ via: "preview", approval: { kind: "action" } });
+      expect(confirm).toHaveBeenCalledOnce();
+      // an action nothing explains (no calls to read) is not asked in the box: the code (fail closed)
+      await expect(decideFor(home, { yes: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED", details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
+      // and neither is a change of control, whatever the limits allow
+      await expect(decideFor(home, { yes: true }, { ...send, verb: "controller add", risk: "admin" })).rejects.toMatchObject({ details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
       expect(confirm).toHaveBeenCalledOnce();
     } finally {
       configureHostApproval(false);
+      vi.unstubAllEnvs();
     }
     // the switch is read only by the MCP server at start: no verb, config key or tool argument names it
     for (const v of allVerbs()) for (const p of v.params) expect(p.name.toLowerCase(), v.name).not.toMatch(/host.?confirm/);

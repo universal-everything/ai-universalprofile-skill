@@ -302,16 +302,21 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     return { lines, send, call, waitFor, boxes: () => lines.filter((l) => l.method === "elicitation/create"), close: () => child.stdin.end() };
   }
 
-  it("MCP stdio, the optional pop-up (WP3): off by default; with UP_HOST_CONFIRM=1 a capable client is asked in its own box; limits keep the typed code", async () => {
+  it("MCP stdio, the optional pop-up (WP3): off by default; with UP_HOST_CONFIRM=1 a capable client is asked in its own box for an ordinary send; limits (also lowering them) keep the typed code", async () => {
     const before = (await up(["policy", "show"])).data.maxTxPerDay as number;
     expect(before).toBeGreaterThan(3);
     // S5: this folder was brand-new; init wrote the first limits without a level, the agent's own deployment named them
     expect((await up(["autonomy", "show", "--offline"])).data).toMatchObject({ level: "own-account", levelChosen: true, levelName: "Own account", profileRole: "own" });
+    // the ordinary action above the limits: a send of the profile's coins (the limits here give no money)
+    const recipient = privateKeyToAccount(generatePrivateKey()).address;
+    const sendArgs = { profile, to: recipient, value: "9", via: "km" };
+    const balance = async () => BigInt(await h.request("eth_getBalance", [recipient, "latest"]));
+    const lower = { policy: { maxTxPerDay: before - 1 } };
 
     // 1) the switch is off: a client that can show boxes gets none, the action ends in the chat code
     const off = mcpClient({}, { elicitation: {} });
-    const refused = await off.call("up_policy_set", { policy: { maxTxPerDay: before - 1 } }).result();
-    expect(refused.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
+    const refused = await off.call("up_exec_send", sendArgs).result();
+    expect(refused.error, JSON.stringify(refused)).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
     expect(refused.error.details.popup).toBeUndefined();
     expect((await off.call("up_autonomy_show", { offline: true }).result()).data.popup.state).toBe("off");
     expect(off.boxes()).toEqual([]);
@@ -319,49 +324,71 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
 
     // 2) the human switched it on in the host's configuration, and the client declared the box
     const on = mcpClient({ UP_HOST_CONFIRM: "1", UP_AGENT_NAME: "Nova" }, { elicitation: { form: {} } });
-    expect((await on.call("up_autonomy_show", { offline: true }).result()).data.popup.state).toBe("on");
-    // declined: a no, nothing changes, no code
-    const first = on.call("up_policy_set", { policy: { maxTxPerDay: before - 1 } });
+    const shown = (await on.call("up_autonomy_show", { offline: true }).result()).data.popup;
+    expect(shown.state).toBe("on");
+    expect(shown.say).toMatch(/^Pop-ups are on: for an ordinary action above my limits \(sending coins, tokens or NFTs, or a contract call I can read that carries no warning\)/);
+    // declined: a no, nothing is sent, no code
+    const first = on.call("up_exec_send", sendArgs);
     const box1 = await on.waitFor((l) => l.method === "elicitation/create", "elicitation/create");
     expect(box1.id).toMatch(/^up-\d+$/);
     expect(box1.params.mode).toBe("form");
-    expect(box1.params.message).toMatch(/^Nova wants to /);
+    expect(box1.params.message).toMatch(/^Nova wants to send /);
     expect(box1.params.message).toMatch(/Allow this once\?/);
-    expect(box1.params.message).not.toMatch(/[2-9A-HJKMNP-TV-Z]{3}-[2-9A-HJKMNP-TV-Z]{3}|\bwei\b|policy\.json|\[policy set\]/);
+    expect(box1.params.message).not.toMatch(/[2-9A-HJKMNP-TV-Z]{3}-[2-9A-HJKMNP-TV-Z]{3}|\bwei\b|policy\.json|\[exec send\]/);
     expect(box1.params.requestedSchema.properties.allow).toMatchObject({ type: "boolean", title: "Allow once" });
     on.send({ jsonrpc: "2.0", id: box1.id, result: { action: "decline" } });
     const declined = await first.result();
     expect(declined.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { reason: "host-declined" } });
     expect(declined.error.details.approval).toBeUndefined();
-    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before);
-    // accepted with "Allow once" ticked: it runs, decided by the host
-    const second = on.call("up_policy_set", { policy: { maxTxPerDay: before - 1 } });
+    expect(await balance()).toBe(0n);
+    // accepted with "Allow once" ticked: it runs, decided by the host, and it counts toward the day
+    const today = async () => (await on.call("up_autonomy_show", { offline: true }).result()).data.today.actionsLeft as number;
+    const leftBefore = await today();
+    const second = on.call("up_exec_send", sendArgs);
     const box2 = await on.waitFor((l) => l.method === "elicitation/create" && l.id !== box1.id, "second elicitation/create");
     on.send({ jsonrpc: "2.0", id: box2.id, result: { action: "accept", content: { allow: true } } });
     const done = await second.result();
     expect(done.ok, JSON.stringify(done)).toBe(true);
-    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before - 1);
-    expect(readFileSync(join(home, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.action === "policy set" && l.decision).at(-1)).toMatchObject({ decision: "host", kind: "action" });
+    expect(await balance()).toBe(9n);
+    expect(await today()).toBe(leftBefore - 1);
+    expect(readFileSync(join(home, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.action === "exec send" && l.decision).at(-1)).toMatchObject({ decision: "host", kind: "action" });
+    // lowering the limits is kind action, but never the box: the typed code, with the reason of a change of limits
+    const tighten = await on.call("up_policy_set", lower).result();
+    expect(tighten.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
+    expect(tighten.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. I'd like to lower my limits: .* I'm asking because any change to my limits needs your OK, also one that only lowers them\./);
+    expect(tighten.error.details.approval.say).not.toMatch(/who controls the profile/);
+    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before);
+    // a change of control is never the box either (here: a new controller that may only sign)
+    const controllerAdd = await on.call("up_controller_add", { address: recipient, permissions: "SIGN", profile, via: "km" }).result();
+    expect(controllerAdd.error, JSON.stringify(controllerAdd)).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
+    expect(controllerAdd.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. /);
     // loosening is a LIMIT: never the box, the typed code, and the sentence says so
-    const limit = await on.call("up_policy_set", { policy: { maxTxPerDay: before } }).result();
+    const limit = await on.call("up_policy_set", { policy: { maxTxPerDay: before + 1 } }).result();
     expect(limit.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "LIMIT" }, popup: { asked: false, reason: "typed-code-only" } } });
     expect(limit.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. This changes my limits/);
     expect(on.boxes().length).toBe(2);
     // the server never answered the client's responses
     expect(on.lines.filter((l) => l.id === box1.id || l.id === box2.id).every((l) => l.method === "elicitation/create")).toBe(true);
-    // the typed code still works with pop-ups on
-    const restored = await on.call("up_policy_set", { policy: { maxTxPerDay: before }, approval: limit.error.details.approval.reply }).result();
+    // the typed codes still work with pop-ups on: lower with the code, then back with a LIMIT code
+    const lowered = await on.call("up_policy_set", { ...lower, approval: tighten.error.details.approval.reply }).result();
+    expect(lowered.ok, JSON.stringify(lowered)).toBe(true);
+    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before - 1);
+    const back = await on.call("up_policy_set", { policy: { maxTxPerDay: before } }).result();
+    expect(back.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "LIMIT" } } });
+    const restored = await on.call("up_policy_set", { policy: { maxTxPerDay: before }, approval: back.error.details.approval.reply }).result();
     expect(restored.ok, JSON.stringify(restored)).toBe(true);
+    expect(on.boxes().length).toBe(2);
     on.close();
 
     // 3) switched on, but the client has no box: the chat code, without a remark
     const plain = mcpClient({ UP_HOST_CONFIRM: "1" }, {});
     expect((await plain.call("up_autonomy_show", { offline: true }).result()).data.popup.state).toBe("on-no-box");
-    const coded = await plain.call("up_policy_set", { policy: { maxTxPerDay: before - 1 } }).result();
+    const coded = await plain.call("up_exec_send", sendArgs).result();
     expect(coded.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
     expect(coded.error.details.popup).toBeUndefined();
     expect(plain.boxes()).toEqual([]);
     plain.close();
+    expect(await balance()).toBe(9n);
     expect((await up(["policy", "show"])).data.maxTxPerDay).toBe(before);
   });
 });
