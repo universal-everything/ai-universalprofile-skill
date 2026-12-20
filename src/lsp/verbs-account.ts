@@ -253,14 +253,20 @@ defineVerb({
     if (getAddress(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress(m.controller)} --chain ${chainId}`);
     }
-    if (out.status !== "dry-run") {
+    // a dry run writes nothing, whatever the status (a profile that already exists answers "already-deployed" in a dry run too)
+    if (!ctx.flags.dryRun && out.status !== "dry-run") {
       const cfg: UpConfig = { ...(await ctx.config()) };
       if (!cfg.defaultProfile) {
         cfg.defaultProfile = m.profile;
         await ctx.saveConfig(cfg);
       }
-      // the agent's own profile exists now: a first policy.json nobody changed is named Own account (same limits; S5)
-      await chooseOwnAccount(ctx.home);
+      // The agent's own profile exists now: a first policy.json nobody changed is named Own account (same limits; S5).
+      // Only after a deployment this very call sent and saw confirmed ("deployed": the transaction of the key in use
+      // on this network, checked afterwards), of a profile whose first controller is that key, and which is the
+      // profile this folder acts for. Never for a profile that was already there (anyone's, also in a dry run), one
+      // deployed for another controller, or any other status: naming a level otherwise takes the human's LEVEL code.
+      const ownFresh = out.status === "deployed" && typeof out.txHash === "string" && getAddress(m.controller) === signer.address && cfg.defaultProfile?.toLowerCase() === m.profile.toLowerCase();
+      if (ownFresh) await chooseOwnAccount(ctx.home);
       if (getAddress(m.controller) === signer.address && !(m.extraControllers ?? []).length) warnings.push("the agent's key is the only admin controller: if it is lost, control is lost. Recommended now: up controller add <human address> --preset human-admin (shares no key, the address stays the same)");
     }
     // a new profile on the metadata chain (LUKSO mainnet) has no name or pictures yet: offer them (optional)
