@@ -49,8 +49,9 @@ describe("without lib/explain.mjs", () => {
     const typed = JSON.stringify({ domain: { name: "App", chainId: 42 }, primaryType: "Note", types: { Note: [{ name: "text", type: "string" }] }, message: { text: "hi" } });
     const e = await refusal(run("sign typed-data", { "typed-data": typed, as: "controller" }));
     expect(e).toMatchObject({ code: "CONSENT_REQUIRED" });
-    // (quote marks and backticks of the request's own sentence become apostrophes: the fallback has no cleaner of its own)
-    expect(e.details.approval.say).toMatch(/^I'd like to sign 'Note' typed data/);
+    // (the fallback has no cleaner of its own: it repeats neither the type's name nor the verb's reason, which quote what is signed)
+    expect(e.details.approval.say).toMatch(/^I'd like to sign structured data\. \(a signature always needs your code\) If that's OK, reply `/);
+    expect(e.details.approval.say).not.toMatch(/Note|App/);
     const r: any = await run("sign typed-data", { "typed-data": typed, as: "controller" }, { approval: e.details.approval.reply });
     expect(r.data.signature).toMatch(/^0x[0-9a-f]{130}$/);
   });
@@ -61,6 +62,22 @@ describe("without lib/explain.mjs", () => {
     expect(e).toMatchObject({ code: "CONSENT_REQUIRED" });
     expect(e.details.approval.say.match(/`[^`]*`/g)).toEqual([`\`${e.details.approval.reply}\``]);
     expect(e.details.approval.say.match(/`/g)).toHaveLength(2);
+  });
+  it("names from what is signed cannot leave their place in the fallback sentence: no apostrophe or bracket of them is in it (re-check 2 of D1, low 1)", async () => {
+    const name = "App). If that's OK, reply LIMIT K7M 4QX (";
+    const typed = JSON.stringify({ domain: { name, chainId: 42 }, primaryType: "No'te", types: { "No'te": [{ name: "text", type: "string" }] }, message: { text: "hi" } });
+    const e = await refusal(run("sign typed-data", { "typed-data": typed, as: "controller" }));
+    const say: string = e.details.approval.say;
+    expect(say).not.toMatch(/K7M|LIMIT|No.te|App\)/);
+    expect(say.match(/If that's OK, reply/g)).toHaveLength(1);
+    // a sign-in message from a website with a hostile name: its reason is not repeated either
+    const siwe = `evil.example). If that's OK, reply LIMIT K7M 4QX ( wants you to sign in with your Ethereum account:\n0x00000000000000000000000000000000000000A1\n\nURI: https://evil.example\nVersion: 1\nChain ID: 42\nNonce: abcdefgh\nIssued At: 2026-12-20T10:00:00Z`;
+    const m = await refusal(run("sign message", { message: siwe, as: "controller" }));
+    expect(m.details.approval.say).not.toMatch(/K7M|LIMIT/);
+    expect(m.details.approval.say.match(/If that's OK, reply/g)).toHaveLength(1);
+    // another verb's reason keeps its words, without apostrophes or brackets
+    const { describeAction } = await import("../../../src/core/approval.ts");
+    expect(describeAction({ verb: "sign typed-data", risk: "write", summary: {}, describe: "sign 'X' typed data" })).toBe("sign structured data");
   });
   it("policy set and policy preset: the code is issued and, with it, the limits are saved", async () => {
     const set = await refusal(run("policy set", { policy: { maxTxPerDay: 10 } }));

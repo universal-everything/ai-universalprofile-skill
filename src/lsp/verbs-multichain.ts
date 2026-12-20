@@ -70,7 +70,7 @@ defineVerb({
 defineVerb({
   name: "profile link",
   group: "account",
-  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Human approval required.",
+  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Always needs the human's CONFIG code.",
   description:
     "Normally a profile has the same address on every chain and needs no link. A link makes every verb act as (and show) the linked address on that chain only; all other chains keep the profile's address. The linked contract must be a deployed Universal Profile (LSP0) owned by an LSP6 Key Manager on that chain. Because a wrong link would send the human's assets to someone else's contract on that chain, linking and unlinking always need the human's --approval.",
   risk: "admin",
@@ -78,7 +78,7 @@ defineVerb({
     { name: "address", type: "string", description: "The profile's address on --chain (omit with --unlink).", positional: 0 },
     { name: "unlink", type: "boolean", description: "Remove the link for --chain (the chain then uses the profile's usual address again)." },
   ],
-  examples: ['up profile link 0xAddressOnBase --chain base --approval "<human\'s words>"', 'up profile link --unlink --chain base --approval "<human\'s words>"'],
+  examples: ['up profile link 0xAddressOnBase --chain base --approval "CONFIG <code from their reply>"', 'up profile link --unlink --chain base --approval "CONFIG <code from their reply>"'],
   async run(ctx, a) {
     await ctx.config();
     if (a.chain === undefined || a.chain === "") throw new UpError("BAD_ARGS", "pass the chain the address belongs to: --chain <id|name>", { hint: "a link applies to exactly one chain" });

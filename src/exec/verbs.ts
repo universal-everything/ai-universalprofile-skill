@@ -353,7 +353,7 @@ defineVerb({
   risk: "write",
   movesAssets: false, // writes only this state folder: nothing is signed or sent
   params: [{ name: "channel", type: "string", description: "Save this earlier channel of the same agent and profile instead of a new random one (decimal or 0x string, 4 to 2^128 - 1); only while none is saved." }],
-  examples: ["up nonce channel create --dry-run", 'up nonce channel create --channel <earlier channel> --approval "<human\'s words>"'],
+  examples: ["up nonce channel create --dry-run", 'up nonce channel create --channel <earlier channel> --yes'],
   async run(ctx, a) {
     const adopt = parseU(a.channel, "channel");
     if (adopt !== undefined) assertSavableChannel(adopt);

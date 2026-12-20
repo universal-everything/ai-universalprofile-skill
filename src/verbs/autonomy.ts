@@ -1,6 +1,7 @@
 // Policy and autonomy verbs (plan WP2): policy show / set / preset, autonomy show. This file only declares them;
 // the code is in autonomy-run.ts, loaded on demand (the bundle's lib/autonomy.mjs).
 import { defineVerb } from "../core/verbs.ts";
+import { UpError } from "../core/errors.ts";
 import { loadExplain } from "../explain/load.ts";
 // shared by the x402, approval and autonomy chunks: it must stay part of app.mjs (one copy, build/build.mjs)
 import "../x402/suspension.ts";
@@ -68,5 +69,15 @@ defineVerb({
     { name: "day", type: "string", description: "One UTC day (YYYY-MM-DD); overrides --since." },
     { name: "limit", type: "integer", description: "Most recent items to return (default 200)." },
   ],
-  run: (ctx, a) => loadExplain().then((m) => m.runActivity(ctx, a)),
+  // without the explain chunk there is no summary: said in a plain sentence, never as an internal error with a path
+  run: (ctx, a) =>
+    loadExplain().then(
+      (m) => m.runActivity(ctx, a),
+      () => {
+        throw new UpError("NOT_SUPPORTED", "the activity summary is not available: a file of the skill is missing or damaged (scripts/lib/explain.mjs)", {
+          hint: "up doctor checks the installed scripts; reinstall the skill from a release. The audit log itself is untouched",
+          details: { say: "I can't put together what I did right now: a part of my skill is missing on this computer. The record of what I did is still there." },
+        });
+      },
+    ),
 });

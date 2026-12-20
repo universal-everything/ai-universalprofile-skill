@@ -69,6 +69,8 @@ const readsAsCode = (written: string) => {
 };
 /** The names of standards whose letters and digits are all code characters ("ERC-725", "SHA-256", "erc725"); "EIP-712" or "LSP-7" hold others. */
 const STANDARD_NAME = /^(?:ERC|SHA|AES|RFC)[\s-]?\d{3}$/i;
+/** What may follow a standard's number as part of its name ("AES-256-GCM"). */
+const CIPHER_MODE = /^(?:GCM|CBC|CTR|CCM|ECB|OFB|CFB)$/i;
 const CODE_REMOVED = "(code-like text removed)";
 
 /**
@@ -124,6 +126,15 @@ function codeSpans(t: string): [number, number][] {
     const standard = STANDARD_NAME.test(t.slice(groups[i].start, groups[last].end));
     if (!standard && !shaped(i, last)) continue;
     if (!standard) spans.push([groups[i].start, groups[last].end]);
+    else if (last > i) {
+      // …but its number can still be the first half of a code ("ERC 479-K7M"): only a cipher mode stays a suffix
+      const next = codeFrom(last);
+      if (next !== undefined && shaped(last, next) && !CIPHER_MODE.test(groups[next].text)) {
+        spans.push([groups[last].start, groups[next].end]);
+        i = next;
+        continue;
+      }
+    }
     i = last;
   }
   return spans;
@@ -165,7 +176,7 @@ export function safeLabel(s: string | undefined, max = 24): string | undefined {
 export function safeHost(s: string | undefined, max = 80): string | undefined {
   if (!s) return undefined;
   const h = String(s).trim().toLowerCase();
-  if (h.length > max || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/.test(h) || looksLikeCode(h.toUpperCase())) return undefined;
+  if (h.length > max || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/.test(h) || looksLikeCode(h)) return undefined;
   return h;
 }
 

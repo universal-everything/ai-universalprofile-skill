@@ -334,8 +334,8 @@ defineVerb({
   ],
   examples: [
     'up profile metadata set --name "Ada" --description "Research agent" --profile-image ./ada.png --dry-run',
-    'up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --approval "<human\'s words>"',
-    'up profile metadata set --remove background-image --approval "<human\'s words>"',
+    'up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --yes',
+    'up profile metadata set --remove background-image --yes',
   ],
   async run(ctx, a) {
     const cfg = await ctx.config();
