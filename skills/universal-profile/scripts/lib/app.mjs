@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -8121,7 +8121,7 @@ __export(version_exports, {
   VERSION: () => VERSION
 });
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "1bfe4ad3ee96" : "source";
+var SOURCE = true ? "07fdc42f69c9" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -12131,13 +12131,14 @@ defineVerb({
     if (getAddress27(m.controller) !== signer.address && !(m.extraControllers ?? []).some((c) => getAddress27(c.address) === signer.address)) {
       warnings.push(`on chain ${chainId} the agent signs with ${signer.address}, but the profile's initial controller there is ${getAddress27(m.controller)} (it is part of the address): the agent's key for this chain is not a controller until it is added (up controller add ${signer.address} --chain ${chainId}, signed by an admin controller), or switch this chain back to the initial key: up key activate ${getAddress27(m.controller)} --chain ${chainId}`);
     }
-    if (out.status !== "dry-run") {
+    if (!ctx.flags.dryRun && out.status !== "dry-run") {
       const cfg = { ...await ctx.config() };
       if (!cfg.defaultProfile) {
         cfg.defaultProfile = m.profile;
         await ctx.saveConfig(cfg);
       }
-      await chooseOwnAccount(ctx.home);
+      const ownFresh = out.status === "deployed" && typeof out.txHash === "string" && getAddress27(m.controller) === signer.address && cfg.defaultProfile?.toLowerCase() === m.profile.toLowerCase();
+      if (ownFresh) await chooseOwnAccount(ctx.home);
       if (getAddress27(m.controller) === signer.address && !(m.extraControllers ?? []).length) warnings.push("the agent's key is the only admin controller: if it is lost, control is lost. Recommended now: up controller add <human address> --preset human-admin (shares no key, the address stays the same)");
     }
     const metadataNext = out.status === "deployed" && chainId === metadataHooks().defaultChainId && !m.lsp3 ? ["ask the human whether they want a profile name, description, profile picture and background image (all optional, can be done later): up profile metadata set --dry-run, show the preview, then on their go with --yes (inside the limits: no code)"] : [];

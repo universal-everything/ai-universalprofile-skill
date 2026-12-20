@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s17, $s20, $s27, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -840,7 +840,8 @@ function hostApprovalState() {
 var HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead.";
 var HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
 function boxMayAsk(req, kind, explain) {
-  return kind === "action" && !req.needsHuman && explain?.severity !== "danger";
+  if (kind !== "action" || req.risk !== "write" || req.needsHuman || ALWAYS_HUMAN_VERBS.has(req.verb)) return false;
+  return explain?.ordinary === true && (explain.severity === "routine" || explain.severity === "notable");
 }
 async function askHost(req, kind, home, parts = {}) {
   if (!boxMayAsk(req, kind, parts.explain) || !hostApprovalState().available) return "unavailable";
@@ -894,7 +895,8 @@ async function decide(ctx, approvalInput, req) {
   const reason = human ?? await evaluatePolicy(ctx, policy, req);
   const explain = await explanationOf(ctx, req, kind);
   const withExplain = explain ? { explain } : {};
-  const plain = human ? req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : void 0 : limitReasonOf(req);
+  const always = req.verb === "policy set" ? { code: "limits" } : req.risk === "admin" && !ALWAYS_HUMAN_VERBS.has(req.verb) ? { code: "admin" } : void 0;
+  const plain = human ? kind === "action" && !req.needsHuman ? always : void 0 : limitReasonOf(req);
   const typedOnly = !boxMayAsk(req, kind, explain) && hostApprovalState().available;
   const sayParts = { ctx, ...plain ? { reason: plain } : {}, ...withExplain, ...typedOnly ? { lead: HOST_TYPED_ONLY } : {} };
   if (flags.dryRun) {

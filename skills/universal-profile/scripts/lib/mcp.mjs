@@ -1,6 +1,6 @@
 // Universal Profile skill — the stdio MCP server and the optional host pop-up (MCP elicitation) (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s9, $s10, $s11, $s13, $s14, $s15, $s16, $s17, $s19, $s20, $s21, $s48 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -84,13 +84,15 @@ var SCHEMA = {
   },
   required: ["allow"]
 };
-function hostProvider(write, timeoutMs = ELICIT_TIMEOUT_MS, asker) {
+function hostProvider(write, timeoutMs = ELICIT_TIMEOUT_MS, asker, isCancelled2) {
   return {
     id: "host-elicitation",
     available: clientShowsBox,
     async confirm(ask) {
       if (!client.form || ask.kind !== "action") return "unavailable";
-      const reply = await request(write, "elicitation/create", { ...client.namesMode ? { mode: "form" } : {}, message: boxMessage(ask), requestedSchema: SCHEMA }, timeoutMs, asker?.());
+      const owner = asker?.();
+      if (owner !== void 0 && isCancelled2?.(owner)) return "unavailable";
+      const reply = await request(write, "elicitation/create", { ...client.namesMode ? { mode: "form" } : {}, message: boxMessage(ask), requestedSchema: SCHEMA }, timeoutMs, owner);
       if (!reply || reply.error !== void 0 || !isObject(reply.result)) return "no-answer";
       const { action, content } = reply.result;
       if (action === "decline") return "decline";
@@ -116,7 +118,11 @@ function serialised(fn) {
   writeQueue = run.catch(() => void 0);
   return run;
 }
+var active = /* @__PURE__ */ new Set();
 var cancelled = /* @__PURE__ */ new Set();
+var isCancelled = (id) => id !== void 0 && cancelled.has(id);
+var callsInFlight = () => ({ active: active.size, cancelled: cancelled.size });
+var CANCELLED_BEFORE_START = "request cancelled by the client before it started; nothing was signed or sent";
 var runningWrite;
 var runningWriteId = () => runningWrite;
 var inFlight = 0;
@@ -168,7 +174,7 @@ async function handleMcpMessage(msg) {
       case "notifications/initialized":
         return void 0;
       case "notifications/cancelled":
-        if (params?.requestId !== void 0) {
+        if (params?.requestId !== void 0 && active.has(params.requestId)) {
           cancelled.add(params.requestId);
           abandonRequests(params.requestId);
         }
@@ -190,16 +196,19 @@ risk: ${v.risk}`,
       case "tools/call": {
         const v = verbFromToolName(params?.name);
         if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
+        const tracked = isRequest && (typeof id === "string" || typeof id === "number") && !active.has(id);
+        if (tracked) active.add(id);
         try {
           if (params?.arguments?.approval !== void 0) (await loadApproval()).parseApproval(String(params.arguments.approval));
           const args = coerceArgs(v, params?.arguments ?? {});
           const execute = async () => {
-            if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
+            if (isCancelled(id)) throw new UpError("BAD_ARGS", CANCELLED_BEFORE_START);
             const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
             try {
               await preloadConfig(ctx);
               const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
                 await ctx.refreshConfig?.();
+                if (isCancelled(id)) throw new UpError("BAD_ARGS", CANCELLED_BEFORE_START);
                 runningWrite = id;
                 try {
                   return await v.run(ctx, args);
@@ -223,6 +232,11 @@ risk: ${v.risk}`,
           const err = asUpError(e);
           const payload = redact({ ok: false, verb: v.name, error: err.toJSON() });
           return ok({ content: [{ type: "text", text: JSON.stringify(payload, replacer, 2) }], structuredContent: JSON.parse(JSON.stringify(payload, replacer)), isError: true });
+        } finally {
+          if (tracked) {
+            active.delete(id);
+            cancelled.delete(id);
+          }
         }
       }
       case "resources/list":
@@ -241,7 +255,7 @@ risk: ${v.risk}`,
 }
 async function runMcpServer() {
   const approval = await loadApproval();
-  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true, hostProvider(send, void 0, runningWriteId));
+  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true, hostProvider(send, void 0, runningWriteId, isCancelled));
   process.env.UP_MCP_SERVER = "1";
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const pending = /* @__PURE__ */ new Set();
@@ -275,7 +289,9 @@ async function runMcpServer() {
   await Promise.allSettled([...pending]);
 }
 export {
+  callsInFlight,
   handleMcpMessage,
+  isCancelled,
   runMcpServer,
   runningWriteId
 };

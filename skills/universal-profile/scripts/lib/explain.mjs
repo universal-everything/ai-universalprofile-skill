@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1319,6 +1319,7 @@ var TOKEN_SELECTORS = new Set(
 );
 var isTokenCall = (data) => TOKEN_SELECTORS.has(data.slice(0, 10).toLowerCase());
 var t = (will, did) => ({ will, did });
+var ORDINARY_ACTS = /* @__PURE__ */ new Set(["send", "revoke", "social", "data", "deploy", "create-profile", "known-call", "read"]);
 var ZERO2 = "0x0000000000000000000000000000000000000000";
 var eq2 = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 var sel = (data) => data && data.length >= 10 ? data.slice(0, 10).toLowerCase() : "0x";
@@ -1669,6 +1670,7 @@ function explainAction(input) {
     assessment = assessPermissionsChange(change, { P: P2, cur: L3.nativeSymbol, names: { who: (a) => who(a, L3), fn: input.functionName } });
   }
   let severity = "routine";
+  let ordinary = parts.acts.length > 0 && parts.acts.every((a) => ORDINARY_ACTS.has(a.kind)) && !assessment && !writes.length && !parts.modules.length;
   const dangers = [];
   const effects = [];
   const reasons = [];
@@ -1745,6 +1747,7 @@ function explainAction(input) {
       }
       if (c.kind === "ownership" && eq2(c.contract, L3.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
+    if (rights.length || ownershipChange) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");
@@ -1844,7 +1847,8 @@ function explainAction(input) {
     simulation: report,
     stateChanges: simChanges.length ? simChanges : parts.acts.map((a) => a.change).filter((c) => !!c && c.text !== ""),
     done,
-    ...parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call") ? { unread: parts.acts.filter((a) => a.kind === "unknown-call" || a.kind === "known-call").length } : {}
+    ...parts.acts.some((a) => a.kind === "unknown-call" || a.kind === "known-call") ? { unread: parts.acts.filter((a) => a.kind === "unknown-call" || a.kind === "known-call").length } : {},
+    ...ordinary ? { ordinary: true } : {}
   };
 }
 
@@ -1886,6 +1890,8 @@ function whyInWords(r, w) {
       return "it moves assets in a way I can't count against a budget";
     case "admin":
       return "changing who controls the profile, or what its controllers may do, always needs your OK";
+    case "limits":
+      return "any change to my limits needs your OK, also one that only lowers them";
     default:
       return "it is outside what I may do on my own";
   }

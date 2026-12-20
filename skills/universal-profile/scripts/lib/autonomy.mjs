@@ -1,6 +1,6 @@
 // Universal Profile skill — policy v2, autonomy levels and presets (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 07fdc42f69c9 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s11, $s12, $s13, $s17, $s26, $s27, $s29, $s32, $s35, $s36, $s37, $s43, $s45, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -257,10 +257,11 @@ async function policyCheck(home) {
     ...bad2 ? { remedy: "every write needs the human's code until a coded up policy preset or up policy set writes a valid file" } : widest.length ? { remedy: `narrow it with up policy set (the human's code), e.g. a per-day token amount instead of "unlimited"` } : {}
   };
 }
+var POPUP_ON = "Pop-ups are on: for an ordinary action above my limits (sending coins, tokens or NFTs, or a contract call I can read that carries no warning), this app asks you in its own box instead of with a code. Everything else always needs a typed code: changes to who controls the profile or what its controllers may do, changes to my limits, settings, keys and backups, signatures, and anything I can't fully explain.";
 async function popupState() {
   if (process.env.UP_MCP_SERVER !== "1") return { state: "not-here", say: "Pop-ups are not used here: they exist only where a chat app runs me as its own tool server and you switched them on in that app's settings. Here I ask with codes." };
   const s = (await loadApproval()).hostApprovalState();
-  if (s.available) return { state: "on", say: "Pop-ups are on: for a single action above my limits, this app asks you in its own box instead of with a code. Changes to my limits, settings, keys and backups always need a typed code." };
+  if (s.available) return { state: "on", say: POPUP_ON };
   if (s.enabled) return { state: "on-no-box", say: "Pop-ups are switched on, but this app can't show them, so I ask with codes." };
   return { state: "off", say: "Pop-ups are off: above my limits I ask with a code. Only you can switch them on, in this app's settings for me; I can't." };
 }
@@ -500,6 +501,7 @@ async function runAutonomyShow(ctx, a) {
 export {
   LEVEL_NAMES,
   LOOK_CEILINGS,
+  POPUP_ON,
   V2_FIELDS,
   WORST_CASE,
   conversionNotes,
