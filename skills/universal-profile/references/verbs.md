@@ -2,7 +2,7 @@
 
 > Generated from the code by `build/gen-verb-docs.mjs` — do not edit by hand. Every verb is a CLI command (`node scripts/up.mjs <verb> …`) and an MCP tool (`up_<words>`). Global options on every verb: `--chain`, `--profile`, `--dry-run`, `--yes`, `--approval`, `--json`.
 
-Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile; needs `--yes` inside the delegated policy or `--approval`), **admin** (changes control/permissions; needs `--approval` with the human's words), **secret** (key lifecycle).
+Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile: `--yes` inside the limits the human set, above them the one-time code from their reply as `--approval`), **admin** (changes control or permissions: the code, unless the limits allow such changes), **config** (relayers, connections, the default profile: always a `CONFIG` code), **secret** (key lifecycle: always a `KEYSTORE` or `EXPORT` code). Words never approve anything.
 
 ## Index
 
@@ -408,7 +408,7 @@ Resolves the Key Manager on each chain, lists who controls the profile, checks t
 
 ### profile link
 
-Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Human approval required.
+Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Always needs the human's CONFIG code.
 
 Normally a profile has the same address on every chain and needs no link. A link makes every verb act as (and show) the linked address on that chain only; all other chains keep the profile's address. The linked contract must be a deployed Universal Profile (LSP0) owned by an LSP6 Key Manager on that chain. Because a wrong link would send the human's assets to someone else's contract on that chain, linking and unlinking always need the human's --approval.
 
@@ -423,8 +423,8 @@ Normally a profile has the same address on every chain and needs no link. A link
 Examples:
 
 ```
-up profile link 0xAddressOnBase --chain base --approval "<human's words>"
-up profile link --unlink --chain base --approval "<human's words>"
+up profile link 0xAddressOnBase --chain base --approval "CONFIG <code from their reply>"
+up profile link --unlink --chain base --approval "CONFIG <code from their reply>"
 ```
 
 ### profile metadata set
@@ -460,8 +460,8 @@ Examples:
 
 ```
 up profile metadata set --name "Ada" --description "Research agent" --profile-image ./ada.png --dry-run
-up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --approval "<human's words>"
-up profile metadata set --remove background-image --approval "<human's words>"
+up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --yes
+up profile metadata set --remove background-image --yes
 ```
 
 ### profile metadata show
@@ -1127,7 +1127,7 @@ Examples:
 
 ```
 up nonce channel create --dry-run
-up nonce channel create --channel <earlier channel> --approval "<human's words>"
+up nonce channel create --channel <earlier channel> --yes
 ```
 
 ## key

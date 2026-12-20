@@ -1,6 +1,6 @@
 // Universal Profile skill — application code
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fc78f5c7dfc6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint bd029c413f23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -4865,7 +4865,7 @@ function plainProtection(p, opts = {}) {
     case "wsl-dpapi":
       return "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could.";
     case "vm-protected-file":
-      return "My key is a plain file inside this VM. The VM keeps other people out. It does not keep it from me.";
+      return "My key is a plain file on this cloud computer. Other people can't reach it. I can, because I sign with it: so the real limits are what my profile holds and what it is allowed to do.";
     case "protected-file":
       return "My key is a plain file that only this user can read. It is not encrypted. Anyone or anything that can read this user's files, including me, a backup or a disk snapshot, can copy it.";
     case "memory":
@@ -7956,6 +7956,7 @@ var loadExplain = () => import("./explain.mjs");
 
 // src/verbs/autonomy.ts
 init_verbs();
+init_errors();
 
 // src/x402/suspension.ts
 var suspension_exports = {};
@@ -8070,7 +8071,16 @@ defineVerb({
     { name: "day", type: "string", description: "One UTC day (YYYY-MM-DD); overrides --since." },
     { name: "limit", type: "integer", description: "Most recent items to return (default 200)." }
   ],
-  run: (ctx, a) => loadExplain().then((m) => m.runActivity(ctx, a))
+  // without the explain chunk there is no summary: said in a plain sentence, never as an internal error with a path
+  run: (ctx, a) => loadExplain().then(
+    (m) => m.runActivity(ctx, a),
+    () => {
+      throw new UpError("NOT_SUPPORTED", "the activity summary is not available: a file of the skill is missing or damaged (scripts/lib/explain.mjs)", {
+        hint: "up doctor checks the installed scripts; reinstall the skill from a release. The audit log itself is untouched",
+        details: { say: "I can't put together what I did right now: a part of my skill is missing on this computer. The record of what I did is still there." }
+      });
+    }
+  )
 });
 
 // src/verbs/setup.ts
@@ -8084,6 +8094,13 @@ import { createHash as createHash2 } from "node:crypto";
 import { join as join8 } from "node:path";
 
 // src/core/node-floor.ts
+var node_floor_exports = {};
+__export(node_floor_exports, {
+  NODE_FLOOR: () => NODE_FLOOR,
+  NODE_FLOOR_MESSAGE: () => NODE_FLOOR_MESSAGE,
+  meetsNodeFloor: () => meetsNodeFloor,
+  nodeFloorProblem: () => nodeFloorProblem
+});
 var NODE_FLOOR = [22, 14, 0];
 var NODE_FLOOR_MESSAGE = "needs Node.js 22.14 or newer";
 function meetsNodeFloor(version = process.versions.node) {
@@ -8098,8 +8115,13 @@ function nodeFloorProblem(version = process.versions.node) {
 }
 
 // src/version.ts
+var version_exports = {};
+__export(version_exports, {
+  SOURCE: () => SOURCE,
+  VERSION: () => VERSION
+});
 var VERSION = true ? "2.0.0" : "0.0.0-dev";
-var SOURCE = true ? "fc78f5c7dfc6" : "source";
+var SOURCE = true ? "bd029c413f23" : "source";
 
 // src/chain/discovery.ts
 init_assets();
@@ -8380,7 +8402,7 @@ defineVerb({
         checks.push({ name: `rpc:${id}`, ok, detail: ok ? `${health.filter((h) => h.ok).length} healthy endpoint(s)` : "no healthy endpoint", remedy: ok ? void 0 : `run: up chains rpc find ${id}` });
       }
     }
-    checks.push(await (await import("./autonomy.mjs")).policyCheck(ctx.home));
+    checks.push(...await (await import("./autonomy.mjs")).doctorChecks(ctx.home));
     const allOk = checks.every((c) => c.ok);
     return {
       data: { version: VERSION, source: SOURCE, platform: `${process.platform}-${process.arch}`, home: ctx.home, checks, custodyWarnings: custodyWarnings2, signerBackends: backends, chains: chainReports, ok: allOk },
@@ -8822,8 +8844,12 @@ __export(policy_exports, {
   DEFAULT_USEROP_FEE_CEILING: () => DEFAULT_USEROP_FEE_CEILING,
   INITIAL_POLICY: () => INITIAL_POLICY,
   LEVELS: () => LEVELS,
+  UNCHOSEN_POLICY: () => UNCHOSEN_POLICY,
   auditEvent: () => auditEvent,
   budgetFor: () => budgetFor,
+  chooseOwnAccount: () => chooseOwnAccount,
+  levelUnchosen: () => levelUnchosen,
+  loadApproval: () => loadApproval,
   loadPolicy: () => loadPolicy,
   perChain: () => perChain,
   readPolicyFile: () => readPolicyFile,
@@ -8885,15 +8911,23 @@ async function loadPolicy(home) {
 async function savePolicy(home, p) {
   await writeJson(paths.policy(home), p);
 }
+var UNCHOSEN_POLICY = { ...INITIAL_POLICY, level: "custom" };
+var unchosenText = () => toJson(UNCHOSEN_POLICY) + "\n";
+var levelUnchosen = (text) => text === unchosenText();
 async function writeInitialPolicy(home) {
   await ensureDir(home);
   try {
-    await writeFile4(paths.policy(home), toJson(INITIAL_POLICY) + "\n", { flag: "wx", mode: 384 });
+    await writeFile4(paths.policy(home), unchosenText(), { flag: "wx", mode: 384 });
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
     throw e;
   }
+}
+async function chooseOwnAccount(home) {
+  if (!levelUnchosen((await readPolicyFile(home)).text)) return false;
+  await writeFileAtomic(paths.policy(home), toJson(INITIAL_POLICY) + "\n", 384);
+  return true;
 }
 function utcDay() {
   return (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
@@ -8906,9 +8940,10 @@ function budgetFor(p, chainId, token) {
   const get = (k) => Object.entries(b).find(([key]) => key.toLowerCase() === k)?.[1];
   return get(`${chainId}:${t}`) ?? get(`*:${t}`) ?? get(`${chainId}:*`) ?? get("*:*");
 }
+var loadApproval = () => import("./approval.mjs");
 async function requireConsent(ctx, approvalInput, req) {
   if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
-  return (await import("./approval.mjs")).decide(ctx, approvalInput, req);
+  return (await loadApproval()).decide(ctx, approvalInput, req);
 }
 async function auditEvent(home, event) {
   await ensureDir(home);
@@ -9374,7 +9409,7 @@ var initVerb = defineVerb({
         });
       }
       ctx.log(`controller key created in ${backend.id}: ${address}`);
-      const policy = brandNew && await writeInitialPolicy(ctx.home) ? { written: true, level: "own-account", note: "Own account: on its own profile the agent controls the profile and everything in it; it spends no money until the human names a daily amount (up autonomy show)" } : void 0;
+      const policy = brandNew && await writeInitialPolicy(ctx.home) ? { written: true, level: null, note: "first limits written, no level yet: the agent spends no money on its own. The level is named when the human has picked a path: Own account once the agent's own profile exists (account deploy); on the human's own profile the agent offers a level (up autonomy show)" } : void 0;
       return {
         data: { address, backend: backend.id, protection, created: true, custodyWarnings: custody, ...policy && { policy } },
         text: protectionText(address, backend.id, custody),
@@ -11173,7 +11208,7 @@ defineVerb({
   movesAssets: false,
   // writes only this state folder: nothing is signed or sent
   params: [{ name: "channel", type: "string", description: "Save this earlier channel of the same agent and profile instead of a new random one (decimal or 0x string, 4 to 2^128 - 1); only while none is saved." }],
-  examples: ["up nonce channel create --dry-run", `up nonce channel create --channel <earlier channel> --approval "<human's words>"`],
+  examples: ["up nonce channel create --dry-run", "up nonce channel create --channel <earlier channel> --yes"],
   async run(ctx, a) {
     const adopt = parseU(a.channel, "channel");
     if (adopt !== void 0) assertSavableChannel(adopt);
@@ -12102,9 +12137,10 @@ defineVerb({
         cfg.defaultProfile = m.profile;
         await ctx.saveConfig(cfg);
       }
+      await chooseOwnAccount(ctx.home);
       if (getAddress27(m.controller) === signer.address && !(m.extraControllers ?? []).length) warnings.push("the agent's key is the only admin controller: if it is lost, control is lost. Recommended now: up controller add <human address> --preset human-admin (shares no key, the address stays the same)");
     }
-    const metadataNext = out.status === "deployed" && chainId === metadataHooks().defaultChainId && !m.lsp3 ? ["ask the human whether they want a profile name, description, profile picture and background image (all optional, can be done later): up profile metadata set --dry-run, then with their approval"] : [];
+    const metadataNext = out.status === "deployed" && chainId === metadataHooks().defaultChainId && !m.lsp3 ? ["ask the human whether they want a profile name, description, profile picture and background image (all optional, can be done later): up profile metadata set --dry-run, show the preview, then on their go with --yes (inside the limits: no code)"] : [];
     const chainName6 = (() => {
       try {
         return ctx.registry.chain(chainId).name;
@@ -12118,7 +12154,7 @@ defineVerb({
     let next;
     if (out.status === "dry-run" && g && g.enough) {
       say = `Everything is ready to create my profile on ${chainName6}. I send and pay this myself from my gas address (it uses at most ${g.maxCost} ${g.symbol} of the ${g.balance} ${g.symbol} there), so you don't need to sign anything. Shall I create it now?`;
-      next = ['When they agree: run the same command without --dry-run, with --approval "<the code from their reply>".', noWallet];
+      next = ["When they say go: run the same command without --dry-run, with --yes. Creating my own profile is inside my own limits: no code is needed, and their go is part of the conversation, not an approval. Only if it answers with details.approval (their limits do not cover it): show details.approval.say and wait for the code.", noWallet];
     } else if (out.status === "dry-run" && g) {
       say = `To create my profile on ${chainName6} I need a little gas on my gas address first. You only send a small amount once; you don't sign or approve anything else.`;
       next = [`Run up funding suggest --chain ${chainId} and send its text together with the one QR of your gas address ${g.payer} (references/onboarding-ux.md, step 4). At least ${g.suggestedFunding ?? g.missing} ${g.symbol} is needed for the deployment itself.`, "When the gas has arrived, run this dry run again, then ask whether to create the profile.", noWallet];
@@ -12581,14 +12617,14 @@ defineVerb({
 defineVerb({
   name: "profile link",
   group: "account",
-  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Human approval required.",
+  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Always needs the human's CONFIG code.",
   description: "Normally a profile has the same address on every chain and needs no link. A link makes every verb act as (and show) the linked address on that chain only; all other chains keep the profile's address. The linked contract must be a deployed Universal Profile (LSP0) owned by an LSP6 Key Manager on that chain. Because a wrong link would send the human's assets to someone else's contract on that chain, linking and unlinking always need the human's --approval.",
   risk: "admin",
   params: [
     { name: "address", type: "string", description: "The profile's address on --chain (omit with --unlink).", positional: 0 },
     { name: "unlink", type: "boolean", description: "Remove the link for --chain (the chain then uses the profile's usual address again)." }
   ],
-  examples: [`up profile link 0xAddressOnBase --chain base --approval "<human's words>"`, `up profile link --unlink --chain base --approval "<human's words>"`],
+  examples: ['up profile link 0xAddressOnBase --chain base --approval "CONFIG <code from their reply>"', 'up profile link --unlink --chain base --approval "CONFIG <code from their reply>"'],
   async run(ctx, a) {
     await ctx.config();
     if (a.chain === void 0 || a.chain === "") throw new UpError("BAD_ARGS", "pass the chain the address belongs to: --chain <id|name>", { hint: "a link applies to exactly one chain" });
@@ -12898,8 +12934,8 @@ defineVerb({
   ],
   examples: [
     'up profile metadata set --name "Ada" --description "Research agent" --profile-image ./ada.png --dry-run',
-    `up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --approval "<human's words>"`,
-    `up profile metadata set --remove background-image --approval "<human's words>"`
+    'up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --yes',
+    "up profile metadata set --remove background-image --yes"
   ],
   async run(ctx, a) {
     const cfg = await ctx.config();
@@ -18516,7 +18552,7 @@ function onboardingPaths(ctx, website = UNIVERSAL_RELAYER_WEBSITE) {
     {
       id: "existing-profile",
       title: "Use a Universal Profile you already have",
-      subtitle: "You give me the profile's address and allow me to act for it, with the permissions you choose. You stay in control.",
+      subtitle: "You open one link from me and tick what I'm allowed to do. The profile stays yours and you keep control. (No profile yet? You can create one at https://universalprofile.app.)",
       gas: "a relayer, or you fund the agent's controller address",
       journey: "J2",
       // LUKSO: one link the human opens with their UP extension or app; other networks: the manual hand-over
@@ -18576,7 +18612,7 @@ function welcomeMessage(ctx) {
   const [own, relayer, existing] = onboardingPaths(ctx);
   const others = listWords2(RECOMMENDED_CHAINS.filter((id) => id !== 42).map((id) => chainName5(ctx, id)));
   return [
-    "I'm ready to set up my own Universal Profile: a smart account that I can act with, while you stay in control of what I'm allowed to do.",
+    "I'm ready to set up my own Universal Profile: an account I use to act for you.",
     "",
     "How would you like to do it?",
     `1. ${own.title}: ${own.subtitle}`,
@@ -18586,7 +18622,8 @@ function welcomeMessage(ctx) {
     `If you're not sure, I recommend option 1, starting on LUKSO. I can also add ${others} at any time.`,
     "",
     // owner warning (2026-12-14): the default setup gives the AI its own profile, so say plainly what that means
-    "Good to know: with options 1 and 2, I control this profile and everything in it. Only send what you are OK with me managing. If you want limits, choose option 3: you authorize me on your own profile with scoped permissions instead."
+    // (UX review M6: one voice, no promise of control that the next line takes back, no jargon)
+    "Good to know: with options 1 and 2 the profile is mine. I control it and everything you send to it, so only send what you're happy for me to manage. If you'd rather decide exactly what I may do, option 3 is the way: the profile stays yours."
   ].join("\n");
 }
 defineVerb({
@@ -18693,6 +18730,7 @@ About my key: ${plainProtection(key.data.protection)}` : welcomeMessage(ctx),
           "Before offering a new profile, make sure `up profile identity` found nothing saved (run it first in every chat): if it lists a profile, use that one and never create another.",
           "Show `say` and wait for the human's choice. Ask one question at a time; never mention commands, scripts, files or key stores.",
           "Choice 1 → references/onboarding.md J1 (suggest LUKSO first). Choice 2 → J2-relayer. Choice 3 → J2.",
+          'Once the profile exists (or they let you into theirs), once each and one at a time: how the codes work, the daily amount, the level for their own profile, and how you report what you did (references/onboarding-ux.md, steps "First code", "Daily amount", "Level" and "Receipts").',
           'If your environment or policy does not let you hold crypto or send transactions yourself, say so first: what the skill normally does, what you may not do here, and which choice still works (2 or 3). See SKILL.md "If your environment restricts crypto transactions".',
           ...custody.length ? ["Custody notes for later (mention only when recommending the human as a second controller): " + custody.join(" | ")] : []
         ]
@@ -18916,6 +18954,14 @@ init_verbs();
 init_lock();
 
 // src/core/output.ts
+var output_exports = {};
+__export(output_exports, {
+  renderError: () => renderError,
+  renderResult: () => renderResult,
+  withExplanation: () => withExplanation,
+  withFailureSay: () => withFailureSay,
+  withIssuedApprovals: () => withIssuedApprovals
+});
 init_json();
 async function withExplanation(ctx, r) {
   const x = ctx.explained?.();
@@ -19061,171 +19107,9 @@ async function runCli(argv) {
   }
 }
 
-// src/mcp/server.ts
-init_verbs();
-import { createInterface } from "node:readline";
-import { readdirSync as readdirSync4, readFileSync as readFileSync12, existsSync as existsSync17 } from "node:fs";
-import { join as join16 } from "node:path";
-init_lock();
-init_errors();
-init_json();
-init_assets();
-init_secret_guard();
-var PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-var writeQueue = Promise.resolve();
-function serialised(fn) {
-  const run2 = writeQueue.then(fn, fn);
-  writeQueue = run2.catch(() => void 0);
-  return run2;
-}
-var cancelled = /* @__PURE__ */ new Set();
-var inFlight = 0;
-function send(msg) {
-  const line = JSON.stringify(msg, replacer);
-  const id = msg?.id;
-  const out = containsSecret(line) ? JSON.stringify({ jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: WITHHELD_MESSAGE } }) : line;
-  process.stdout.write(out + "\n");
-  flushAfterOutput(out);
-  const m = msg;
-  if ((m?.error || m?.result?.isError === true) && inFlight <= 1) flushAfterOutput();
-}
-function referenceFiles() {
-  const dir = join16(skillDir(), "references");
-  if (!existsSync17(dir)) return [];
-  const out = [];
-  const walk = (d, prefix) => {
-    for (const n of readdirSync4(d, { withFileTypes: true })) {
-      if (n.isDirectory()) walk(join16(d, n.name), `${prefix}${n.name}/`);
-      else if (n.name.endsWith(".md")) out.push({ uri: `up://references/${prefix}${n.name}`, name: `${prefix}${n.name}`, path: join16(d, n.name) });
-    }
-  };
-  walk(dir, "");
-  const skill = join16(skillDir(), "SKILL.md");
-  if (existsSync17(skill)) out.unshift({ uri: "up://SKILL.md", name: "SKILL.md", path: skill });
-  return out;
-}
-async function handleMcpMessage(msg) {
-  const { id, method, params } = msg ?? {};
-  const isRequest = id !== void 0 && id !== null;
-  const ok = (result) => isRequest ? { jsonrpc: "2.0", id, result } : void 0;
-  const fail = (code, message, data) => isRequest ? { jsonrpc: "2.0", id, error: { code, message, data } } : void 0;
-  try {
-    switch (method) {
-      case "initialize": {
-        const floor = nodeFloorProblem();
-        if (floor) return fail(-32603, floor);
-        const requested = params?.protocolVersion;
-        const protocolVersion = PROTOCOL_VERSIONS.includes(requested) ? requested : PROTOCOL_VERSIONS[0];
-        return ok({
-          protocolVersion,
-          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-          serverInfo: { name: "universal-profile", title: "Universal Profile (LUKSO) agent skill", version: VERSION },
-          instructions: "Gives this agent its own Universal Profile (ERC725 smart account + LSP6 Key Manager) on LUKSO and any EVM chain. Start with up_doctor, then up_init. Read up://SKILL.md for the workflow and safety rules. Never ask for or reveal private keys."
-        });
-      }
-      case "notifications/initialized":
-        return void 0;
-      case "notifications/cancelled":
-        if (params?.requestId !== void 0) cancelled.add(params.requestId);
-        return void 0;
-      case "ping":
-        return ok({});
-      case "tools/list":
-        return ok({
-          tools: allVerbs().map((v) => ({
-            name: mcpToolName(v.name),
-            title: v.name,
-            description: `${v.summary}${v.description ? "\n\n" + v.description : ""}
-
-risk: ${v.risk}`,
-            inputSchema: inputSchema(v),
-            annotations: mcpAnnotations(v)
-          }))
-        });
-      case "tools/call": {
-        const v = verbFromToolName(params?.name);
-        if (!v) return fail(-32602, `unknown tool ${safeEcho(params?.name)}`);
-        try {
-          if (params?.arguments?.approval !== void 0) (await import("./approval.mjs")).parseApproval(String(params.arguments.approval));
-          const args = coerceArgs(v, params?.arguments ?? {});
-          const execute = async () => {
-            if (cancelled.delete(id)) throw new UpError("BAD_ARGS", "request cancelled by the client before it started; nothing was signed or sent");
-            const ctx = createContext({ flags: { json: true, dryRun: args["dry-run"] === true, yes: args.yes === true, chain: args.chain, profile: args.profile }, approval: args.approval, args });
-            try {
-              await preloadConfig(ctx);
-              const ran = await (v.risk === "local" || v.risk === "read" ? v.run(ctx, args) : withLock(ctx.home, "write", async () => {
-                await ctx.refreshConfig?.();
-                return v.run(ctx, args);
-              }));
-              return withIssuedApprovals(await withExplanation(ctx, ran), ctx.issuedApprovals?.() ?? []);
-            } catch (e) {
-              throw await withFailureSay(ctx, asUpError(e));
-            }
-          };
-          const r = v.risk === "local" || v.risk === "read" ? await execute() : await serialised(execute);
-          const payload = redact({ ok: true, verb: v.name, data: r.data, media: r.media, warnings: r.warnings });
-          const content = [{ type: "text", text: (r.text ? r.text + "\n\n" : "") + JSON.stringify(payload, replacer, 2) }];
-          for (const m of r.media ?? []) {
-            if (m.mimeType.startsWith("image/") && existsSync17(m.path)) content.push({ type: "image", data: readFileSync12(m.path).toString("base64"), mimeType: m.mimeType });
-          }
-          return ok({ content, structuredContent: JSON.parse(JSON.stringify(payload, replacer)), isError: false });
-        } catch (e) {
-          const err = asUpError(e);
-          const payload = redact({ ok: false, verb: v.name, error: err.toJSON() });
-          return ok({ content: [{ type: "text", text: JSON.stringify(payload, replacer, 2) }], structuredContent: JSON.parse(JSON.stringify(payload, replacer)), isError: true });
-        }
-      }
-      case "resources/list":
-        return ok({ resources: referenceFiles().map((r) => ({ uri: r.uri, name: r.name, mimeType: "text/markdown" })) });
-      case "resources/read": {
-        const r = referenceFiles().find((x) => x.uri === params?.uri);
-        if (!r) return fail(-32602, `unknown resource ${safeEcho(params?.uri)}`);
-        return ok({ contents: [{ uri: r.uri, mimeType: "text/markdown", text: readFileSync12(r.path, "utf8") }] });
-      }
-      default:
-        return fail(-32601, `method not found: ${safeEcho(method)}`);
-    }
-  } catch (e) {
-    return fail(-32603, safeEcho(e.message, 300));
-  }
-}
-async function runMcpServer() {
-  const approval = await import("./approval.mjs");
-  if (process.env[approval.HOST_CONFIRM_ENV] === "1") approval.configureHostApproval(true);
-  process.env.UP_MCP_SERVER = "1";
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-  const pending = /* @__PURE__ */ new Set();
-  rl.on("line", (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let msg;
-    try {
-      msg = JSON.parse(trimmed);
-    } catch {
-      send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
-      return;
-    }
-    const p = (async () => {
-      const batch = Array.isArray(msg) ? msg : [msg];
-      for (const m of batch) {
-        inFlight++;
-        try {
-          const res = await handleMcpMessage(m);
-          if (res) send(res);
-        } finally {
-          inFlight--;
-        }
-      }
-    })();
-    pending.add(p);
-    p.finally(() => pending.delete(p));
-  });
-  await new Promise((resolve6) => rl.on("close", resolve6));
-  await Promise.allSettled([...pending]);
-}
-
 // src/app.ts
 init_verbs();
+var runMcpServer = () => import("./mcp.mjs").then((m) => m.runMcpServer());
 
 // app.ts
 init_codec();
@@ -19242,6 +19126,7 @@ init_json();
 init_lock();
 init_profile_record();
 init_secret_guard();
+init_verbs();
 init_blockies();
 init_media();
 init_abis();
@@ -19266,40 +19151,44 @@ export {
   home_exports as $s12,
   json_exports as $s13,
   lock_exports as $s14,
-  policy_exports as $s15,
-  profile_record_exports as $s16,
-  safe_text_exports as $s17,
-  secret_guard_exports as $s18,
-  blockies_exports as $s19,
+  node_floor_exports as $s15,
+  output_exports as $s16,
+  policy_exports as $s17,
+  profile_record_exports as $s18,
+  safe_text_exports as $s19,
   http_exports as $s2,
-  media_exports as $s20,
-  qr_exports as $s21,
-  common_exports as $s22,
-  inputs_exports as $s23,
-  load_exports as $s24,
-  abis_exports as $s25,
-  allowed_exports as $s26,
-  authorize_site_exports as $s27,
-  authorize_store_exports as $s28,
-  constants_exports as $s29,
+  secret_guard_exports as $s20,
+  verbs_exports as $s21,
+  blockies_exports as $s22,
+  media_exports as $s23,
+  qr_exports as $s24,
+  common_exports as $s25,
+  inputs_exports as $s26,
+  load_exports as $s27,
+  abis_exports as $s28,
+  allowed_exports as $s29,
   proxy_exports as $s3,
-  lsp23_exports as $s30,
-  multichain_exports as $s31,
-  permissions_exports as $s32,
-  profile_exports as $s33,
-  read_exports2 as $s34,
-  schemas_exports as $s35,
-  verbs_sign_exports as $s36,
-  signer_exports as $s37,
-  inventory_exports as $s38,
-  local_signer_exports as $s39,
+  authorize_site_exports as $s30,
+  authorize_store_exports as $s31,
+  constants_exports as $s32,
+  lsp23_exports as $s33,
+  multichain_exports as $s34,
+  permissions_exports as $s35,
+  profile_exports as $s36,
+  read_exports2 as $s37,
+  schemas_exports as $s38,
+  verbs_sign_exports as $s39,
   read_exports as $s4,
-  select_exports as $s40,
-  verbs_exports2 as $s41,
-  lsp26_exports as $s42,
-  assets_exports2 as $s43,
-  safe_fetch_exports as $s44,
-  suspension_exports as $s45,
+  signer_exports as $s40,
+  inventory_exports as $s41,
+  local_signer_exports as $s42,
+  select_exports as $s43,
+  verbs_exports2 as $s44,
+  lsp26_exports as $s45,
+  assets_exports2 as $s46,
+  safe_fetch_exports as $s47,
+  version_exports as $s48,
+  suspension_exports as $s49,
   signature_exports as $s5,
   password_exports as $s6,
   registry_exports as $s7,
@@ -19307,7 +19196,6 @@ export {
   assets_exports as $s9,
   GLOBAL_PARAMS,
   allVerbs,
-  handleMcpMessage,
   inputSchema,
   mcpToolName,
   runCli,

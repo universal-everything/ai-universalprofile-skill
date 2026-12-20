@@ -1,7 +1,7 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fc78f5c7dfc6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s8, $s10, $s11, $s12, $s13, $s16, $s18, $s22, $s25, $s26, $s29, $s30, $s33, $s34, $s35, $s43 } from "./app.mjs";
+// Built from source fingerprint bd029c413f23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -13,16 +13,16 @@ const { configKeys } = $s10;
 const { ensureDir, paths: paths2, readJson: readJson2, writeJson: writeJson2 } = $s12;
 const { toJson } = $s13;
 const { UpError } = $s11;
-const { readProfileRecord } = $s16;
-const { assertNothingSecretToWrite } = $s18;
-const { decodeCalldata } = $s22;
-const { UP_ABI: UP_ABI2 } = $s25;
-const { DATA_KEYS: DATA_KEYS4, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey } = $s29;
-const { verifyManifest } = $s30;
-const { getDataBatch } = $s33;
-const { getCode, tryRead } = $s34;
-const { classifyDataKey: classifyDataKey4 } = $s35;
-const { resolveAsset } = $s43;
+const { readProfileRecord } = $s18;
+const { assertNothingSecretToWrite } = $s20;
+const { decodeCalldata } = $s25;
+const { UP_ABI: UP_ABI2 } = $s28;
+const { DATA_KEYS: DATA_KEYS4, allowedCallsKey, allowedDataKeysKey, permissionsArrayIndexKey, permissionsKey } = $s32;
+const { verifyManifest } = $s33;
+const { getDataBatch } = $s36;
+const { getCode, tryRead } = $s37;
+const { classifyDataKey: classifyDataKey4 } = $s38;
+const { resolveAsset } = $s46;
 import { parseAbi as parseAbi3 } from "./vendor-viem.mjs";
 
 // src/explain/copy.ts
@@ -174,6 +174,7 @@ var readsAsCode = (written) => {
   return code.length === CODE_READING.length && [...code].every((ch) => CODE_READING.alphabet.includes(ch));
 };
 var STANDARD_NAME = /^(?:ERC|SHA|AES|RFC)[\s-]?\d{3}$/i;
+var CIPHER_MODE = /^(?:GCM|CBC|CTR|CCM|ECB|OFB|CFB)$/i;
 var CODE_REMOVED = "(code-like text removed)";
 function codeShaped(groups, seps, kind) {
   const joined = groups.join("");
@@ -213,6 +214,14 @@ function codeSpans(t2) {
     const standard = STANDARD_NAME.test(t2.slice(groups[i].start, groups[last].end));
     if (!standard && !shaped(i, last)) continue;
     if (!standard) spans.push([groups[i].start, groups[last].end]);
+    else if (last > i) {
+      const next = codeFrom(last);
+      if (next !== void 0 && shaped(last, next) && !CIPHER_MODE.test(groups[next].text)) {
+        spans.push([groups[last].start, groups[next].end]);
+        i = next;
+        continue;
+      }
+    }
     i = last;
   }
   return spans;
@@ -243,7 +252,7 @@ function safeLabel(s2, max2 = 24) {
 function safeHost(s2, max2 = 80) {
   if (!s2) return void 0;
   const h = String(s2).trim().toLowerCase();
-  if (h.length > max2 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/.test(h) || looksLikeCode(h.toUpperCase())) return void 0;
+  if (h.length > max2 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/.test(h) || looksLikeCode(h)) return void 0;
   return h;
 }
 function tokenName(token, lookup) {
@@ -414,8 +423,8 @@ import { decodeEventLog, getAddress as getAddress2, parseAbi, toEventSelector } 
 
 // src/explain/keys.ts
 import { getAddress } from "./vendor-viem.mjs";
-const { DATA_KEYS, KNOWN_EXTENSION_SELECTORS } = $s29;
-const { classifyDataKey } = $s35;
+const { DATA_KEYS, KNOWN_EXTENSION_SELECTORS } = $s32;
+const { classifyDataKey } = $s38;
 var L = (h) => h.toLowerCase().replace(/^0x/, "");
 var KNOWN_KEYS = [
   { key: DATA_KEYS.LSP3Profile, name: "LSP3Profile", label: "your profile info (name, picture, links)", type: "Singleton" },
@@ -497,7 +506,7 @@ function describeDataKey(keyOrPrefix) {
 }
 
 // src/explain/changes.ts
-const { TYPE_IDS } = $s29;
+const { TYPE_IDS } = $s32;
 var NATIVE_LOG_ADDRESS = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 var EVENTS = parseAbi([
   // ERC-20 (and the synthetic native transfer) / ERC-721: same signature, the NFT indexes its third argument
@@ -739,15 +748,15 @@ function tokensInLogs(logs) {
 
 // src/explain/explain.ts
 import { decodeFunctionData, getAddress as getAddress4, parseAbi as parseAbi2, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
-const { DATA_KEYS: DATA_KEYS3 } = $s29;
-const { classifyDataKey: classifyDataKey3 } = $s35;
-const { UP_ABI } = $s25;
+const { DATA_KEYS: DATA_KEYS3 } = $s32;
+const { classifyDataKey: classifyDataKey3 } = $s38;
+const { UP_ABI } = $s28;
 
 // src/explain/risk.ts
 import { getAddress as getAddress3, toFunctionSelector } from "./vendor-viem.mjs";
-const { CALLTYPE, DATA_KEYS: DATA_KEYS2, INTERFACE_IDS, PERMISSIONS, PERMISSION_NAMES, WILDCARD_BYTES4, KNOWN_EXTENSION_SELECTORS: KNOWN_EXTENSION_SELECTORS2 } = $s29;
-const { decodeAllowedCalls, decodeAllowedDataKeys, isWildcardAddress } = $s26;
-const { classifyDataKey: classifyDataKey2 } = $s35;
+const { CALLTYPE, DATA_KEYS: DATA_KEYS2, INTERFACE_IDS, PERMISSIONS, PERMISSION_NAMES, WILDCARD_BYTES4, KNOWN_EXTENSION_SELECTORS: KNOWN_EXTENSION_SELECTORS2 } = $s32;
+const { decodeAllowedCalls, decodeAllowedDataKeys, isWildcardAddress } = $s29;
+const { classifyDataKey: classifyDataKey2 } = $s38;
 var P = PERMISSIONS;
 var REPAIR_PERMISSIONS = P.ADDCONTROLLER | P.EDITPERMISSIONS;
 var KNOWN_BITS = PERMISSION_NAMES.reduce((m, n) => m | P[n], 0n);
@@ -1265,7 +1274,7 @@ function permissionRows(names, text, finalValue) {
 var ALL_REGULAR_NOTE = "All regular permissions: everything except re-entrancy and delegate calls.";
 
 // src/explain/explain.ts
-const { PERMISSIONS: PERMISSIONS2 } = $s29;
+const { PERMISSIONS: PERMISSIONS2 } = $s32;
 
 // src/explain/types.ts
 var SEVERITY_ORDER = { routine: 0, notable: 1, caution: 2, danger: 3 };
@@ -1899,7 +1908,7 @@ function plainReason(text, w) {
   return untrusted(isolateNames(String(text)), 400).replace(/\bon chain (\d+)\b/g, (_m, id) => `on ${w.chain(id)}`).replace(/\bchain (\d+)\b/g, (_m, id) => w.chain(id)).replace(/\s*\((?:drop it|use|run|pass)[^)]*\)/g, "").replace(/--([a-z][a-z0-9-]*)/g, (_m, f) => `the "${f.replace(/-/g, " ")}" option`).replace(/\(([0-9.]+) of x402MonthlyUSDC ([0-9.]+) USDC\)/g, "($1 USDC left of the $2 USDC monthly limit)").replace(/ x402MaxPerPaymentUSDC| x402MonthlyUSDC/g, "").replace(/policy\.json/g, "my limits").replace(/\[/g, "(").replace(/\]/g, ")");
 }
 var LEVEL_WORDS = {
-  look: { name: "Look", means: "I can look but never change or send anything", worstCase: "nothing can be moved or signed" },
+  look: { name: "Look only", means: "I can look but never change or send anything", worstCase: "nothing can be moved or signed" },
   social: { name: "Social", means: "I can follow people and update the profile's name and pictures", worstCase: "an odd follow or a changed picture" },
   "ask-me": { name: "Ask me", means: "I ask you for every action", worstCase: "only what you ticked when you let me in" },
   budget: { name: "Budget", means: "I have my own profile and spend only what you give it", worstCase: "the money in my profile plus any allowance you gave it" },
@@ -1988,15 +1997,17 @@ function limitChangesInWords(before, after, w) {
 }
 function levelSentence(level, policy, w) {
   const l = LEVEL_WORDS[level];
-  return `switch to ${l.name}: ${l.means}. On my own I may ${joinAnd(limitsInWords(policy, w))}. Worst case if I make a mistake: ${l.worstCase}`;
+  const alone = policy.maxTxPerDay === 0 ? "" : ` On my own I may ${joinAnd(limitsInWords(policy, w))}.`;
+  return `switch to ${l.name}: ${l.means}.${alone} Worst case if I make a mistake: ${l.worstCase}`;
 }
-function autonomySay(policy, today, w, role = "unknown", onChain) {
+function autonomySay(policy, today, w, role = "unknown", onChain, unchosen = false) {
   const l = LEVEL_WORDS[policy.level];
   const spent = Object.entries(today.nativeSpent).filter(([, v]) => v !== "0").map(([k, v]) => `${coins(v, k, w)} on ${w.chain(k)}`);
-  const head = role === "joined" ? `Right now I'm on ${l.name}, and this profile is yours, not mine: on it I can only do what you allowed when you let me in${onChain?.length ? ` (${joinAnd(onChain)})` : ""}.` : `Right now I'm on ${l.name}: ${l.means}.`;
-  const alone = policy.maxTxPerDay === 0 ? "I ask you for every action." : `On my own I may ${joinAnd(limitsInWords(policy, w))}.`;
+  const yours = `this profile is yours, not mine: on it I can only do what you allowed when you let me in${onChain?.length ? ` (${joinAnd(onChain)})` : ""}`;
+  const head = unchosen ? role === "joined" ? `You haven't picked a level for me yet, and ${yours}.` : "No level is set for me yet: that happens once my profile exists or you pick one." : role === "joined" ? `Right now I'm on ${l.name}, and ${yours}.` : `Right now I'm on ${l.name}: ${l.means}.`;
+  const alone = policy.maxTxPerDay === 0 ? "I ask you for every action." : `${unchosen ? "Until then, on" : "On"} my own I may ${joinAnd(limitsInWords(policy, w))}.`;
   const left = policy.maxTxPerDay === 0 ? "" : ` Today: ${plural(today.actionsLeft, "action")} left${spent.length ? `, ${joinAnd(spent)} spent` : ""}.`;
-  const worst2 = role === "joined" ? "what you allowed me on your profile" : l.worstCase;
+  const worst2 = role === "joined" ? "what you allowed me on your profile" : unchosen ? "what my profile holds and what its key is allowed to do" : l.worstCase;
   return `${head} ${alone}${left} For anything above that I'll ask you for a code. Worst case if I make a mistake: ${worst2}.`;
 }
 var KEY_STORE_WORDS = {
@@ -2102,8 +2113,8 @@ function fileWords(v) {
   const parts = p.split("/").filter(Boolean);
   return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : p;
 }
-function approvalSay(i) {
-  const { req, kind, words } = i;
+function approvalWhat(i) {
+  const { req, words } = i;
   const chain = req.chainId !== void 0 ? words.chain(req.chainId) : void 0;
   const own = whatInWords(req, words);
   let what;
@@ -2124,6 +2135,17 @@ function approvalSay(i) {
   if (req.feeCeiling !== void 0 && req.chainId !== void 0) what += `, with a fee of at most ${coins(req.feeCeiling, req.chainId, words)} from the profile's gas deposit`;
   const bundler = req.summary?.bundlerOverride?.bundler;
   if (typeof bundler === "string") what += `, through the bundler ${host(bundler)} for this one time`;
+  return { what, ...note ? { note } : {} };
+}
+function popupTitle(i, name) {
+  const who2 = safeLabel(name, 40) ?? "Your AI";
+  const what = approvalWhat(i).what.replace(/\bmy\b/g, "its").replace(/\bI\b/g, "it").replace(/\bme\b/g, "it");
+  const title = `${who2} wants to ${what}`;
+  return title.length > 160 ? `${title.slice(0, 159)}…` : title;
+}
+function approvalSay(i) {
+  const { req, kind, words } = i;
+  const { what, note } = approvalWhat(i);
   const head = kind === "action" || !i.kindSentence ? "" : `${i.kindSentence} `;
   const reasons = [i.why, req.needsHuman ? plainReason(req.needsHuman, words) : void 0, req.outside ? plainReason(req.outside, words) : void 0].filter((x) => !!x);
   const why = reasons.length ? ` I'm asking because ${reasons.join("; ")}.` : "";
@@ -2404,8 +2426,8 @@ function explainSignature(input) {
 import { encodeFunctionData } from "./vendor-viem.mjs";
 const { paths, readJson, writeJson } = $s12;
 const { decodeRevert, revertData } = $s8;
-const { KM_ABI } = $s25;
-const { encodeUpExecute, encodeUpExecuteBatch } = $s22;
+const { KM_ABI } = $s28;
+const { encodeUpExecute, encodeUpExecuteBatch } = $s25;
 var CAVEATS = [
   "This is a simulation against the latest block, not a promise.",
   "The state can change before it really runs.",
@@ -2865,6 +2887,11 @@ async function sayApproval(ctx, o) {
   const explain = o.explain ?? await readOffline(ctx, o.req) ?? (o.kind === "action" ? void 0 : explainSetting(o.req, o.kind, words));
   return approvalSay({ req: o.req, kind: o.kind, kindSentence: o.kindSentence, ...o.reply ? { reply: o.reply } : {}, words, ...o.reason ? { why: whyInWords(o.reason, words) } : {}, ...explain ? { explain } : {}, ...o.password ? { password: o.password, passwordReplaces: o.passwordReplaces === true } : {} });
 }
+async function popupTitleFor(ctx, o, name) {
+  const words = await wordsFor(ctx, {});
+  const explain = o.explain ?? await readOffline(ctx, o.req);
+  return popupTitle({ req: o.req, kind: o.kind, kindSentence: "", words, ...explain ? { explain } : {} }, name);
+}
 async function audit(home, line) {
   try {
     await ensureDir(home);
@@ -2996,6 +3023,7 @@ export {
   ownDeployedProfile,
   parseSiwe,
   permissionWords,
+  popupTitleFor,
   profileWord,
   readSnapshot,
   runActivity,

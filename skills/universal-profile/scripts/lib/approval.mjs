@@ -1,7 +1,7 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fc78f5c7dfc6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s15, $s18, $s24, $s45 } from "./app.mjs";
+// Built from source fingerprint bd029c413f23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s17, $s20, $s27, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -11,27 +11,27 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt, s
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { appendFile } from "node:fs/promises";
-const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s15;
+const { ALWAYS_HUMAN_VERBS, loadPolicy } = $s17;
 const { ensureDir, paths: paths2 } = $s12;
 const { toJson } = $s13;
 const { UpError: UpError3 } = $s11;
 const { writeFileAtomic, isJsonObject } = $s12;
 const { withLock: withLock2 } = $s14;
 const { releaseKeys } = $s13;
-const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s18;
-const { x402Suspension } = $s45;
+const { assertNothingSecretToWrite, registerSecret, registerSecretAfterOutput } = $s20;
+const { x402Suspension } = $s49;
 
 // src/core/policy-eval.ts
 import { readdir, unlink } from "node:fs/promises";
 import { decodeFunctionData, parseAbi as parseAbi2, toFunctionSelector as toFunctionSelector2 } from "./vendor-viem.mjs";
-const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s15;
+const { DEFAULT_USEROP_FEE_CEILING, budgetFor: budgetFor2, perChain, spendFile, utcDay } = $s17;
 const { paths, readJson, writeJson } = $s12;
 const { UpError: UpError2 } = $s11;
 const { withLock } = $s14;
 
 // src/core/token-guard.ts
 import { encodeFunctionData, parseAbi, toFunctionSelector } from "./vendor-viem.mjs";
-const { budgetFor } = $s15;
+const { budgetFor } = $s17;
 const { UpError } = $s11;
 var TOKEN_SAFE_SELECTORS = new Set(
   [
@@ -526,7 +526,7 @@ var VERB_APPROVAL_KINDS = {
 // src/core/approval.ts
 const { createRegistry } = $s7;
 const { readConfigFile } = $s10;
-const { loadExplain } = $s24;
+const { loadExplain } = $s27;
 var CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 var CODE_LENGTH = 6;
 var CODE_TTL_MS = 5 * 6e4;
@@ -702,10 +702,15 @@ var KIND_WORDING = {
 };
 var short = (a) => /^0x[0-9a-fA-F]{40}$/.test(a) ? `${a.slice(0, 6)}…${a.slice(-4)}` : a;
 var plainText = (v) => typeof v === "string" && v.trim() ? v.trim().replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff]/g, " ").replace(/["“”„‟«»`´]/g, "'").slice(0, 300) : void 0;
+var plainWhy = (req) => {
+  if (/^sign /.test(req.verb)) return " (a signature always needs your code)";
+  const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter((x) => !!x).map((x) => x.replace(/['‘’()[\]{}]/g, ""));
+  return reasons.length ? ` (${reasons.join("; ")})` : "";
+};
 function describeAction(req) {
   const s = req.summary ?? {};
   const plain = plainText;
-  const what = plain(req.describe) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
+  const what = (req.verb === "sign typed-data" ? "sign structured data" : plain(req.describe)) ?? plain(s.effect) ?? plain(s.action) ?? plain(s.description) ?? (req.calls?.length ? `do ${req.calls.length === 1 ? "one call" : `${req.calls.length} calls`} with ${short(req.calls[0].to)}` : req.target ? `act on ${short(req.target)}` : "do this");
   return `${what}${req.profile ? ` as the profile ${short(req.profile)}` : ""}`;
 }
 async function sayFor(home, req, kind, reply, parts = {}) {
@@ -716,9 +721,7 @@ async function sayFor(home, req, kind, reply, parts = {}) {
   } catch {
     const head = kind === "action" ? "" : `${KIND_WORDING[kind]} `;
     const pw = parts.password ? ` The backup password will be ${parts.password} (write it down now; I will not repeat it with the file).` : "";
-    const reasons = [plainText(req.needsHuman), plainText(req.outside)].filter(Boolean);
-    const why = reasons.length ? ` (${reasons.join("; ")})` : "";
-    return `${head}I'd like to ${describeAction(req)}.${why}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
+    return `${head}I'd like to ${describeAction(req)}.${plainWhy(req)}${pw} ${reply ? `If that's OK, reply \`${reply}\` (it works once, only for this, for 5 minutes).` : "Allow this once?"}`;
   }
 }
 async function issueCode(home, req, opts = {}) {
@@ -744,7 +747,7 @@ async function issueCode(home, req, opts = {}) {
     await writeStore(home, store);
   });
   const reply = isSensitive(kind) ? `${kind} ${showCode(code)}` : showCode(code);
-  const say = await sayFor(home, req, kind, reply, { ...opts.reason ? { reason: opts.reason } : {}, ...opts.explain ? { explain: opts.explain } : {}, ...opts.ctx ? { ctx: opts.ctx } : {}, ...password ? { password, passwordReplaces } : {} });
+  const say = (opts.lead ? `${opts.lead} ` : "") + await sayFor(home, req, kind, reply, { ...opts.reason ? { reason: opts.reason } : {}, ...opts.explain ? { explain: opts.explain } : {}, ...opts.ctx ? { ctx: opts.ctx } : {}, ...password ? { password, passwordReplaces } : {} });
   const offer = { code: showCode(code), kind, reply, expiresAt: new Date(now + CODE_TTL_MS).toISOString(), say, ...req.handling !== void 0 ? { handling: req.handling } : {} };
   if (password) {
     releaseKeys(offer, "say");
@@ -831,15 +834,29 @@ function configureHostApproval(enabled, provider) {
   host = { enabled, provider };
 }
 function hostApprovalState() {
-  return { enabled: host.enabled, ...host.provider ? { provider: host.provider.id } : {} };
+  const available = host.enabled && !!host.provider && host.provider.available?.() !== false;
+  return { enabled: host.enabled, available, ...host.provider ? { provider: host.provider.id } : {} };
 }
+var HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead.";
+var HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
 async function askHost(req, kind, home, parts = {}) {
-  if (kind !== "action" || !host.enabled || !host.provider) return "unavailable";
+  if (kind !== "action" || !hostApprovalState().available) return "unavailable";
   try {
-    const say = home !== void 0 ? await sayFor(home, req, kind, void 0, parts) : `I'd like to ${describeAction(req)}. Allow this once?`;
-    return await host.provider.confirm({ kind: "action", say, digest: digestOf(req, kind), summary: req.summary });
+    let title = `Your AI wants to ${describeAction(req)}`;
+    let say = `I'd like to ${describeAction(req)}. Allow this once?`;
+    if (home !== void 0) {
+      say = await sayFor(home, req, kind, void 0, parts);
+      try {
+        const ctx = parts.ctx ?? { home, registry: createRegistry(home), config: () => readConfigFile(home) };
+        const { ctx: _c, ...rest } = parts;
+        title = await (await loadExplain()).popupTitleFor(ctx, { req, kind, kindSentence: "", ...rest }, process.env.UP_AGENT_NAME);
+      } catch {
+      }
+    }
+    const answer = await host.provider.confirm({ kind: "action", title, say, digest: digestOf(req, kind), summary: req.summary });
+    return answer === "accept" || answer === "decline" || answer === "unavailable" ? answer : "no-answer";
   } catch {
-    return "unavailable";
+    return "no-answer";
   }
 }
 function humanOnly(policy, req, kind) {
@@ -874,7 +891,8 @@ async function decide(ctx, approvalInput, req) {
   const explain = await explanationOf(ctx, req, kind);
   const withExplain = explain ? { explain } : {};
   const plain = human ? req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : void 0 : limitReasonOf(req);
-  const sayParts = { ctx, ...plain ? { reason: plain } : {}, ...withExplain };
+  const typedOnly = isSensitive(kind) && hostApprovalState().available;
+  const sayParts = { ctx, ...plain ? { reason: plain } : {}, ...withExplain, ...typedOnly ? { lead: HOST_TYPED_ONLY } : {} };
   if (flags.dryRun) {
     if (!reason) return { via: "preview", kind, digest, ...withExplain };
     return { via: "preview", kind, digest, ...withExplain, approval: await issueCode(home, req, sayParts) };
@@ -895,15 +913,16 @@ async function decide(ctx, approvalInput, req) {
       details: { confirmation: block, ...withExplain }
     });
   }
-  const host2 = await askHost(req, kind, home, sayParts);
-  if (host2 === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
-  if (host2 === "decline") throw new UpError3("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no; do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined" } });
-  const approval = await issueCode(home, req, sayParts);
+  const box = await askHost(req, kind, home, sayParts);
+  if (box === "accept") return allowed({ via: "host", kind, digest, ...withExplain });
+  if (box === "decline") throw new UpError3("CONSENT_REQUIRED", "the human declined this action in the host's confirmation box", { hint: "treat it as a no: no code was issued and nothing was sent. Do not ask again unless the human brings it up", details: { confirmation: block, reason: "host-declined", say: "OK, I won't do that." } });
+  const approval = await issueCode(home, req, { ...sayParts, ...box === "no-answer" ? { lead: HOST_NO_ANSWER } : {} });
+  const popup = box === "no-answer" ? { popup: { asked: true, answered: false, say: HOST_NO_ANSWER } } : typedOnly ? { popup: { asked: false, reason: "typed-code-only", say: HOST_TYPED_ONLY } } : {};
   const effect = kind === "LIMIT" || kind === "LEVEL" ? "Approving saves exactly the new limits shown and nothing else" : kind === "action" ? "Approving lets this one action through and never changes the limits" : "Approving allows exactly this one change and nothing else";
   const hint = `show the human details.approval.say word for word (it says what, why a code is needed and the main danger; details.explain.sayLong holds the full explanation if they want it), and wait. Re-run the same command with --approval "<the code from their reply>" only when the code appears in their own message; never type, guess or reuse a code. ${effect}`;
   const handling = req.handling !== void 0 ? { handling: req.handling } : {};
-  if (flags.yes && !human) throw new UpError3("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
-  throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling } });
+  if (flags.yes && !human) throw new UpError3("POLICY_DENIED", `outside the delegated policy: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling, ...popup } });
+  throw new UpError3("CONSENT_REQUIRED", `"${req.verb}" needs the human's approval: ${reason}`, { hint, details: { confirmation: block, approval, ...withExplain, ...handling, ...popup } });
 }
 async function explanationOf(ctx, req, kind) {
   if (req.explain) return req.explain;
@@ -920,6 +939,8 @@ export {
   CODE_LENGTH,
   CODE_TTL_MS,
   HOST_CONFIRM_ENV,
+  HOST_NO_ANSWER,
+  HOST_TYPED_ONLY,
   KIND_WORDING,
   MAX_ATTEMPTS_PER_CODE,
   MAX_PENDING,

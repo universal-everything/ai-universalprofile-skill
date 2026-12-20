@@ -1,14 +1,14 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint fc78f5c7dfc6 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s11, $s12, $s13, $s15, $s17, $s18, $s24, $s31, $s32, $s34, $s36, $s44, $s45 } from "./app.mjs";
+// Built from source fingerprint bd029c413f23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s12, $s13, $s17, $s19, $s20, $s27, $s34, $s35, $s37, $s39, $s47, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/x402/run.ts
 import { createHash, randomUUID } from "node:crypto";
-const { loadExplain } = $s24;
+const { loadExplain } = $s27;
 import { join as join2 } from "node:path";
 import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem.mjs";
 
@@ -18,21 +18,21 @@ import { join } from "node:path";
 import { encodeEventTopics, isAddress as isAddress2, parseAbi, toHex } from "./vendor-viem.mjs";
 const { UpError: UpError3 } = $s11;
 const { isJsonObject: isJsonObject2, readJsonStrict, writeJson } = $s12;
-const { assertRpcChainId, read } = $s34;
+const { assertRpcChainId, read } = $s37;
 
 // src/x402/protocol.ts
 import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, maxUint256, zeroAddress } from "./vendor-viem.mjs";
 const { UpError: UpError2 } = $s11;
 const { isJsonObject } = $s12;
-const { safeEcho } = $s17;
+const { safeEcho } = $s19;
 
 // src/x402/http.ts
 import { lookup } from "node:dns";
 import { get } from "node:https";
 import { isIP } from "node:net";
 const { UpError } = $s11;
-const { isBlockedAddress } = $s44;
+const { isBlockedAddress } = $s47;
 function resourceUrl(raw) {
   const invalid = new UpError("BAD_ARGS", "use a public HTTPS URL with a DNS name, no credentials or fragment, on port 443");
   if (!URL.canParse(raw) || raw.length > 4096 || raw.includes("#") || /[\s\\]/.test(raw)) throw invalid;
@@ -456,16 +456,16 @@ async function status(ctx, args) {
 }
 
 // src/x402/run.ts
-const { assertNothingSecretToWrite } = $s18;
+const { assertNothingSecretToWrite } = $s20;
 const { UpError: UpError4 } = $s11;
 const { isJsonObject: isJsonObject3, paths, readJsonStrict: readJsonStrict2, writeJson: writeJson2, writeFileAtomic } = $s12;
 const { toJson } = $s13;
-const { auditEvent } = $s15;
-const { preflightProfileOnChain } = $s31;
-const { hasPermission } = $s32;
-const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s34;
-const { isValidSignature1271 } = $s36;
-const { suspendX402, x402Suspension } = $s45;
+const { auditEvent } = $s17;
+const { preflightProfileOnChain } = $s34;
+const { hasPermission } = $s35;
+const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s37;
+const { isValidSignature1271 } = $s39;
+const { suspendX402, x402Suspension } = $s49;
 var abi2 = parseAbi2([
   "function balanceOf(address) view returns (uint256)"
 ]);
