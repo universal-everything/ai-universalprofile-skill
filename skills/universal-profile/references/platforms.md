@@ -109,7 +109,7 @@ Some apps can show the human a box of their own when a tool asks a question (MCP
 | closes the box, confirms without the tick, or does not answer within 2 minutes; or the app fails to show it | the normal chat code. Its sentence starts: "No answer in the pop-up, so here's a code instead." |
 
 - **What the box shows:** who asks and what for, then the same plain sentence the chat code would carry (what, how much, to whom, on which network, why it is asked, the main danger). Never a code, and it never asks for a password or a key.
-- **What never uses the box:** changes to the limits (`LIMIT`), the level (`LEVEL`), settings such as relayers, connections and the default profile (`CONFIG`), keys (`KEYSTORE`) and backups (`EXPORT`). They always need the typed code, and their sentence then starts: "This one always needs a typed code, even with pop-ups on." A preview (`--dry-run`) never opens the box either.
+- **What never uses the box:** changes to the limits (`LIMIT`), the level (`LEVEL`), settings such as relayers, connections and the default profile (`CONFIG`), keys (`KEYSTORE`) and backups (`EXPORT`). And among single actions: anything that only you may allow whatever the limits say (a typed-data signature, removing the last key that can repair the profile, paying a call from the gas address, renouncing ownership), and anything the skill explains as a danger (full control for a key, an unlimited allowance for a contract, giving the profile away). They always need the typed code, and their sentence then starts: "This one always needs a typed code, even with pop-ups on." A preview (`--dry-run`) never opens the box either.
 - **Inside the limits nothing is asked,** with or without pop-ups. The limits decide first; the box only replaces the code.
 - **While a box is open,** other changes of the same setup wait behind it (they run one at a time); reading (balances, status) goes on. After 2 minutes without an answer the skill stops waiting. If the app itself stops waiting for the tool earlier (many do after about a minute) and cancels the call, the skill withdraws the box and nothing runs; ask again and you get the box or a code.
 - `up autonomy show` and `up doctor` say whether pop-ups are on: on, off, switched on but this app cannot show them, or not used here (the command line has none).
@@ -118,7 +118,7 @@ Some apps can show the human a box of their own when a tool asks a question (MCP
 
 - Switch it on only in an app that shows the box to **you**, and where you have set up nothing that answers it for you.
 - Leave it off in headless or scripted runs.
-- What the box can never do: change limits, settings or keys, or make a backup. And what truly bounds the AI stays the same as without it: what the profile holds and what its key is allowed to do on the network.
+- What the box can never do: change limits, settings or keys, make a backup, or allow one of the dangerous actions listed above. And what truly bounds the AI stays the same as without it: what the profile holds and what its key is allowed to do on the network.
 
 **Which apps can show it** (checked against each app's own documentation on 2026-12-20; none was tested end to end with this version, so treat every row as "documented, not proven"):
 

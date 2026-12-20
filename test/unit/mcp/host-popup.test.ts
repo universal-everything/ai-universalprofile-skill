@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getAddress } from "viem";
+import { encodeFunctionData, getAddress, parseAbi } from "viem";
 import "../../../src/verbs/index.ts";
 import { handleMcpMessage, runningWriteId } from "../../../src/mcp/server.ts";
 import { ELICIT_TIMEOUT_MS, boxMessage, hostProvider, noteClient, openRequests } from "../../../src/mcp/elicit.ts";
-import { HOST_CONFIRM_ENV, HOST_NO_ANSWER, HOST_TYPED_ONLY, askHost, configureHostApproval, hostApprovalState, parseApproval } from "../../../src/core/approval.ts";
+import { HOST_CONFIRM_ENV, HOST_NO_ANSWER, HOST_TYPED_ONLY, askHost, boxMayAsk, configureHostApproval, hostApprovalState, parseApproval } from "../../../src/core/approval.ts";
 import { INITIAL_POLICY } from "../../../src/core/policy.ts";
 import { paths } from "../../../src/core/home.ts";
 import { allVerbs } from "../../../src/core/verbs.ts";
@@ -231,6 +231,35 @@ describe("switch on, a client with the box", () => {
       expect(e.details.approval.say.startsWith(HOST_TYPED_ONLY), kind).toBe(true);
     }
     expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("only ordinary actions: what only the human may allow whatever the limits say, and what is explained as a danger, keep the typed code", async () => {
+    const confirm = vi.fn(async () => "accept" as const);
+    configureHostApproval(true, { id: "host-elicitation", available: () => true, confirm });
+    const send: ConsentRequest = { verb: "exec send", risk: "write", chainId: 42, profile: PROFILE, signer: KEY, summary: {}, calls: [{ to: TO, value: 5n * LYX, data: "0x", operation: 0 }] };
+    const approve = encodeFunctionData({ abi: parseAbi(["function approve(address spender, uint256 amount)"]), functionName: "approve", args: [TO, 2n ** 256n - 1n] });
+    const cases: [string, ConsentRequest][] = [
+      ["a typed-data signature", { verb: "sign typed-data", risk: "write", chainId: 42, profile: PROFILE, signer: KEY, summary: {}, needsHuman: "this structured data can authorise actions off-chain: every EIP-712 signature needs the human's code" }],
+      ["removing the last controller", { ...send, verb: "controller remove", risk: "admin", needsHuman: "this removes the LAST controller that can change permissions or ownership: nobody could change controllers again" }],
+      ["paying from the gas address", { ...send, needsHuman: "--fund-from-controller pays the call value from the agent's gas money instead of the profile's balance" }],
+      ["an unlimited allowance (a danger)", { ...send, verb: "token approve", calls: [{ to: TO, value: 0n, data: approve, operation: 0 }] }],
+      ["an explanation that is a danger", { ...send, explain: { severity: "danger", what: "give my profile away", dangers: [], confirmFirst: true } as any }],
+    ];
+    for (const [name, req] of cases) {
+      const e = await decideFor(home, { yes: true }, req).catch((x) => x);
+      expect(e?.details?.approval, name).toMatchObject({ kind: "action" });
+      expect(e.details.approval.say.startsWith(HOST_TYPED_ONLY), `${name}: ${e.details.approval.say}`).toBe(true);
+      expect(e.details.popup, name).toEqual({ asked: false, reason: "typed-code-only", say: HOST_TYPED_ONLY });
+    }
+    expect(confirm).not.toHaveBeenCalled();
+    // an ordinary send above the limits is asked
+    await expect(decideFor(home, { yes: true }, send)).resolves.toMatchObject({ via: "host" });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(boxMayAsk(send, "action", { severity: "caution" })).toBe(true);
+    expect(boxMayAsk(send, "action", undefined)).toBe(true);
+    expect(boxMayAsk(send, "action", { severity: "danger" })).toBe(false);
+    expect(boxMayAsk({ ...send, needsHuman: "x" }, "action", { severity: "routine" })).toBe(false);
+    for (const kind of ["LIMIT", "LEVEL", "CONFIG", "KEYSTORE", "EXPORT"] as const) expect(boxMayAsk(send, kind, { severity: "routine" })).toBe(false);
   });
 
   it("inside the limits nothing is asked: the policy decides first", async () => {

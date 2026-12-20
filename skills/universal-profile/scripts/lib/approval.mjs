@@ -1,6 +1,6 @@
 // Universal Profile skill — approval codes (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint bd029c413f23 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 1bfe4ad3ee96 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s6, $s7, $s10, $s11, $s12, $s13, $s14, $s17, $s20, $s27, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -839,8 +839,12 @@ function hostApprovalState() {
 }
 var HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead.";
 var HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
+function boxMayAsk(req, kind, explain) {
+  return kind === "action" && !req.needsHuman && explain?.severity !== "danger";
+}
 async function askHost(req, kind, home, parts = {}) {
-  if (kind !== "action" || !hostApprovalState().available) return "unavailable";
+  if (!boxMayAsk(req, kind, parts.explain) || !hostApprovalState().available) return "unavailable";
+  if (home !== void 0 && !await loadExplain().then(() => true).catch(() => false)) return "unavailable";
   try {
     let title = `Your AI wants to ${describeAction(req)}`;
     let say = `I'd like to ${describeAction(req)}. Allow this once?`;
@@ -891,7 +895,7 @@ async function decide(ctx, approvalInput, req) {
   const explain = await explanationOf(ctx, req, kind);
   const withExplain = explain ? { explain } : {};
   const plain = human ? req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : void 0 : limitReasonOf(req);
-  const typedOnly = isSensitive(kind) && hostApprovalState().available;
+  const typedOnly = !boxMayAsk(req, kind, explain) && hostApprovalState().available;
   const sayParts = { ctx, ...plain ? { reason: plain } : {}, ...withExplain, ...typedOnly ? { lead: HOST_TYPED_ONLY } : {} };
   if (flags.dryRun) {
     if (!reason) return { via: "preview", kind, digest, ...withExplain };
@@ -947,6 +951,7 @@ export {
   MAX_WRONG_WINDOW,
   WRONG_WINDOW_MS,
   askHost,
+  boxMayAsk,
   canonical,
   clearPending,
   configureHostApproval,

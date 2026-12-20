@@ -2,8 +2,8 @@
 //
 // Off by default. It exists only when the human set UP_HOST_CONFIRM=1 in the host's own MCP server configuration
 // (read once at server start, server.ts) AND the client declared `capabilities.elicitation` at initialize. Then an
-// action above the limits (kind `action` only, approval.ts askHost) is asked in the host's own box instead of with a
-// chat code. The box is a convenience, not a stronger wall than the code: a host that passes the box to the model,
+// ordinary action above the limits (kind `action`, not one only the human may allow whatever the limits say, not one
+// explained as a danger: approval.ts boxMayAsk) is asked in the host's own box instead of with a chat code. The box is a convenience, not a stronger wall than the code: a host that passes the box to the model,
 // answers it with a hook or offers "always allow" lets the agent approve such actions itself.
 //
 // What the box shows: one line that names who asks and for what, the plain sentence of the action (the same one the

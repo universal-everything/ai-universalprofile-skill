@@ -586,9 +586,22 @@ export function hostApprovalState(): { enabled: boolean; available: boolean; pro
 export const HOST_NO_ANSWER = "No answer in the pop-up, so here's a code instead.";
 export const HOST_TYPED_ONLY = "This one always needs a typed code, even with pop-ups on.";
 
-/** Asks the host box, only for kind `action`, only when the human switched it on and the client can show it. */
+/**
+ * Whether the host box may be asked for this request at all: an ordinary action above the limits. Never a sensitive
+ * kind; never an action its verb marks as the human's own decision whatever the limits say (`needsHuman`: a
+ * typed-data signature, removing the last key that can repair the profile, paying from the gas address, renouncing);
+ * never one whose explanation is a danger (full control for a key, an unlimited allowance, giving the profile away).
+ * Those keep the typed code, so a host that answers boxes without the human cannot approve them.
+ */
+export function boxMayAsk(req: ConsentRequest, kind: ApprovalKind, explain?: Pick<Explanation, "severity">): boolean {
+  return kind === "action" && !req.needsHuman && explain?.severity !== "danger";
+}
+
+/** Asks the host box, only for an ordinary action (boxMayAsk), only when the human switched it on and the client can show it. */
 export async function askHost(req: ConsentRequest, kind: ApprovalKind, home?: string, parts: SayParts = {}): Promise<HostAnswer> {
-  if (kind !== "action" || !hostApprovalState().available) return "unavailable";
+  if (!boxMayAsk(req, kind, parts.explain) || !hostApprovalState().available) return "unavailable";
+  // the box shows the plain sentence of the explain chunk; without that chunk there is no box (the code's fallback sentence instead)
+  if (home !== undefined && !(await loadExplain().then(() => true).catch(() => false))) return "unavailable";
   try {
     // the same plain sentence as the chat code's (what, how much, to whom, why, the danger), without a code: no
     // code exists yet when the box opens (one is issued only after it stayed unanswered)
@@ -668,8 +681,8 @@ export async function decide(ctx: VerbContext, approvalInput: string | undefined
   const withExplain = explain ? { explain } : {};
   // why the limits do not cover it, for the sentence (S3); a change of control without allowAdmin has its own words
   const plain: LimitReason | undefined = human ? (req.risk === "admin" && kind === "action" && !req.needsHuman ? { code: "admin" } : undefined) : limitReasonOf(req);
-  // the host box never asks a sensitive kind: with pop-ups on, its sentence says why a code is asked anyway
-  const typedOnly = isSensitive(kind) && hostApprovalState().available;
+  // the host box asks ordinary actions only (boxMayAsk): with pop-ups on, the sentence of anything else says why a code is asked anyway
+  const typedOnly = !boxMayAsk(req, kind, explain) && hostApprovalState().available;
   const sayParts = { ctx, ...(plain ? { reason: plain } : {}), ...withExplain, ...(typedOnly ? { lead: HOST_TYPED_ONLY } : {}) };
 
   if (flags.dryRun) {
