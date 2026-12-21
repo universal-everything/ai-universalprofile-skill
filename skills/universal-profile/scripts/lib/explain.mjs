@@ -1,6 +1,6 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 8b2715a7a894 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+// Built from source fingerprint 8e16506a8132 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
 import { $s7, $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
@@ -1627,6 +1627,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
             change: { kind: "approval", token, standard: facts?.standard ?? "ERC721", owner: L3.profile ?? token, spender: getAddress4(a[0]), unlimited: true, revoked: false, all: true, text: `${who(a[0], L3)} may move every item of ${tk} out of my profile` }
           };
         case "withdrawTo": {
+          if (!eq2(c.to, LSP.ENTRYPOINT_V06)) return void 0;
           const amount = nativeAmount(a[1], L3);
           const away = !eq2(a[0], L3.profile);
           return {
@@ -1641,6 +1642,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
           };
         }
         case "depositTo": {
+          if (!eq2(c.to, LSP.ENTRYPOINT_V06)) return void 0;
           const amount = nativeAmount(c.value, L3);
           const away = !eq2(a[0], L3.profile);
           return {
@@ -1652,8 +1654,9 @@ function readCall(c, input, depth, out, holder = "my profile") {
             reversible: away ? "no" : "yes",
             reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.",
             ...away ? { reason: "it pays into another account's gas deposit" } : {},
-            // "the gas deposit of X" says where the money goes only on the EntryPoint the skill uses
-            ...eq2(c.to, LSP.ENTRYPOINT_V06) ? { sends: { to: c.to, amount: c.value } } : {}
+            // "the gas deposit of X" names the profile's money only when the profile pays: paid by my key, it covers
+            // no coins a preview shows leaving the profile
+            ...fromKey ? {} : { sends: { to: c.to, amount: c.value } }
           };
         }
         case "follow":
