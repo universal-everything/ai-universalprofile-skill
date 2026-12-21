@@ -1,7 +1,7 @@
 // Universal Profile skill — explain before you act: simulation, consequences, plain sentences, the activity summary (loaded on demand by app.mjs)
 // Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint e96843693c38 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
+// Built from source fingerprint 8b2715a7a894 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s7, $s8, $s10, $s11, $s12, $s13, $s18, $s20, $s25, $s28, $s29, $s32, $s33, $s36, $s37, $s38, $s46 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
@@ -751,6 +751,7 @@ import { decodeFunctionData, getAddress as getAddress4, parseAbi as parseAbi2, t
 const { DATA_KEYS: DATA_KEYS3 } = $s32;
 const { classifyDataKey: classifyDataKey3 } = $s38;
 const { UP_ABI } = $s28;
+const { LSP } = $s7;
 
 // src/explain/risk.ts
 import { getAddress as getAddress3, toFunctionSelector } from "./vendor-viem.mjs";
@@ -1340,7 +1341,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
     if (c.operation === 4) push({
       ...unreadable,
       title: `Run the code of ${target} with a DELEGATECALL`,
-      line: t(`run the code of ${target} with a DELEGATECALL`, `ran the code of ${target} with a DELEGATECALL`),
+      line: t(`run the code of ${target} with a DELEGATECALL${valueNote}`, `ran the code of ${target} with a DELEGATECALL`),
       dangers: [{ id: "X14", tone: "danger", text: `This is a DELEGATECALL: it runs someone else's code with full control of ${holder}. That code can take everything in it and change who owns it, and no preview can show all it does.` }],
       reason: `it runs someone else's code with full control of ${holder}`
     });
@@ -1354,7 +1355,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
     return;
   }
   if (c.operation === 1 || c.operation === 2) {
-    push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile" });
+    push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile", ...c.value > 0n ? { sends: { amount: c.value } } : {} });
     return;
   }
   if (c.operation === 3) {
@@ -1379,11 +1380,30 @@ function readCall(c, input, depth, out, holder = "my profile") {
       reversible: "no",
       reversibleNote: NO_UNDO_SEND,
       ...dangers.length ? { reason: "the coins would be destroyed" } : {},
-      change: { kind: "native", from: (fromKey ? L3.signer : L3.profile) ?? c.to, to: c.to, amount: c.value.toString(), text: `send ${amount} from ${source} to ${target}` }
+      change: { kind: "native", from: (fromKey ? L3.signer : L3.profile) ?? c.to, to: c.to, amount: c.value.toString(), text: `send ${amount} from ${source} to ${target}` },
+      sends: { to: c.to, amount: c.value }
     });
     return;
   }
   const onProfile = eq2(c.to, L3.profile);
+  const along = (at) => {
+    const mine = fromKey || holder === "my profile";
+    if (c.value === 0n || onProfile && mine && !fromKey) return;
+    const amount = nativeAmount(c.value, L3);
+    const text = `send ${amount} from ${mine ? source : holder} to ${target} along with the call`;
+    const burned = eq2(c.to, ZERO2);
+    out.acts.splice(at, 0, {
+      kind: "known-call",
+      title: `Send ${amount} to ${target}`,
+      line: t(text, text.replace("send", "sent")),
+      severity: burned ? "danger" : "notable",
+      dangers: burned ? [{ id: "X8", tone: "danger", text: `The recipient is the zero address: ${amount} would be destroyed, not sent to anyone.` }] : [],
+      reversible: "no",
+      reversibleNote: NO_UNDO_SEND,
+      reason: `it sends ${amount} to ${target} along with a call`,
+      ...mine ? { change: { kind: "native", from: (fromKey ? L3.signer : L3.profile) ?? c.to, to: c.to, amount: c.value.toString(), text }, sends: { to: c.to, amount: c.value } } : {}
+    });
+  };
   if (!onProfile && L3.profile && depth < 3 && s2 === KM_EXECUTE_SELECTOR) {
     const owner = input.facts?.keyManagers?.some((k) => eq2(k, c.to)) === true;
     const pending = eq2(input.facts?.pendingKeyManager, c.to);
@@ -1405,7 +1425,8 @@ function readCall(c, input, depth, out, holder = "my profile") {
           dangers: [],
           reversible: "no",
           reversibleNote: NO_UNDO_SEND,
-          reason: "it sends money along with a call through the Key Manager"
+          reason: "it sends money along with a call through the Key Manager",
+          sends: { to: c.to, amount: c.value }
         });
       }
       return;
@@ -1421,6 +1442,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
     if (up.functionName === "setData" || up.functionName === "setDataBatch") {
       const keys = up.functionName === "setData" ? [a[0]] : a[0];
       const values = up.functionName === "setData" ? [a[1]] : a[1];
+      const before = out.acts.length;
       keys.forEach((key, i) => {
         const value = values[i] ?? "0x";
         const routing = classifyDataKey3(key);
@@ -1445,10 +1467,12 @@ function readCall(c, input, depth, out, holder = "my profile") {
           change: { kind: "data", contract: c.to, key, value, ...info.schemaName ? { keyName: info.schemaName } : {}, label: info.label, class: routing.class, text: `change ${info.label}${where}` }
         });
       });
+      along(before);
       return;
     }
     if (up.functionName === "transferOwnership" || up.functionName === "acceptOwnership" || up.functionName === "renounceOwnership") {
       out.modules.push({ kind: "ownership", fn: up.functionName, contract: c.to, onProfile, ...up.functionName === "transferOwnership" ? { newOwner: getAddress4(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}, ...up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {} });
+      along(out.acts.length);
       return;
     }
     if (up.functionName === "batchCalls" && depth < 3 && c.value === 0n) {
@@ -1466,6 +1490,7 @@ function readCall(c, input, depth, out, holder = "my profile") {
           act.reason = `it acts through another account, ${target}`;
         }
       }
+      along(before);
       return;
     }
     if (up.functionName === "execute" || up.functionName === "executeBatch" || up.functionName === "batchCalls") {
@@ -1626,7 +1651,9 @@ function readCall(c, input, depth, out, holder = "my profile") {
             dangers: away ? [{ id: "X11", tone: "caution", text: `The money goes into the gas deposit of another account, ${who(a[0], L3)}, not my profile's. Only that account can take it out again.` }] : [],
             reversible: away ? "no" : "yes",
             reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.",
-            ...away ? { reason: "it pays into another account's gas deposit" } : {}
+            ...away ? { reason: "it pays into another account's gas deposit" } : {},
+            // "the gas deposit of X" says where the money goes only on the EntryPoint the skill uses
+            ...eq2(c.to, LSP.ENTRYPOINT_V06) ? { sends: { to: c.to, amount: c.value } } : {}
           };
         }
         case "follow":
@@ -1638,13 +1665,17 @@ function readCall(c, input, depth, out, holder = "my profile") {
           return { kind: "social", title: `${cap(verb)} ${plural(a[0].length, "profile")}`, line: t(`${verb} ${plural(a[0].length, "profile")}`, `${verb}ed ${plural(a[0].length, "profile")}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: "Follows can be changed any time." };
         }
         case "deployERC1167Proxies":
+          if (input.verb !== "account deploy" && !eq2(c.to, LSP.LSP23_FACTORY) && !eq2(c.to, LSP.LSP23_FACTORY_V2)) return void 0;
           return { kind: "create-profile", title: "Create my profile", line: t("create my Universal Profile and its Key Manager", "created my Universal Profile and its Key Manager"), severity: "routine", dangers: [], reversible: "no", reversibleNote: "A profile that exists stays; it costs nothing to leave it unused." };
         default:
           return void 0;
       }
     })();
     if (act) {
-      if (c.value > 0n && d.functionName !== "depositTo") act.line = t(`${act.line.will}${valueNote}`, `${act.line.did} and sent ${nativeAmount(c.value, L3)} with it`);
+      if (c.value > 0n && d.functionName !== "depositTo") {
+        act.line = t(`${act.line.will} and send ${nativeAmount(c.value, L3)} to ${target} with it`, `${act.line.did} and sent ${nativeAmount(c.value, L3)} to ${target} with it`);
+        act.sends = { to: c.to, amount: c.value };
+      }
       push(act);
       return;
     }
@@ -1776,15 +1807,19 @@ function explainAction(input) {
     const rights = [];
     const leaving = [];
     let ownershipChange = false;
+    const named = parts.acts.flatMap((a) => a.sends ? [a.sends] : []);
+    const created = allChanges.flatMap((c) => c.kind === "deploy" && eq2(c.by, L3.profile) ? [c.address] : []);
     for (const c of allChanges) {
       if (c.kind === "approval" && !c.revoked && eq2(c.owner, L3.profile) && !announced(c)) rights.push(c);
-      if ((c.kind === "token" || c.kind === "native") && eq2(c.from, L3.profile) && !announced(c) && !parts.acts.some((a) => a.kind === "send" && c.kind === "native" && parts.acts.length === 1)) {
-        const quiet = parts.acts.every((a) => a.kind === "known-call" || a.kind === "unknown-call");
-        if (quiet || c.kind === "token") leaving.push(c);
+      if (c.kind === "token" && eq2(c.from, L3.profile) && !announced(c)) leaving.push(c);
+      if (c.kind === "native" && eq2(c.from, L3.profile)) {
+        const i = named.findIndex((n) => n.amount === BigInt(c.amount) && (n.to ? eq2(n.to, c.to) : created.some((a) => eq2(a, c.to))));
+        if (i < 0) leaving.push(c);
+        else named.splice(i, 1);
       }
       if (c.kind === "ownership" && eq2(c.contract, L3.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    if (rights.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || c.kind === "data" && classifyDataKey3(c.key).admin)) ordinary = false;
+    if (rights.length || leaving.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || c.kind === "data" && classifyDataKey3(c.key).admin)) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");
