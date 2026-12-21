@@ -12,7 +12,7 @@ import type { Explanation, Lookup, RawLog } from "../../../src/explain/types.ts"
 import type { Snapshot } from "../../../src/explain/risk.ts";
 import { ALL_PERMISSIONS, DATA_KEYS, PERMISSIONS as P, extensionKey, permissionsKey } from "../../../src/lsp/constants.ts";
 import { toBytes32 } from "../../../src/lsp/permissions.ts";
-import { UP_ABI } from "../../../src/lsp/abis.ts";
+import { LSP23_ABI, UP_ABI } from "../../../src/lsp/abis.ts";
 import { LSP } from "../../../src/chain/registry.ts";
 
 const PROFILE = "0x7F88f355fbDAF681C7B8341DFFD02375ab5A0ed2" as Address;
@@ -482,5 +482,51 @@ describe("money sent along with a call is named, with its amount and who gets it
       const two = explain([call(MARIE, "0x", 5n * LYX), call(DEX, "0x", LYX)], { simulation: sim([moved(PROFILE, MARIE, 5n * LYX), moved(PROFILE, DEX, LYX)]) });
       expect(two).toMatchObject({ severity: "routine", ordinary: true, dangers: [] });
     });
+  });
+});
+
+// Review D2 re-check 2, finding 2: "create my profile" is said only of the call the skill itself makes: the verb
+// `account deploy`, or a call to one of the two LSP23 factories it uses. Any other contract with a function of that
+// name is a contract call like any other: it names its target and the money sent with it.
+describe("create-profile: only the skill's own factories, or account deploy", () => {
+  const init = "0x" as Hex;
+  const deploy = encodeFunctionData({
+    abi: LSP23_ABI, functionName: "deployERC1167Proxies",
+    args: [{ salt: uint(1n) as Hex, fundingAmount: 0n, implementationContract: CODE, initializationCalldata: init }, { fundingAmount: 0n, implementationContract: CODE, initializationCalldata: init, addPrimaryContractAddress: true, extraInitializationParams: init }, NOBODY, init],
+  });
+  const fromKey = (to: Address, value = 0n): PlannedCall => ({ to, value, data: deploy });
+  const named = { functionName: (s: string) => (s === deploy.slice(0, 10) ? "deployERC1167Proxies((bytes32,uint256,address,bytes),(uint256,address,bytes,bool,bytes),address,bytes)" : undefined) };
+  const created = "I'll create my Universal Profile and its Key Manager on LUKSO. Off it goes!";
+
+  it.each([["factory V1", LSP.LSP23_FACTORY], ["factory V2", LSP.LSP23_FACTORY_V2]])("a call to the LSP23 %s creates my profile (ordinary), under any verb", (_n, factory) => {
+    for (const verb of ["account deploy", "exec send"]) for (const simulation of [sim(), undefined, { report: { method: "none" as const, exact: false, caveats: [] }, logs: [] }]) {
+      expect(explain([fromKey(factory)], { verb, simulation, ...named })).toMatchObject({ severity: "routine", ordinary: true, sayShort: created, headline: "Create my profile" });
+    }
+    // money sent with it names the factory as the one that gets it
+    expect(explain([fromKey(factory, 5n * LYX)], named).what).toMatch(/^create my Universal Profile and its Key Manager and send 5 LYX to 0x23.+ with it$/);
+  });
+
+  it("account deploy keeps its sentence for the factory its saved record names", () => {
+    expect(explain([fromKey(DEX)], { verb: "account deploy", ...named })).toMatchObject({ severity: "routine", ordinary: true, sayShort: created });
+  });
+
+  it("the same function on any other contract is a call that names its target and its money, never \"create my profile\"", () => {
+    for (const value of [0n, 5n * LYX]) for (const c of [fromKey(DEX, value), call(DEX, deploy, value)]) {
+      const money = value ? " and send 5 LYX with it" : "";
+      // with a preview: a call with a name
+      const e = explain([c], named);
+      expect(e.what).toBe(`call "deployERC1167Proxies" on 0x1000…0033${money}`);
+      expect(e.severity).toBe("notable");
+      expect(e.sayLong).not.toMatch(/create my Universal Profile/);
+      // without one it is not taken on its name
+      const blind = explain([c], { ...named, simulation: { report: { method: "none", exact: false, caveats: [] }, logs: [] } });
+      expect(blind.what).toBe(`call "deployERC1167Proxies" on 0x1000…0033${money}`);
+      expect(blind.severity).toBe("caution");
+      expect(blind.dangers.map((d) => d.id)).toEqual(["X6"]);
+      // and where the function has no name in the registry, it is a function nobody can read
+      const unread = explain([c]);
+      expect(unread.what).toBe(`call a function I can't read on 0x1000…0033${money}`);
+      expect(unread.ordinary).toBeUndefined();
+    }
   });
 });

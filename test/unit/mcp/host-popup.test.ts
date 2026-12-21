@@ -16,7 +16,8 @@ import { INITIAL_POLICY, spendFile, utcDay } from "../../../src/core/policy.ts";
 import { paths } from "../../../src/core/home.ts";
 import { allVerbs, defineVerb } from "../../../src/core/verbs.ts";
 import { permissionsKey } from "../../../src/lsp/constants.ts";
-import { UP_ABI } from "../../../src/lsp/abis.ts";
+import { LSP23_ABI, UP_ABI } from "../../../src/lsp/abis.ts";
+import { LSP } from "../../../src/chain/registry.ts";
 import { explainAction } from "../../../src/explain/explain.ts";
 import type { Lookup, RawLog } from "../../../src/explain/types.ts";
 import { POPUP_ON } from "../../../src/verbs/autonomy-run.ts";
@@ -544,6 +545,23 @@ describe("switch on, a client with the box", () => {
         expect(boxMayAsk({ ...base, calls }, "action", e.details.explain), name).toBe(false);
       }
       expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("\"create my profile\" is said only of the skill's own factory call: the same function on another contract names its target and its money (review D2 re-check 2, 2)", async () => {
+      const deploy = encodeFunctionData({
+        abi: LSP23_ABI, functionName: "deployERC1167Proxies",
+        args: [{ salt: `0x${"11".repeat(32)}`, fundingAmount: 0n, implementationContract: TO, initializationCalldata: "0x" }, { fundingAmount: 0n, implementationContract: TO, initializationCalldata: "0x", addPrimaryContractAddress: true, extraInitializationParams: "0x" }, "0x0000000000000000000000000000000000000000", "0x"],
+      });
+      const other = await typedOnly("another contract", { ...base, verb: "exec send", calls: [{ to: TO, value: 5n * LYX, data: deploy, operation: 0 }] });
+      expect(other.details.approval.say).toContain("I'd like to call \"deployERC1167Proxies\" on 0x1000…0022 and send 5 LYX with it on LUKSO.");
+      expect(other.details.approval.say).not.toMatch(/create my Universal Profile/);
+      expect(other.details.explain.severity).toBe("caution");
+      expect(confirm).not.toHaveBeenCalled();
+      // the skill's own call (account deploy, from the agent's key to the LSP23 factory) is still the ordinary action it was
+      writeFileSync(paths.policy(home), JSON.stringify({ ...INITIAL_POLICY, maxTxPerDay: 0 }, null, 2) + "\n");
+      const own = await decideFor(home, { yes: true }, { verb: "account deploy", risk: "write", chainId: 42, profile: PROFILE, signer: KEY, summary: {}, value: 0n, target: LSP.LSP23_FACTORY_V2, calls: [{ to: LSP.LSP23_FACTORY_V2, value: 0n, data: deploy }] });
+      expect(own).toMatchObject({ via: "host", explain: { severity: "routine", ordinary: true, what: "create my Universal Profile and its Key Manager" } });
+      expect(confirm).toHaveBeenCalledOnce();
     });
 
     it("no explanation, no box: an action nothing could explain keeps the typed code (fail closed)", async () => {

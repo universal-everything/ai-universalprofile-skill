@@ -443,6 +443,9 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           return { kind: "social", title: `${cap(verb)} ${plural((a[0] as unknown[]).length, "profile")}`, line: t(`${verb} ${plural((a[0] as unknown[]).length, "profile")}`, `${verb}ed ${plural((a[0] as unknown[]).length, "profile")}`), severity: "routine", dangers: [], reversible: "yes", reversibleNote: "Follows can be changed any time." };
         }
         case "deployERC1167Proxies":
+          // "create my profile" only for the call the skill itself makes: account deploy, or one of the two LSP23
+          // factories it uses. Anyone can deploy a contract with a function of this name: that is a call like any other.
+          if (input.verb !== "account deploy" && !eq(c.to, LSP.LSP23_FACTORY) && !eq(c.to, LSP.LSP23_FACTORY_V2)) return undefined;
           return { kind: "create-profile", title: "Create my profile", line: t("create my Universal Profile and its Key Manager", "created my Universal Profile and its Key Manager"), severity: "routine", dangers: [], reversible: "no", reversibleNote: "A profile that exists stays; it costs nothing to leave it unused." };
         default:
           return undefined;
