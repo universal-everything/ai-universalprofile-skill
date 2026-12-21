@@ -13,6 +13,7 @@ import { decodeFunctionData, getAddress, parseAbi, toFunctionSelector, type Addr
 import { DATA_KEYS } from "../lsp/constants.ts";
 import { classifyDataKey } from "../lsp/schemas.ts";
 import { UP_ABI } from "../lsp/abis.ts";
+import { LSP } from "../chain/registry.ts";
 import { stateChangesFromLogs } from "./changes.ts";
 import { cap, joinAnd, nativeAmount, plural, shortAddress, stripUnsafe, tokenAmount, tokenName, who, UNLIMITED } from "./format.ts";
 import { describeDataKey } from "./keys.ts";
@@ -112,6 +113,11 @@ interface Act {
   reason?: string;
   /** The planned change, when no simulation tells it. */
   change?: StateChange;
+  /**
+   * The coins this act names in its sentence: the amount and the account that gets them (a preview's outflow is
+   * matched against it). Without `to`: the new contract this act creates.
+   */
+  sends?: { to?: string; amount: bigint };
   kind: "send" | "approval" | "revoke" | "social" | "data" | "admin" | "ownership" | "deploy" | "create-profile" | "known-call" | "unknown-call" | "read";
 }
 
@@ -155,7 +161,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
   if (c.operation !== undefined && (![0, 1, 2, 3].includes(c.operation) || (c.operation === 3 && c.value > 0n))) {
     const unreadable = { kind: "unknown-call", severity: "danger", reversible: "no", reversibleNote: "Nobody can take back what this does with the account." } as const;
     if (c.operation === 4) push({
-      ...unreadable, title: `Run the code of ${target} with a DELEGATECALL`, line: t(`run the code of ${target} with a DELEGATECALL`, `ran the code of ${target} with a DELEGATECALL`),
+      ...unreadable, title: `Run the code of ${target} with a DELEGATECALL`, line: t(`run the code of ${target} with a DELEGATECALL${valueNote}`, `ran the code of ${target} with a DELEGATECALL`),
       dangers: [{ id: "X14", tone: "danger", text: `This is a DELEGATECALL: it runs someone else's code with full control of ${holder}. That code can take everything in it and change who owns it, and no preview can show all it does.` }],
       reason: `it runs someone else's code with full control of ${holder}`,
     });
@@ -167,7 +173,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
     return;
   }
   if (c.operation === 1 || c.operation === 2) {
-    push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile" });
+    push({ kind: "deploy", title: "Create a new contract", line: t(`create a new smart contract from my profile${valueNote}`, `created a new smart contract from my profile`), severity: "notable", dangers: [], reversible: "no", reversibleNote: "A contract that exists can't be removed again.", reason: "it creates a new contract from the profile", ...(c.value > 0n ? { sends: { amount: c.value } } : {}) });
     return;
   }
   if (c.operation === 3) {
@@ -187,12 +193,30 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
       kind: "send", title: `Send ${amount} to ${target}`, line: t(`send ${amount} from ${source} to ${target}`, `sent ${amount} from ${source} to ${target}`),
       severity: dangers.length ? "danger" : "routine", dangers, reversible: "no", reversibleNote: NO_UNDO_SEND, ...(dangers.length ? { reason: "the coins would be destroyed" } : {}),
       change: { kind: "native", from: (fromKey ? L.signer : L.profile) ?? c.to, to: c.to, amount: c.value.toString(), text: `send ${amount} from ${source} to ${target}` },
+      sends: { to: c.to, amount: c.value },
     });
     return;
   }
 
   // the profile's own functions, reached through execute (or as the raw payload): data writes, ownership, nested calls
   const onProfile = eq(c.to, L.profile);
+  // Money sent along with a call that is read by what it carries (a data write, an ownership function, the calls
+  // inside execute or executeBatch) is never dropped: it is named in front (at `at`), with its amount, who pays it
+  // and the account that gets it, and with it the call is never routine. Not when the profile calls itself: then
+  // nothing moves. Inside a call through another account that account pays, so it is not an outflow of the profile.
+  const along = (at: number) => {
+    const mine = fromKey || holder === "my profile";
+    if (c.value === 0n || (onProfile && mine && !fromKey)) return;
+    const amount = nativeAmount(c.value, L);
+    const text = `send ${amount} from ${mine ? source : holder} to ${target} along with the call`;
+    const burned = eq(c.to, ZERO);
+    out.acts.splice(at, 0, {
+      kind: "known-call", title: `Send ${amount} to ${target}`, line: t(text, text.replace("send", "sent")),
+      severity: burned ? "danger" : "notable", dangers: burned ? [{ id: "X8", tone: "danger", text: `The recipient is the zero address: ${amount} would be destroyed, not sent to anyone.` }] : [],
+      reversible: "no", reversibleNote: NO_UNDO_SEND, reason: `it sends ${amount} to ${target} along with a call`,
+      ...(mine ? { change: { kind: "native", from: (fromKey ? L.signer : L.profile) ?? c.to, to: c.to, amount: c.value.toString(), text }, sends: { to: c.to, amount: c.value } } : {}),
+    });
+  };
   // A call through the profile's Key Manager, execute(bytes): what it carries runs on the profile. Only for the
   // contract the PROFILE names as its owner (facts, read from the profile in run.ts): what the called contract says
   // about itself counts for nothing, anyone can deploy one whose target() is this profile. A pending owner can only
@@ -212,7 +236,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
         const amount = nativeAmount(c.value, L);
         out.acts.splice(before, 0, {
           kind: "known-call", title: `Send ${amount} through the Key Manager`, line: t(`send ${amount} from ${source} along with a call through the Key Manager ${target}`, `sent ${amount} from ${source} along with a call through the Key Manager ${target}`),
-          severity: "notable", dangers: [], reversible: "no", reversibleNote: NO_UNDO_SEND, reason: "it sends money along with a call through the Key Manager",
+          severity: "notable", dangers: [], reversible: "no", reversibleNote: NO_UNDO_SEND, reason: "it sends money along with a call through the Key Manager", sends: { to: c.to, amount: c.value },
         });
       }
       return;
@@ -227,6 +251,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
     if (up.functionName === "setData" || up.functionName === "setDataBatch") {
       const keys: Hex[] = up.functionName === "setData" ? [a[0]] : a[0];
       const values: Hex[] = up.functionName === "setData" ? [a[1]] : a[1];
+      const before = out.acts.length;
       keys.forEach((key, i) => {
         const value = values[i] ?? "0x";
         const routing = classifyDataKey(key);
@@ -246,10 +271,12 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           change: { kind: "data", contract: c.to, key, value, ...(info.schemaName ? { keyName: info.schemaName } : {}), label: info.label, class: routing.class, text: `change ${info.label}${where}` },
         });
       });
+      along(before);
       return;
     }
     if (up.functionName === "transferOwnership" || up.functionName === "acceptOwnership" || up.functionName === "renounceOwnership") {
       out.modules.push({ kind: "ownership", fn: up.functionName, contract: c.to, onProfile, ...(up.functionName === "transferOwnership" ? { newOwner: getAddress(a[0]), newOwnerIsKeyManager: input.facts?.newOwnerIsKeyManager } : {}), ...(up.functionName === "renounceOwnership" && onProfile ? { renounceFinal: input.facts?.renounceFinal } : {}) });
+      along(out.acts.length);
       return;
     }
     if (up.functionName === "batchCalls" && depth < 3 && c.value === 0n) {
@@ -269,6 +296,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           act.reason = `it acts through another account, ${target}`;
         }
       }
+      along(before);
       return;
     }
     if (up.functionName === "execute" || up.functionName === "executeBatch" || up.functionName === "batchCalls") {
@@ -402,6 +430,8 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
             kind: "send", title: `Add ${amount} to a gas deposit`, line: t(`add ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`, `added ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`),
             severity: away ? "caution" : "routine", dangers: away ? [{ id: "X11", tone: "caution", text: `The money goes into the gas deposit of another account, ${who(a[0], L)}, not my profile's. Only that account can take it out again.` }] : [],
             reversible: away ? "no" : "yes", reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.", ...(away ? { reason: "it pays into another account's gas deposit" } : {}),
+            // "the gas deposit of X" says where the money goes only on the EntryPoint the skill uses
+            ...(eq(c.to, LSP.ENTRYPOINT_V06) ? { sends: { to: c.to, amount: c.value } } : {}),
           };
         }
         case "follow":
@@ -419,7 +449,11 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
       }
     })();
     if (act) {
-      if (c.value > 0n && d.functionName !== "depositTo") act.line = t(`${act.line.will}${valueNote}`, `${act.line.did} and sent ${nativeAmount(c.value, L)} with it`);
+      if (c.value > 0n && d.functionName !== "depositTo") {
+        // money sent with a call that is read: the amount and who gets it (the contract called)
+        act.line = t(`${act.line.will} and send ${nativeAmount(c.value, L)} to ${target} with it`, `${act.line.did} and sent ${nativeAmount(c.value, L)} to ${target} with it`);
+        act.sends = { to: c.to, amount: c.value };
+      }
       push(act);
       return;
     }
@@ -569,17 +603,23 @@ export function explainAction(input: ActionInput): Explanation {
     const rights: StateChange[] = [];
     const leaving: StateChange[] = [];
     let ownershipChange = false;
+    // Coins leaving the profile are announced only by an act that names them with the same amount and the same
+    // recipient, one move per act: that a call was read as something (a follow, a data write) says nothing about money.
+    const named = parts.acts.flatMap((a) => (a.sends ? [a.sends] : []));
+    const created = allChanges.flatMap((c) => (c.kind === "deploy" && eq(c.by, L.profile) ? [c.address] : []));
     for (const c of allChanges) {
       if (c.kind === "approval" && !c.revoked && eq(c.owner, L.profile) && !announced(c)) rights.push(c);
-      if ((c.kind === "token" || c.kind === "native") && eq(c.from, L.profile) && !announced(c) && !parts.acts.some((a) => a.kind === "send" && c.kind === "native" && parts.acts.length === 1)) {
-        const quiet = parts.acts.every((a) => a.kind === "known-call" || a.kind === "unknown-call");
-        if (quiet || c.kind === "token") leaving.push(c);
+      if (c.kind === "token" && eq(c.from, L.profile) && !announced(c)) leaving.push(c);
+      if (c.kind === "native" && eq(c.from, L.profile)) {
+        const i = named.findIndex((n) => n.amount === BigInt(c.amount) && (n.to ? eq(n.to, c.to) : created.some((a) => eq(a, c.to))));
+        if (i < 0) leaving.push(c);
+        else named.splice(i, 1);
       }
       if (c.kind === "ownership" && eq(c.contract, L.profile) && !parts.modules.some((m) => m.kind === "ownership")) ownershipChange = true;
     }
-    // a right over the profile's assets that only the simulation shows, a new owner of any contract, or a control
-    // key written on any contract (another account the profile controls): not an ordinary action
-    if (rights.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || (c.kind === "data" && classifyDataKey(c.key).admin))) ordinary = false;
+    // a right over the profile's assets or assets leaving it that only the simulation shows, a new owner of any
+    // contract, or a control key written on any contract (another account the profile controls): not an ordinary action
+    if (rights.length || leaving.length || ownershipChange || allChanges.some((c) => c.kind === "ownership" || (c.kind === "data" && classifyDataKey(c.key).admin))) ordinary = false;
     if (rights.length) {
       const unlimited = rights.filter((c) => c.kind === "approval" && c.unlimited);
       severity = worst(severity, unlimited.length ? "danger" : "caution");

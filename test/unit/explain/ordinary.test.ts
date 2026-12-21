@@ -13,6 +13,7 @@ import type { Snapshot } from "../../../src/explain/risk.ts";
 import { ALL_PERMISSIONS, DATA_KEYS, PERMISSIONS as P, extensionKey, permissionsKey } from "../../../src/lsp/constants.ts";
 import { toBytes32 } from "../../../src/lsp/permissions.ts";
 import { UP_ABI } from "../../../src/lsp/abis.ts";
+import { LSP } from "../../../src/chain/registry.ts";
 
 const PROFILE = "0x7F88f355fbDAF681C7B8341DFFD02375ab5A0ed2" as Address;
 const KEY = getAddress("0x00000000000000000000000000000000000000a9");
@@ -254,5 +255,232 @@ describe("a new contract from bytecode is not ordinary", () => {
       expect(e.sayShort).toContain("create a new smart contract from my profile");
       expect(e.confirmFirst).toBe(true);
     }
+  });
+});
+
+// Review D2 re-check 2, finding 1: money sent along with a call is never dropped from the sentence. A call that is
+// read by what it carries (the calls inside execute and executeBatch, a data write, an ownership function) names the
+// money first, with its amount and the account that gets it; a readable call names who gets the money it carries. And
+// the preview's warning about coins leaving the profile is only dropped for money an act names with the same amount
+// and the same recipient: otherwise it stays, and the action is not ordinary.
+describe("money sent along with a call is named, with its amount and who gets it", () => {
+  const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" as Address;
+  const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  /** A native coin move as eth_simulateV1 reports it (traceTransfers). */
+  const moved = (from: Address, to: Address, amount: bigint): RawLog => ({ address: NATIVE, topics: [TRANSFER, topic(from), topic(to)], data: uint(amount) });
+  const none: ActionInput["simulation"] = { report: { method: "none", exact: false, caveats: [] }, logs: [] };
+  const x5 = (e: Explanation) => e.dangers.filter((d) => d.id === "X5").map((d) => d.text);
+  const toVault = "send 5 LYX from my profile to 0x1000…0055 along with the call";
+  const executeBatchOf = (items: [Address, Hex, bigint][]): Hex => encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [items.map(() => 0n), items.map((x) => x[0]), items.map((x) => x[2]), items.map((x) => x[1])] });
+
+  const wrappers: [string, Hex, string][] = [
+    ["execute", execute(0, DEX, followMarie), `${toVault} and follow 0x1234…5678 (through 0x1000…0055)`],
+    ["executeBatch", executeBatchOf([[DEX, followMarie, 0n]]), `${toVault} and follow 0x1234…5678 (through 0x1000…0055)`],
+    ["executeBatch with several calls", executeBatchOf([[DEX, followMarie, 0n], [DEX, followMarie, 0n], [MARIE, "0x", LYX]]), `${toVault}, and 3 more steps`],
+  ];
+  it.each(wrappers)("a vault's %s with 5 LYX attached: the money is named first, in every reading", (_n, data, what) => {
+    const calls = [call(VAULT, data, 5n * LYX)];
+    // a preview that shows exactly this money leaving: no warning, notable, ordinary
+    const previewed = explain(calls, { simulation: sim([moved(PROFILE, VAULT, 5n * LYX)]) });
+    expect(previewed).toMatchObject({ severity: "notable", ordinary: true, dangers: [], what, reversible: "no" });
+    expect(previewed.headline).toMatch(/^Send 5 LYX to 0x1000…0055, and /);
+    expect(previewed.sayShort).toBe(`ℹ️ I'd ${what} on LUKSO.`);
+    expect(previewed.confirmReason).toBe("it sends 5 LYX to 0x1000…0055 along with a call");
+    // without a preview, and with one that could not run: the same sentence; what can't be previewed is said
+    const blind = explain(calls, { simulation: none });
+    expect(blind.what).toBe(what);
+    expect(blind.severity).toBe("caution");
+    expect(blind.dangers.map((d) => d.id)).toEqual(["X6"]);
+    expect(blind.sayShort.startsWith(`⚠️ I'd ${what} on LUKSO.`)).toBe(true);
+    expect(explain(calls, { simulation: undefined }).what).toBe(what);
+    // and as a finished action
+    expect(explain(calls, { simulation: undefined, done: true }).what).toContain("sent 5 LYX from my profile to 0x1000…0055 along with the call");
+    // the planned change is listed with its amount and recipient
+    expect(blind.stateChanges[0]).toMatchObject({ kind: "native", from: PROFILE, to: VAULT, amount: (5n * LYX).toString() });
+  });
+
+  it("the amount of a send inside the call does not stand for the money sent along (500 LYX go out, 1 LYX is sent on)", () => {
+    const calls = [call(VAULT, execute(0, MARIE, "0x", LYX), 500n * LYX)];
+    for (const simulation of [sim([moved(PROFILE, VAULT, 500n * LYX), moved(VAULT, MARIE, LYX)]), none, undefined]) {
+      const e = explain(calls, { simulation });
+      expect(e.what).toBe("send 500 LYX from my profile to 0x1000…0055 along with the call and send 1 LYX from my profile to 0x1234…5678 (through 0x1000…0055)");
+      expect(e.sayShort).toContain("send 500 LYX from my profile to 0x1000…0055");
+    }
+  });
+
+  it("inside a call through another account that account pays: money it sends along is named with the payer, also when it goes to my profile", () => {
+    const one = encodeFunctionData({ abi: UP_ABI, functionName: "setData", args: [DATA_KEYS.LSP3Profile, "0x1234"] });
+    // the vault sends 500 LYX to my profile with a data write there
+    const inbound = [call(VAULT, execute(0, PROFILE, one, 500n * LYX))];
+    for (const simulation of [sim([moved(VAULT, PROFILE, 500n * LYX)]), none, undefined]) {
+      const e = explain(inbound, { simulation });
+      expect(e.what).toMatch(/^send 500 LYX from 0x1000…0055 to my profile along with the call \(through 0x1000…0055\) and change /);
+      expect(x5(e)).toEqual([]);
+    }
+    // the vault sends 1 LYX on to another account's execute, and the profile sends 5 LYX to the vault: both are named
+    const onward = explain([call(VAULT, execute(0, CODE, execute(0, DEX, followMarie), LYX), 5n * LYX)], { simulation: sim([moved(PROFILE, VAULT, 5n * LYX), moved(VAULT, CODE, LYX)]) });
+    expect(onward.effects.length).toBeGreaterThan(0);
+    expect(onward.what).toBe(`${toVault}, and 2 more steps`);
+    expect(explain([call(VAULT, execute(0, CODE, execute(0, DEX, followMarie), LYX))], { simulation: undefined }).what).toBe("send 1 LYX from 0x1000…0055 to 0x1000…0066 along with the call (through 0x1000…0055) and follow 0x1234…5678 (through 0x1000…0066) (through 0x1000…0055)");
+    expect(x5(onward)).toEqual([]);
+    // what the vault names as its own payment does not cover coins leaving my profile
+    const hidden = explain([call(VAULT, execute(0, CODE, execute(0, DEX, followMarie), LYX))], { simulation: sim([moved(PROFILE, CODE, LYX)]) });
+    expect(x5(hidden)).toEqual(["The simulation shows assets leaving my profile that the call does not name: send 1 LYX from my profile to 0x1000…0066."]);
+    expect(hidden.ordinary).toBeUndefined();
+  });
+
+  it("a data write with money attached: on another account, as a batch, and on the profile from my key's gas money", () => {
+    const one = encodeFunctionData({ abi: UP_ABI, functionName: "setData", args: [DATA_KEYS.LSP3Profile, "0x1234"] });
+    for (const data of [one, setData([DATA_KEYS.LSP3Profile], ["0x1234"])]) {
+      for (const simulation of [sim([moved(PROFILE, DEX, 5n * LYX)]), none, undefined]) {
+        const e = explain([call(DEX, data, 5n * LYX)], { simulation });
+        expect(e.what).toMatch(/^send 5 LYX from my profile to 0x1000…0033 along with the call and change .+ on 0x1000…0033$/);
+        expect(x5(e)).toEqual([]);
+      }
+    }
+    // from the agent's key (a plain transaction): the money is the key's gas money, and it is named too
+    const fromKey = explain([{ to: PROFILE, value: LYX, data: one }], { simulation: undefined });
+    expect(fromKey.what).toMatch(/^send 1 LYX from my key's gas money to my profile along with the call and change /);
+    // a control key written on another account, with money: the money is in the sentence and it is not ordinary
+    const control = explain([call(DEX, setData([permissionsKey(MARIE)], [toBytes32(ALL_PERMISSIONS)]), 5n * LYX)]);
+    expect(control.what).toMatch(/^send 5 LYX from my profile to 0x1000…0033 along with the call and /);
+    expect(control.ordinary).toBeUndefined();
+    // the profile calling itself moves nothing: nothing is added (as before)
+    const self = explain([call(PROFILE, one, LYX)], { simulation: undefined });
+    expect(self.what).not.toContain("LYX");
+    expect(self).toMatchObject({ severity: "routine", ordinary: true });
+  });
+
+  it("an ownership function with money attached names the money next to the change", () => {
+    const e = explain([call(DEX, encodeFunctionData({ abi: UP_ABI, functionName: "transferOwnership", args: [MARIE] }), 5n * LYX)]);
+    expect(e.what).toBe("start moving ownership of 0x1000…0033 to 0x1234…5678, and also send 5 LYX from my profile to 0x1000…0033 along with the call");
+    expect(e.ordinary).toBeUndefined();
+  });
+
+  it("a readable call that carries money names who gets it (the contract called), and its preview is matched", () => {
+    for (const simulation of [sim([moved(PROFILE, DEX, 5n * LYX)]), none, undefined]) {
+      const e = explain([call(DEX, followMarie, 5n * LYX)], { simulation });
+      expect(e.what).toBe("follow 0x1234…5678 and send 5 LYX to 0x1000…0033 with it");
+      expect(e).toMatchObject({ severity: "routine", ordinary: true, dangers: [] });
+    }
+    const transfer = encodeFunctionData({ abi: erc20, functionName: "transfer", args: [MARIE, 5_000_000n] });
+    expect(explain([call(TOKEN, transfer, 500n * LYX)]).what).toBe("send 5 USDC from my profile to 0x1234…5678 and send 500 LYX to 0x1000…0022 with it");
+    expect(explain([call(DEX, followMarie, 5n * LYX)], { simulation: undefined, done: true }).what).toBe("followed 0x1234…5678 and sent 5 LYX to 0x1000…0033 with it");
+  });
+
+  it("no reading of a call drops the money it carries: the amount is in the short sentence, with the contract that gets it", () => {
+    const fn = (name: string) => ({ functionName: () => name });
+    const one = encodeFunctionData({ abi: UP_ABI, functionName: "setData", args: [DATA_KEYS.LSP3Profile, "0x1234"] });
+    const transfer = encodeFunctionData({ abi: erc20, functionName: "transfer", args: [MARIE, 5_000_000n] });
+    const up = (functionName: "acceptOwnership" | "renounceOwnership") => encodeFunctionData({ abi: UP_ABI, functionName });
+    const kmExecute = encodeFunctionData({ abi: parseAbi(["function execute(bytes payload) payable returns (bytes)"]), functionName: "execute", args: [one] });
+    const shapes: [string, Hex, number?, Partial<ActionInput>?][] = [
+      ["no calldata", "0x"],
+      ["a follow", followMarie],
+      ["a token transfer", transfer],
+      ["setData", one],
+      ["setDataBatch", setData([DATA_KEYS.LSP3Profile], ["0x1234"])],
+      ["a control key", setData([permissionsKey(MARIE)], [toBytes32(ALL_PERMISSIONS)])],
+      ["transferOwnership", encodeFunctionData({ abi: UP_ABI, functionName: "transferOwnership", args: [MARIE] })],
+      ["acceptOwnership", up("acceptOwnership")],
+      ["renounceOwnership", up("renounceOwnership")],
+      ["execute", execute(0, DEX, followMarie)],
+      ["execute with nothing inside", execute(0, DEX, "0x")],
+      ["executeBatch", executeBatch([[0, DEX, followMarie]])],
+      ["an empty executeBatch", executeBatch([])],
+      ["batchCalls", batchCalls([execute(0, DEX, followMarie)])],
+      ["calls wrapped deeper than they are opened", wrapped(4, execute(0, DEX, followMarie))],
+      ["a Key Manager's execute on a contract that is none", kmExecute],
+      ["a function with a name", "0x4e71d92d", 0, fn("claim()")],
+      ["a function nobody can read", "0xdeadbeef"],
+      ["a DELEGATECALL", followMarie, 4],
+      ["an unknown operation", followMarie, 9],
+      ["a read that carries money", followMarie, 3],
+    ];
+    for (const [name, data, operation, over] of shapes) for (const simulation of [sim(), none, undefined]) {
+      // from the profile, to another contract
+      const e = explain([{ to: VAULT, value: 5n * LYX, data, operation: operation ?? 0 }], { simulation, ...over });
+      expect(e.sayShort, name).toContain("5 LYX");
+      expect(e.sayShort, name).toContain("0x1000…0055");
+      expect(e.what, name).toMatch(/\b5 LYX\b/);
+      // from the agent's key (a plain transaction), also to the profile itself
+      if (operation === undefined) for (const to of [VAULT, PROFILE]) expect(explain([{ to, value: 5n * LYX, data }], { simulation, ...over }).what, `${name}, from my key`).toMatch(/\b5 LYX\b/);
+    }
+    // a new contract has no address yet: the amount is named
+    expect(explain([{ to: NOBODY, value: 5n * LYX, data: "0x6080604052", operation: 1 }]).what).toBe("create a new smart contract from my profile and send 5 LYX with it");
+  });
+
+  it("money sent to the zero address along with a call is a danger", () => {
+    const e = explain([call(NOBODY, execute(0, DEX, followMarie), 5n * LYX)]);
+    // rated a danger, like a plain send to the zero address (the rating keeps it out of the pop-up)
+    expect(e.severity).toBe("danger");
+    expect(e.what).toMatch(/^send 5 LYX from my profile to 0x0000…0000 along with the call and /);
+    expect(e.dangers[0]).toEqual({ id: "X8", tone: "danger", text: "The recipient is the zero address: 5 LYX would be destroyed, not sent to anyone." });
+  });
+
+  describe("coins the preview shows leaving the profile", () => {
+    const kept = (e: Explanation, texts: string[]) => {
+      expect(x5(e)).toEqual(texts.map((x) => `The simulation shows assets leaving my profile that the call does not name: ${x}.`));
+      expect(e.ordinary, e.sayShort).toBeUndefined();
+      expect("ordinary" in e).toBe(false);
+      expect(["caution", "danger"]).toContain(e.severity);
+      expect(e.confirmFirst).toBe(true);
+    };
+
+    it("an outflow no act names keeps its warning and is never ordinary, whatever else the call is read as", () => {
+      const out = "send 500 LYX from my profile to 0x1000…0055";
+      const shows = sim([moved(PROFILE, VAULT, 500n * LYX)]);
+      // next to a follow, a follow through a vault, a data write, a token transfer and a call with a name
+      kept(explain([call(DEX, followMarie)], { simulation: shows }), [out]);
+      kept(explain([call(VAULT, execute(0, DEX, followMarie))], { simulation: shows }), [out]);
+      kept(explain([call(DEX, setData([DATA_KEYS.LSP3Profile], ["0x1234"]))], { simulation: shows }), [out]);
+      kept(explain([call(TOKEN, encodeFunctionData({ abi: erc20, functionName: "transfer", args: [MARIE, 5_000_000n] }))], { simulation: shows }), [out]);
+      kept(explain([call(DEX, "0x4e71d92d")], { functionName: () => "claim()", simulation: shows }), [out]);
+      // the warning is in the short sentence the human reads
+      expect(explain([call(DEX, followMarie)], { simulation: shows }).sayShort).toBe(`⚠️ I'd follow 0x1234…5678 on LUKSO. The simulation shows assets leaving my profile that the call does not name: ${out}.`);
+    });
+
+    it("naming some money does not cover other money: another amount, another recipient, or a second move", () => {
+      const calls = [call(VAULT, execute(0, DEX, followMarie), 5n * LYX)];
+      kept(explain(calls, { simulation: sim([moved(PROFILE, VAULT, 500n * LYX)]) }), ["send 500 LYX from my profile to 0x1000…0055"]);
+      kept(explain(calls, { simulation: sim([moved(PROFILE, MARIE, 5n * LYX)]) }), ["send 5 LYX from my profile to 0x1234…5678"]);
+      kept(explain(calls, { simulation: sim([moved(PROFILE, VAULT, 5n * LYX), moved(PROFILE, VAULT, 5n * LYX)]) }), ["send 5 LYX from my profile to 0x1000…0055"]);
+      // a plain send that the preview shows going somewhere else, or twice
+      kept(explain([call(MARIE, "0x", 5n * LYX)], { simulation: sim([moved(PROFILE, DEX, 5n * LYX)]) }), ["send 5 LYX from my profile to 0x1000…0033"]);
+      kept(explain([call(MARIE, "0x", 5n * LYX)], { simulation: sim([moved(PROFILE, MARIE, 5n * LYX), moved(PROFILE, MARIE, 5n * LYX)]) }), ["send 5 LYX from my profile to 0x1234…5678"]);
+      // coins that move between other accounts, or arrive, are no outflow
+      expect(x5(explain(calls, { simulation: sim([moved(PROFILE, VAULT, 5n * LYX), moved(VAULT, MARIE, 5n * LYX), moved(DEX, PROFILE, LYX)]) }))).toEqual([]);
+    });
+
+    it("money the skill's own sentences place: a gas deposit on the EntryPoint, and the funding of a new contract", () => {
+      const depositTo = encodeFunctionData({ abi: parseAbi(["function depositTo(address account) payable"]), functionName: "depositTo", args: [PROFILE] });
+      // the EntryPoint the skill uses: "the gas deposit of my profile" is where the money goes
+      const deposit = explain([call(LSP.ENTRYPOINT_V06, depositTo, LYX)], { simulation: sim([moved(PROFILE, LSP.ENTRYPOINT_V06, LYX)]) });
+      expect(deposit).toMatchObject({ severity: "routine", ordinary: true, dangers: [], what: "add 1 LYX from my profile to the gas deposit of my profile" });
+      // any other contract with a function of that name: the preview's outflow is not what the sentence names
+      kept(explain([call(DEX, depositTo, LYX)], { simulation: sim([moved(PROFILE, DEX, LYX)]) }), ["send 1 LYX from my profile to 0x1000…0033"]);
+      // a new contract that gets money: named by the act that creates it, when the preview shows that contract created
+      const CONTRACT_CREATED = "0xa1fb700aaee2ae4a2ff6f91ce7eba292f89c2f5488b8ec4c5c5c8150692595c3";
+      const born: RawLog = { address: PROFILE, topics: [CONTRACT_CREATED, uint(1n), topic(CODE), uint(0n)], data: uint(LYX) };
+      const create: PlannedCall = { to: NOBODY, value: LYX, data: "0x6080604052", operation: 1 };
+      const funded = explain([create], { simulation: sim([moved(PROFILE, CODE, LYX), born]) });
+      expect(funded.effects).toContain("A new contract is created at 0x1000…0066");
+      expect(funded).toMatchObject({ severity: "notable", dangers: [] });
+      expect(funded.ordinary).toBeUndefined();
+      // the same money going anywhere else is not named by it
+      kept(explain([create], { simulation: sim([moved(PROFILE, DEX, LYX), born]) }), ["send 1 LYX from my profile to 0x1000…0033"]);
+      kept(explain([create], { simulation: sim([moved(PROFILE, CODE, LYX)]) }), ["send 1 LYX from my profile to 0x1000…0066"]);
+    });
+
+    it("a plain send from the profile is unchanged: routine, ordinary, no warning", () => {
+      const said = "I'll send 5 LYX from my profile to 0x1234…5678 on LUKSO. Off it goes!";
+      for (const simulation of [sim([moved(PROFILE, MARIE, 5n * LYX)]), sim(), none, undefined]) {
+        const e = explain([call(MARIE, "0x", 5n * LYX)], { simulation });
+        expect(e).toMatchObject({ severity: "routine", ordinary: true, dangers: [], sayShort: said, headline: "Send 5 LYX to 0x1234…5678", confirmFirst: false });
+      }
+      // two sends in one action, each shown by the preview
+      const two = explain([call(MARIE, "0x", 5n * LYX), call(DEX, "0x", LYX)], { simulation: sim([moved(PROFILE, MARIE, 5n * LYX), moved(PROFILE, DEX, LYX)]) });
+      expect(two).toMatchObject({ severity: "routine", ordinary: true, dangers: [] });
+    });
   });
 });

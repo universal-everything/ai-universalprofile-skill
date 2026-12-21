@@ -17,6 +17,8 @@ import { paths } from "../../../src/core/home.ts";
 import { allVerbs, defineVerb } from "../../../src/core/verbs.ts";
 import { permissionsKey } from "../../../src/lsp/constants.ts";
 import { UP_ABI } from "../../../src/lsp/abis.ts";
+import { explainAction } from "../../../src/explain/explain.ts";
+import type { Lookup, RawLog } from "../../../src/explain/types.ts";
 import { POPUP_ON } from "../../../src/verbs/autonomy-run.ts";
 import type { ConsentRequest } from "../../../src/core/types.ts";
 import { decideFor } from "../../support/context.ts";
@@ -523,6 +525,27 @@ describe("switch on, a client with the box", () => {
       expect(confirm).not.toHaveBeenCalled();
     });
 
+    it("money sent along with a call through another account is in the sentence that carries the code, first (review D2 re-check 2, 1)", async () => {
+      // previews are off here: what such a call does with the money can't be shown, so it keeps the typed code
+      const VAULT = getAddress("0x1000000000000000000000000000000000000055");
+      const follow = encodeFunctionData({ abi: parseAbi(["function follow(address addr)"]), functionName: "follow", args: [TO] });
+      const cases: [string, `0x${string}`, RegExp][] = [
+        ["execute", encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [0n, TO, 0n, follow] }), /^send 5 LYX from my profile to 0x1000…0055 along with the call and follow 0x1000…0022 \(through 0x1000…0055\) on LUKSO\./],
+        ["executeBatch", encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [[0n, 0n], [TO, TO], [0n, 0n], [follow, follow]] }), /^send 5 LYX from my profile to 0x1000…0055 along with the call, and 2 more steps on LUKSO\./],
+        ["setData on another account", setData("0x5ef83ad9559033e6e941db7d7c495acdce616347d28e90c7ce47cbfcfcad3bc5", "0x1234"), /^send 5 LYX from my profile to 0x1000…0055 along with the call and change .+ on 0x1000…0055 on LUKSO\./],
+      ];
+      for (const [name, data, said] of cases) {
+        const calls = [{ to: VAULT, value: 5n * LYX, data, operation: 0 }];
+        const e = await typedOnly(name, { ...base, verb: "exec send", calls });
+        // the typed-code message: after the remark about pop-ups, the money and who gets it come first
+        expect(e.details.approval.say.slice(`${HOST_TYPED_ONLY} I'd like to `.length), name).toMatch(said);
+        expect(e.details.explain.sayShort, name).toContain("send 5 LYX from my profile to 0x1000…0055 along with the call");
+        expect(e.details.explain.severity, name).toBe("caution");
+        expect(boxMayAsk({ ...base, calls }, "action", e.details.explain), name).toBe(false);
+      }
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
     it("no explanation, no box: an action nothing could explain keeps the typed code (fail closed)", async () => {
       // a write without calls (nothing to read), and one whose explanation is simply not there
       // (the day's actions are used up, so each of them is above the limits)
@@ -645,6 +668,73 @@ describe("what the box shows", () => {
     for (const banned of [/\bwei\b/i, /\bchain \d+/i, /\[exec send\]/, /`/, /5000000000000000000/, /\breply\b/i, /\bcode\b/i]) expect(message, String(banned)).not.toMatch(banned);
     // nothing in the box reads as a code
     for (const word of message.split(/\s+/)) expect(() => parseApproval(word), word).toThrow();
+  });
+
+  describe("money sent along with a call, with a preview (review D2 re-check 2, 1)", () => {
+    const VAULT = getAddress("0x1000000000000000000000000000000000000055");
+    const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    const pad = (a: string) => `0x${a.slice(2).toLowerCase().padStart(64, "0")}`;
+    const moved = (from: string, to: string, amount: bigint): RawLog => ({ address: NATIVE, topics: [TRANSFER, pad(from), pad(to)], data: pad(`0x${amount.toString(16)}`) });
+    const lookup: Lookup = { chainId: 42, chainName: "LUKSO", nativeSymbol: "LYX", profile: PROFILE, signer: KEY, names: {}, tokens: {} };
+    const follow = encodeFunctionData({ abi: parseAbi(["function follow(address addr)"]), functionName: "follow", args: [TO] });
+    const through = (data: `0x${string}`, lyx = 5n) => [{ to: VAULT, value: lyx * LYX, data, operation: 0 }];
+    /** The request with the explanation a preview gives (the explainer itself, fed the events an eth_simulateV1 run returns). */
+    const previewed = (calls: NonNullable<ConsentRequest["calls"]>, logs: RawLog[]): ConsentRequest =>
+      ({ ...sendReq(), calls, explain: explainAction({ verb: "exec send", lookup, profileWord: "my", calls: calls.map((c) => ({ ...c, to: getAddress(c.to) })), simulation: { report: { method: "eth_simulateV1", exact: true, caveats: [] }, logs } }) });
+    const execute = encodeFunctionData({ abi: UP_ABI, functionName: "execute", args: [0n, TO, 0n, follow] });
+    const executeBatch = encodeFunctionData({ abi: UP_ABI, functionName: "executeBatch", args: [[0n, 0n, 0n], [TO, TO, TO], [0n, 0n, 0n], [follow, follow, follow]] });
+    const setData = encodeFunctionData({ abi: UP_ABI, functionName: "setData", args: ["0x5ef83ad9559033e6e941db7d7c495acdce616347d28e90c7ce47cbfcfcad3bc5", "0x1234"] });
+
+    it.each([
+      ["execute", execute, "send 5 LYX from its profile to 0x1000…0055 along with the call and follow 0x1000…0022 (through 0x1000…0055) on LUKSO"],
+      ["executeBatch", executeBatch, "send 5 LYX from its profile to 0x1000…0055 along with the call, and 3 more steps on LUKSO"],
+    ])("a vault's %s with 5 LYX attached: the box names the money and who gets it, in the title and in the text", async (_n, data, what) => {
+      const ask = await shown(previewed(through(data), [moved(PROFILE, VAULT, 5n * LYX)]));
+      expect(ask.title).toBe(`Your AI wants to ${what}`);
+      expect(ask.say.startsWith(`I'd like to ${what.replace("its profile", "my profile")}. I'm asking because `)).toBe(true);
+      expect(ask.say.endsWith("Allow this once?")).toBe(true);
+      const message = boxMessage(ask);
+      expect(message.split("\n")[0]).toBe(ask.title);
+      expect(message.match(/5 LYX from (its|my) profile to 0x1000…0055/g)?.length).toBe(2);
+    });
+
+    it("a data write on another account with 5 LYX attached: the same", async () => {
+      const ask = await shown(previewed(through(setData), [moved(PROFILE, VAULT, 5n * LYX)]));
+      expect(ask.title).toMatch(/^Your AI wants to send 5 LYX from its profile to 0x1000…0055 along with the call and change .+ on 0x1000…0055 on LUKSO$/);
+      expect(ask.say).toMatch(/^I'd like to send 5 LYX from my profile to 0x1000…0055 along with the call and change .+ on 0x1000…0055 on LUKSO\. /);
+    });
+
+    it("coins the preview shows leaving that no act names: the warning stays, no box, and the typed code's sentence names them", async () => {
+      const confirm = vi.fn(async () => "accept" as const);
+      configureHostApproval(true, { id: "host-elicitation", available: () => true, confirm });
+      writeFileSync(paths.policy(home), JSON.stringify({ ...INITIAL_POLICY, maxTxPerDay: 0 }, null, 2) + "\n");
+      const cases: [string, ConsentRequest, string][] = [
+        ["a follow through a vault, and 500 LYX leave", previewed(through(execute, 0n), [moved(PROFILE, VAULT, 500n * LYX)]), "send 500 LYX from my profile to 0x1000…0055"],
+        ["a data write, and 500 LYX leave", previewed(through(setData, 0n), [moved(PROFILE, VAULT, 500n * LYX)]), "send 500 LYX from my profile to 0x1000…0055"],
+        ["5 LYX are named, 500 LYX leave", previewed(through(execute), [moved(PROFILE, VAULT, 500n * LYX)]), "send 500 LYX from my profile to 0x1000…0055"],
+        ["5 LYX are named, they go to someone else", previewed(through(execute), [moved(PROFILE, KEY, 5n * LYX)]), "send 5 LYX from my profile to my key"],
+      ];
+      for (const [name, req, out] of cases) {
+        const e = await decideFor(home, { yes: true }, req).catch((x) => x);
+        expect(e?.code, `${name}: ${JSON.stringify(e)}`).toMatch(/^(CONSENT_REQUIRED|POLICY_DENIED)$/);
+        expect(e.details.popup, name).toEqual({ asked: false, reason: "typed-code-only", say: HOST_TYPED_ONLY });
+        expect(e.details.approval.say, name).toContain(`The simulation shows assets leaving my profile that the call does not name: ${out}.`);
+        expect(e.details.explain, name).toMatchObject({ severity: "caution" });
+        expect(e.details.explain.ordinary, name).toBeUndefined();
+        expect(e.details.explain.dangers.map((d: any) => d.id), name).toContain("X5");
+        expect(boxMayAsk(req, "action", e.details.explain), name).toBe(false);
+      }
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("a plain send from the profile is unchanged: the box, with the sentence it always had", async () => {
+      const calls = sendReq().calls!;
+      const ask = await shown(previewed(calls, [moved(PROFILE, TO, 5n * LYX)]));
+      expect(ask.title).toBe("Your AI wants to send 5 LYX from its profile to 0x1000…0022 on LUKSO");
+      expect(ask.say).toMatch(/^I'd like to send 5 LYX from my profile to 0x1000…0022 on LUKSO\. I'm asking because you haven't given me /);
+      expect(ask.say).not.toMatch(/simulation|along with/);
+    });
   });
 
   it("without a name from the host it is \"Your AI\"; a name that is no plain label is not shown", async () => {
