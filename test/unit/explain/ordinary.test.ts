@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { encodeFunctionData, getAddress, parseAbi, type Address, type Hex } from "viem";
 import { explainAction, type ActionInput, type PlannedCall } from "../../../src/explain/explain.ts";
 import { explainSignature } from "../../../src/explain/signature.ts";
-import { explainSetting } from "../../../src/explain/run.ts";
+import { explainSetting, functionName as skillFunctionName } from "../../../src/explain/run.ts";
 import type { Explanation, Lookup, RawLog } from "../../../src/explain/types.ts";
 import type { Snapshot } from "../../../src/explain/risk.ts";
 import { ALL_PERMISSIONS, DATA_KEYS, PERMISSIONS as P, extensionKey, permissionsKey } from "../../../src/lsp/constants.ts";
@@ -528,5 +528,141 @@ describe("create-profile: only the skill's own factories, or account deploy", ()
       expect(unread.what).toBe(`call a function I can't read on 0x1000…0033${money}`);
       expect(unread.ordinary).toBeUndefined();
     }
+  });
+});
+
+// Review D2 re-check 3: a gas deposit is read only on the EntryPoint the skill uses. depositTo and withdrawTo on any
+// other contract are calls like any other: they name the contract called and the money sent with it, never "the gas
+// deposit of my profile", and they are never the routine, ordinary action a real gas deposit is.
+describe("a gas deposit: only on the EntryPoint the skill uses", () => {
+  const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" as Address;
+  const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const moved = (from: Address, to: Address, amount: bigint): RawLog => ({ address: NATIVE, topics: [TRANSFER, topic(from), topic(to)], data: uint(amount) });
+  const none: ActionInput["simulation"] = { report: { method: "none", exact: false, caveats: [] }, logs: [] };
+  const ids = (e: Explanation) => e.dangers.map((d) => d.id);
+  const x5 = (e: Explanation) => e.dangers.filter((d) => d.id === "X5").map((d) => d.text);
+  const EP = LSP.ENTRYPOINT_V06;
+  const entryPoint = parseAbi(["function depositTo(address account) payable", "function withdrawTo(address withdrawAddress, uint256 withdrawAmount)"]);
+  const depositTo = (account: Address = PROFILE): Hex => encodeFunctionData({ abi: entryPoint, functionName: "depositTo", args: [account] });
+  const withdrawTo = (to: Address = PROFILE, amount = 5n * LYX): Hex => encodeFunctionData({ abi: entryPoint, functionName: "withdrawTo", args: [to, amount] });
+  /** A call sent from the agent's own key, not through the profile. */
+  const fromKey = (to: Address, data: Hex, value = 0n): PlannedCall => ({ to, value, data });
+  /** A registry that knows both names (the skill's bundled table knows neither: see the first test). */
+  const named = { functionName: (s: string) => (s === depositTo().slice(0, 10) ? "depositTo(address)" : s === withdrawTo().slice(0, 10) ? "withdrawTo(address,uint256)" : undefined) };
+  /** Nothing an explanation says may speak of a gas deposit or of withdrawing (the function's own name, "withdrawTo", aside). */
+  const noDeposit = (e: Explanation) => expect([e.what, e.headline, e.sayShort, e.sayLong, e.reversibleNote ?? "", ...e.effects, ...e.dangers.map((d) => d.text)].join("\n")).not.toMatch(/gas deposit|\bwithdr(aw|ew)\b/i);
+  const D500 = 500n * LYX;
+
+  it("the skill's own function table names neither function, so on another contract each is a call nobody can read", () => {
+    expect(skillFunctionName(depositTo().slice(0, 10))).toBeUndefined();
+    expect(skillFunctionName(withdrawTo().slice(0, 10))).toBeUndefined();
+  });
+
+  it("depositTo(myProfile) with 500 LYX on another contract, without a preview: not routine, not ordinary, the contract and the amount are named", () => {
+    for (const c of [call(DEX, depositTo(), D500), fromKey(DEX, depositTo(), D500)]) for (const simulation of [none, undefined]) {
+      // as the skill reads it: a function it can't read
+      const e = explain([c], { simulation });
+      expect(e.what).toBe("call a function I can't read on 0x1000…0033 and send 500 LYX with it");
+      expect(e).toMatchObject({ severity: "caution", confirmFirst: true, reversible: "unknown" });
+      expect(e.ordinary).toBeUndefined();
+      expect(ids(e)).toContain("X1");
+      expect(e.sayShort.startsWith("⚠️ I'd call a function I can't read on 0x1000…0033 and send 500 LYX with it on LUKSO.")).toBe(true);
+      noDeposit(e);
+      // with a registry that knows the name: a call with a name, its target and its money; not taken on its name
+      const n = explain([c], { simulation, ...named });
+      expect(n.what).toBe("call \"depositTo\" on 0x1000…0033 and send 500 LYX with it");
+      expect(n.severity).not.toBe("routine");
+      expect(n.reversible).toBe("unknown");
+      if (simulation) expect(n).toMatchObject({ severity: "caution", confirmFirst: true });
+      if (simulation) expect(ids(n)).toEqual(["X6"]);
+      noDeposit(n);
+    }
+  });
+
+  it("the same with a preview: the coins that leave the profile keep their warning; a deposit sent from my key covers none of the profile's money", () => {
+    const out = "The simulation shows assets leaving my profile that the call does not name: send 500 LYX from my profile to 0x1000…0033.";
+    for (const over of [{}, named]) {
+      // through the profile: the preview shows the money going to that contract
+      const e = explain([call(DEX, depositTo(), D500)], { simulation: sim([moved(PROFILE, DEX, D500)]), ...over });
+      expect(e.what).toMatch(/ on 0x1000…0033 and send 500 LYX with it$/);
+      expect(e).toMatchObject({ severity: "caution", confirmFirst: true });
+      expect(e.ordinary).toBeUndefined();
+      expect(x5(e)).toEqual([out]);
+      noDeposit(e);
+      // from my key: the key pays; never routine, the contract and the amount are named
+      const k = explain([fromKey(DEX, depositTo(), D500)], { simulation: sim([moved(KEY, DEX, D500)]), ...over });
+      expect(k.what).toMatch(/ on 0x1000…0033 and send 500 LYX with it$/);
+      expect(k.severity).not.toBe("routine");
+      expect(k.confirmFirst).toBe(true);
+      noDeposit(k);
+      // from my key, and the preview shows the PROFILE's coins leaving: the warning stays
+      const p = explain([fromKey(DEX, depositTo(), D500)], { simulation: sim([moved(PROFILE, DEX, D500)]), ...over });
+      expect(x5(p)).toEqual([out]);
+      expect(p.severity).toBe("caution");
+      expect(p.ordinary).toBeUndefined();
+    }
+    // a function nobody can read stays one under a preview
+    expect(explain([fromKey(DEX, depositTo(), D500)], { simulation: sim([moved(KEY, DEX, D500)]) })).toMatchObject({ severity: "caution", what: "call a function I can't read on 0x1000…0033 and send 500 LYX with it" });
+    // On the real EntryPoint, a deposit my key pays names my key's money: coins of the profile that leave for the
+    // EntryPoint in the same preview are named by no act, so their warning stays.
+    const real = explain([fromKey(EP, depositTo(), LYX)], { simulation: sim([moved(PROFILE, EP, LYX)]) });
+    expect(real.what).toBe("add 1 LYX from my key's gas money to the gas deposit of my profile");
+    expect(x5(real)).toEqual(["The simulation shows assets leaving my profile that the call does not name: send 1 LYX from my profile to 0x5FF1…2789."]);
+    expect(real.severity).toBe("caution");
+    expect(real.ordinary).toBeUndefined();
+    // the same deposit paid by the profile names exactly that money; a second move of the same amount is not covered
+    expect(x5(explain([call(EP, depositTo(), LYX)], { simulation: sim([moved(PROFILE, EP, LYX)]) }))).toEqual([]);
+    expect(x5(explain([call(EP, depositTo(), LYX)], { simulation: sim([moved(PROFILE, EP, LYX), moved(PROFILE, EP, LYX)]) }))).toHaveLength(1);
+  });
+
+  it("withdrawTo on another contract: it names the contract called and never says gas deposit", () => {
+    const previews: ActionInput["simulation"][] = [sim(), none, undefined];
+    for (const to of [PROFILE, MARIE]) for (const c of [call(DEX, withdrawTo(to)), fromKey(DEX, withdrawTo(to))]) for (const simulation of previews) {
+      const e = explain([c], { simulation });
+      expect(e.what).toBe("call a function I can't read on 0x1000…0033");
+      expect(e).toMatchObject({ severity: "caution", confirmFirst: true, headline: "Call an unknown function on 0x1000…0033" });
+      expect(e.ordinary).toBeUndefined();
+      expect(ids(e)).toContain("X1");
+      expect(ids(e)).not.toContain("X11");
+      noDeposit(e);
+      const n = explain([c], { simulation, ...named });
+      expect(n.what).toBe("call \"withdrawTo\" on 0x1000…0033");
+      expect(n.headline).toBe("Call withdrawTo on 0x1000…0033");
+      expect(n.severity).not.toBe("routine");
+      if (simulation === none) expect(n).toMatchObject({ severity: "caution", confirmFirst: true });
+      noDeposit(n);
+    }
+  });
+
+  it("the real EntryPoint is read as before: a deposit and a withdrawal of my profile's gas deposit", () => {
+    const lower = EP.toLowerCase() as Address;
+    for (const to of [EP, lower]) {
+      // paid by the profile
+      for (const simulation of [sim([moved(PROFILE, EP, LYX)]), sim(), none, undefined]) {
+        expect(explain([call(to, depositTo(), LYX)], { simulation })).toMatchObject({
+          severity: "routine", ordinary: true, dangers: [], confirmFirst: false, reversible: "yes", reversibleNote: "My profile can withdraw its gas deposit again.",
+          what: "add 1 LYX from my profile to the gas deposit of my profile", headline: "Add 1 LYX to a gas deposit",
+          sayShort: "I'll add 1 LYX from my profile to the gas deposit of my profile on LUKSO. Off it goes!",
+        });
+      }
+      // a withdrawal back to the profile, and one to somebody else
+      for (const simulation of [sim([moved(EP, PROFILE, 5n * LYX)]), sim(), none, undefined]) {
+        expect(explain([call(to, withdrawTo())], { simulation })).toMatchObject({
+          severity: "routine", ordinary: true, dangers: [], confirmFirst: false, reversible: "no", reversibleNote: "It can be paid in again.",
+          what: "withdraw 5 LYX from my profile's gas deposit to my profile", headline: "Withdraw 5 LYX from the gas deposit",
+        });
+        const away = explain([call(to, withdrawTo(MARIE))], { simulation });
+        expect(away).toMatchObject({ severity: "caution", confirmFirst: true, what: "withdraw 5 LYX from my profile's gas deposit to 0x1234…5678", confirmReason: "it sends the profile's gas deposit to another address" });
+        expect(ids(away)).toEqual(["X11"]);
+      }
+    }
+    // paid by my key (account 4337 enable --deposit-from controller); the preview shows my key's coins, not the profile's
+    for (const simulation of [sim([moved(KEY, EP, LYX)]), sim(), none, undefined]) {
+      expect(explain([fromKey(EP, depositTo(), LYX)], { simulation })).toMatchObject({ severity: "routine", ordinary: true, dangers: [], reversible: "yes", what: "add 1 LYX from my key's gas money to the gas deposit of my profile" });
+    }
+    // into another account's gas deposit: a caution, as before
+    const other = explain([call(EP, depositTo(MARIE), LYX)], { simulation: sim([moved(PROFILE, EP, LYX)]) });
+    expect(other).toMatchObject({ severity: "caution", reversible: "no", what: "add 1 LYX from my profile to the gas deposit of 0x1234…5678", confirmReason: "it pays into another account's gas deposit" });
+    expect(ids(other)).toEqual(["X11"]);
   });
 });

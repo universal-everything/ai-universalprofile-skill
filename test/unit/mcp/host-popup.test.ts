@@ -564,6 +564,32 @@ describe("switch on, a client with the box", () => {
       expect(confirm).toHaveBeenCalledOnce();
     });
 
+    it("a gas deposit is read only on the EntryPoint the skill uses: depositTo on any other contract gets no box and names the contract and the money (review D2 re-check 3)", async () => {
+      const entryPoint = parseAbi(["function depositTo(address account) payable", "function withdrawTo(address withdrawAddress, uint256 withdrawAmount)"]);
+      const depositTo = encodeFunctionData({ abi: entryPoint, functionName: "depositTo", args: [PROFILE] });
+      const withdrawTo = encodeFunctionData({ abi: entryPoint, functionName: "withdrawTo", args: [PROFILE, 5n * LYX] });
+      // previews are off here (as with UP_SIMULATE=off, or an RPC that cannot preview): through the profile, and from the agent's key
+      const cases: [string, NonNullable<ConsentRequest["calls"]>[number], string][] = [
+        ["depositTo through the profile", { to: TO, value: 500n * LYX, data: depositTo, operation: 0 }, "I'd like to call a function I can't read on 0x1000…0022 and send 500 LYX with it on LUKSO."],
+        ["depositTo from the agent's key", { to: TO, value: 500n * LYX, data: depositTo }, "I'd like to call a function I can't read on 0x1000…0022 and send 500 LYX with it on LUKSO."],
+        ["withdrawTo", { to: TO, value: 0n, data: withdrawTo, operation: 0 }, "I'd like to call a function I can't read on 0x1000…0022 on LUKSO."],
+      ];
+      for (const [name, c, said] of cases) {
+        const e = await typedOnly(name, { ...base, verb: "exec send", calls: [c] });
+        expect(e.details.approval.say, name).toContain(said);
+        expect(`${e.details.approval.say}\n${e.details.explain.sayShort}\n${e.details.explain.sayLong}`, name).not.toMatch(/gas deposit/);
+        expect(e.details.explain, name).toMatchObject({ severity: "caution", confirmFirst: true });
+        expect(e.details.explain.ordinary, name).toBeUndefined();
+        expect(boxMayAsk({ ...base, calls: [c] }, "action", e.details.explain), name).toBe(false);
+      }
+      expect(confirm).not.toHaveBeenCalled();
+      // the real EntryPoint: a top-up of the profile's own gas deposit is still the ordinary action it was, and is asked
+      const real = await decideFor(home, { yes: true }, { ...base, verb: "exec send", calls: [{ to: LSP.ENTRYPOINT_V06, value: LYX, data: depositTo, operation: 0 }] });
+      expect(real).toMatchObject({ via: "host", explain: { severity: "routine", ordinary: true, what: "add 1 LYX from my profile to the gas deposit of my profile" } });
+      expect(confirm).toHaveBeenCalledOnce();
+      expect((confirm.mock.calls[0] as any)[0].say).toMatch(/^I'd like to add 1 LYX from my profile to the gas deposit of my profile on LUKSO\. /);
+    });
+
     it("no explanation, no box: an action nothing could explain keeps the typed code (fail closed)", async () => {
       // a write without calls (nothing to read), and one whose explanation is simply not there
       // (the day's actions are used up, so each of them is above the limits)

@@ -414,6 +414,9 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
             change: { kind: "approval", token, standard: facts?.standard ?? "ERC721", owner: L.profile ?? token, spender: getAddress(a[0]), unlimited: true, revoked: false, all: true, text: `${who(a[0], L)} may move every item of ${tk} out of my profile` },
           };
         case "withdrawTo": {
+          // a gas deposit is read only on the EntryPoint the skill uses: anyone can deploy a contract with a function
+          // of this name, and that is a call like any other (it names its target and the money sent with it)
+          if (!eq(c.to, LSP.ENTRYPOINT_V06)) return undefined;
           const amount = nativeAmount(a[1], L);
           const away = !eq(a[0], L.profile);
           return {
@@ -423,6 +426,7 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
           };
         }
         case "depositTo": {
+          if (!eq(c.to, LSP.ENTRYPOINT_V06)) return undefined;
           // only the account named in the call can take a gas deposit out again: paid into another account's, it is gone
           const amount = nativeAmount(c.value, L);
           const away = !eq(a[0], L.profile);
@@ -430,8 +434,9 @@ function readCall(c: PlannedCall, input: ActionInput, depth: number, out: { acts
             kind: "send", title: `Add ${amount} to a gas deposit`, line: t(`add ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`, `added ${amount} from ${source} to the gas deposit of ${who(a[0], L)}`),
             severity: away ? "caution" : "routine", dangers: away ? [{ id: "X11", tone: "caution", text: `The money goes into the gas deposit of another account, ${who(a[0], L)}, not my profile's. Only that account can take it out again.` }] : [],
             reversible: away ? "no" : "yes", reversibleNote: away ? "Only the account that owns that gas deposit can withdraw it; my profile can't get it back." : "My profile can withdraw its gas deposit again.", ...(away ? { reason: "it pays into another account's gas deposit" } : {}),
-            // "the gas deposit of X" says where the money goes only on the EntryPoint the skill uses
-            ...(eq(c.to, LSP.ENTRYPOINT_V06) ? { sends: { to: c.to, amount: c.value } } : {}),
+            // "the gas deposit of X" names the profile's money only when the profile pays: paid by my key, it covers
+            // no coins a preview shows leaving the profile
+            ...(fromKey ? {} : { sends: { to: c.to, amount: c.value } }),
           };
         }
         case "follow":
