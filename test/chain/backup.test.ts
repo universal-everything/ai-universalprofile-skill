@@ -10,10 +10,10 @@ import { join } from "node:path";
 import { parseEther, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAddress } from "viem/accounts";
 import { getHarness, getSecondHarness, multiChainHome, type Harness } from "./harness.ts";
-import { testContext, testSigner } from "../support/context.ts";
+import { takeGeneratedPassword, testContext, testSigner } from "../support/context.ts";
 import { runVerb } from "../support/mock-relayer.ts";
 import { appReads } from "../support/app-reader.ts";
-import { fakeManifest } from "../support/backup-fixtures.ts";
+import { fakeManifest, legacyPlainExport } from "../support/backup-fixtures.ts";
 import "../../src/verbs/index.ts";
 import type { VerbContext } from "../../src/core/types.ts";
 import { paths } from "../../src/core/home.ts";
@@ -52,7 +52,12 @@ const newMachine = (): { home: string; ctx: VerbContext } => {
   const h = multiChainHome([hA, hB]);
   return { home: h, ctx: testContext(h, undefined, { approval: OFFLINE_APPROVAL }) };
 };
-const clone = async (target: VerbContext, name: string, raw: Record<string, unknown>) => runVerb(target, name, raw);
+const clone = async (target: VerbContext, name: string, raw: Record<string, unknown>) => {
+  const r: { data: any; text?: string; warnings?: string[]; password?: string } = await runVerb(target, name, raw);
+  // the generated password is never in the result (2.0.0, D5): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(r, { password }) : r;
+};
 /** The original machine's agent: a fresh context per call, like a new CLI run (it re-reads config.json). */
 const orig = () => testContext(home, undefined, { approval: APPROVAL });
 
@@ -123,7 +128,17 @@ describe("export from a machine with three deployed profiles and two keys", () =
     const p3Controllers = f.accounts.find((a: any) => a.address === p3.profile).networks[0].controllers;
     expect(p3Controllers.find((c: any) => c.address === human)).toMatchObject({ type: "Device", name: expect.any(String) });
     expect(p3Controllers.find((c: any) => c.address === human).privateKeyIndex).toBeUndefined();
-    encrypted = { path: r.data.path, password: r.data.password };
+    encrypted = { path: r.data.path, password: r.password! };
+  });
+
+  it("D3: a key-carrying export needs the EXPORT code with and without a human admin on chain, and works with it", async () => {
+    for (const profile of [p1.profile, p3.profile]) {
+      // p1: the agent's key alone; p3: the human is a co-owner on chain. Neither refuses the export; both need the code
+      await expect(runVerb(testContext(home, undefined, { yes: true }), "backup export", { profiles: [profile] })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" } } });
+      const r = await clone(orig(), "backup export", { profiles: [profile] });
+      expect(r.data).toMatchObject({ mode: "encrypted", profiles: [profile], passwordSource: "generated" });
+      expect(JSON.stringify(r.data)).not.toContain(r.password);
+    }
   });
 
   it("verify --online: each profile is controlled by a key from the file", async () => {
@@ -202,14 +217,14 @@ describe("anti-impersonation (the app's restore rules)", () => {
     const humanCtx = testContext(home, testSigner(pkHuman), { approval: "human: remove the agent's key", profile: p3.profile } as any);
     const rm = await runVerb(humanCtx, "controller remove", { address: key1, chain: String(A), profile: p3.profile });
     expect(rm.data.status).toBe("success");
-    const exported = await clone(orig(), "backup export", { "generate-password": true });
+    const exported = await clone(orig(), "backup export", {});
     const m = newMachine();
-    const r = await clone(m.ctx, "backup import", { path: exported.data.path, password: exported.data.password, profiles: [p3.profile] });
+    const r = await clone(m.ctx, "backup import", { path: exported.data.path, password: exported.password, profiles: [p3.profile] });
     expect(r.data.restored).toBe(true);
     expect(r.data.profiles).toEqual([expect.objectContaining({ address: p3.profile, verdict: "restorable-with-warning", restoring: true })]);
     expect(r.warnings!.join(" ")).toContain("no longer has permissions");
     // the profiles whose keys still control them are plain "restorable"
-    const v = await clone(orig(), "backup verify", { path: exported.data.path, password: exported.data.password, online: true });
+    const v = await clone(orig(), "backup verify", { path: exported.data.path, password: exported.password, online: true });
     expect(v.data.profiles.find((p: any) => p.address === p1.profile).decision.verdict).toBe("restorable");
     expect(v.data.profiles.find((p: any) => p.address === p3.profile).decision.chains[0]).toMatchObject({ status: "restorable-with-warning" });
   });
@@ -226,7 +241,7 @@ describe("anti-impersonation (the app's restore rules)", () => {
     const { updateProfileRecord } = await import("../../src/core/profile-record.ts");
     await updateProfileRecord(aHome, bogus.profile, () => ({ deployment: bogus }));
     const actx = testContext(aHome, undefined, { approval: APPROVAL });
-    const made = await clone(actx, "backup export", { mode: "unencrypted", "explicit-consent": true });
+    const made = await legacyPlainExport(aHome); // a 1.x plain-text file (2.0.0 no longer writes them, but imports them)
     const f = JSON.parse(readFileSync(made.data.path, "utf8"));
     f.accounts[0].address = p1.profile; // the victim: a real profile on chain A
     f.LSP23CrossChainDeployment[0].profileAddress = p1.profile;
@@ -286,9 +301,8 @@ describe("anti-impersonation (the app's restore rules)", () => {
 
 describe("unencrypted and public files", () => {
   it("unencrypted: restores without a password; the file is plain and the result says so", async () => {
-    const made = await clone(orig(), "backup export", { mode: "unencrypted", "explicit-consent": true });
+    const made = await legacyPlainExport(home); // a 1.x plain-text file: 2.0.0 no longer writes them, but still imports them
     noKeysIn(made);
-    expect(made.warnings!.join(" ")).toContain("UNENCRYPTED");
     expect(JSON.parse(readFileSync(made.data.path, "utf8")).secrets.data.map((e: any) => e.secret)).toEqual([pk1, pk2]);
     const m = newMachine();
     const r = await clone(m.ctx, "backup import", { path: made.data.path });

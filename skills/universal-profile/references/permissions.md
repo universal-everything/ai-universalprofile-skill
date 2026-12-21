@@ -1,6 +1,6 @@
 # Permissions: what each controller may do
 
-A Universal Profile is owned by its LSP6 Key Manager. Every address that may act for the profile is a **controller**, and its powers are stored in the profile's own ERC725Y data **on each chain where the profile is deployed**: the same profile can have different controllers and permissions on different chains. Granting, changing or removing permissions is an **admin action**: always `--dry-run`, explain in plain words, and get the human's `--approval`. Read the current state with `up permissions list` (all controllers) and `up permissions show <address>` (one controller, decoded).
+A Universal Profile is owned by its LSP6 Key Manager. Every address that may act for the profile is a **controller**, and its powers are stored in the profile's own ERC725Y data **on each chain where the profile is deployed**: the same profile can have different controllers and permissions on different chains. Granting, changing or removing permissions is an **admin action**: explain it in plain words first (`--dry-run` gives you the explanation and the sentence to show). It then answers with a one-time code for the human (re-run with `--approval "<code from their reply>"`), unless their limits let you change control on your own (`allowAdmin`, off by default: `references/security.md`). Read the current state with `up permissions list` (all controllers) and `up permissions show <address>` (one controller, decoded).
 
 ## Permission bits (LSP6)
 
@@ -81,15 +81,15 @@ The Key Manager enforces the `Permissions:<controller>` key; the array is the li
 
 | Preset | Bits | For | Notes |
 | --- | --- | --- | --- |
-| `agent-owner` | `ALL_PERMISSIONS` | the agent on a profile it deployed itself (J1) | Full control. Add a human controller early, then consider dropping the agent to `agent-operator`. |
-| `agent-operator` | `CALL`, `STATICCALL`, `TRANSFERVALUE`, `SETDATA`, `SIGN`, `EXECUTE_RELAY_CALL` + AllowedCalls + AllowedERC725YDataKeys | the agent on a relayer-created or any existing profile (J2); what `up permissions recommend` proposes | Cannot change controllers, ownership or extensions. Its reach is exactly the allow-lists the human approves. |
+| `agent-owner` | `ALL_PERMISSIONS` | the agent on a profile it deployed itself (J1) | Full control. Add a human controller early. |
+| `agent-operator` | `CALL`, `STATICCALL`, `TRANSFERVALUE`, `SETDATA`, `SIGN`, `EXECUTE_RELAY_CALL` + AllowedCalls (every LSP7/LSP8 token) + AllowedERC725YDataKeys | only by name (`--preset agent-operator`); `up permissions recommend` proposes the levels below instead (2.0.0) | Worst case: it can move every token and NFT in the profile. Cannot change controllers, ownership or extensions. |
 | `agent-reader` | `STATICCALL` (+ AllowedCalls) + `SIGN` | a read-only or quoting agent | Can still sign as the profile; drop `SIGN` if signatures are not needed. |
 | `human-admin` | `ALL_PERMISSIONS` | the human's own wallet as co-controller | Recommended right after a J1 deployment as the recovery path. |
 | `entrypoint-4337` | `CALL`, `TRANSFERVALUE`, `STATICCALL`, `SETDATA` (+ allow-lists mirroring the agent's scope) | the ERC-4337 EntryPoint, only when ERC-4337 is enabled | Never give the EntryPoint `CHANGEOWNER`, `ADDCONTROLLER`, `EDITPERMISSIONS` or extension bits. `SUPER_*` only on explicit request. |
 
 ### Authorization link capabilities
 
-`up permissions authorize-link --for …` turns what the agent will do into the smallest LSP6 grant and one link to https://authorize.universalprofile.cloud (LUKSO mainnet). There is no default: choose from what the human asked for. Only the bits the lists use are requested; any write power also gets `EXECUTE_RELAY_CALL` (gasless path) unless `--no-relay`.
+`up permissions authorize-link --for …` (or `--level look|social|ask-me`) turns what the agent will do into the smallest LSP6 grant and one link to https://authorize.universalprofile.cloud (LUKSO mainnet). There is no default: choose from what the human asked for. Only the bits the lists use are requested; any write power also gets `EXECUTE_RELAY_CALL` (gasless path) unless `--no-relay`.
 
 | Capability | Permission bits | AllowedCalls / AllowedERC725YDataKeys | What it really allows |
 | --- | --- | --- | --- |
@@ -105,14 +105,36 @@ The Key Manager enforces the `Permissions:<controller>` key; the array is the li
 
 Never through a link (the website refuses the whole link): `CHANGEOWNER`, `ADDCONTROLLER`, `EDITPERMISSIONS`, `ADDEXTENSIONS`, `CHANGEEXTENSIONS`, `ADDUNIVERSALRECEIVERDELEGATE`, `CHANGEUNIVERSALRECEIVERDELEGATE`, `REENTRANCY`, `DELEGATECALL`, `SUPER_DELEGATECALL`. The website writes exactly the reviewed state for this one key (the human can untick bits, never add), reads it back, and `up permissions check-grant` compares it with the link: `exact`, `narrower` (fine), `broader` (tell the human), `not-authorised`.
 
-What LSP6 cannot enforce: spending amounts, time limits, counts. The skill's delegated policy (`up policy show`) adds client-side limits only: a native-value cap per transaction per chain, a daily count of autonomous actions, allowed chains/targets/selectors, and whether token moves (`allowTokenMoves`, optionally limited to `tokenTargets`) and admin actions (`allowAdmin`) may run with `--yes`. There is no token amount cap and no daily value cap. Say so whenever a human asks for a "limit"; the hard limit is what LSP6 AllowedCalls permit.
+### Autonomy levels (2.0.0)
+
+Five levels, each with local ceilings (`up policy preset <level>`, the human's `LEVEL` code) and an on-chain preset (`up permissions recommend --level <level>`, `up permissions authorize-link --level <level>`). `up autonomy show` says which level is set, what the agent does alone, what needs a code, the worst case, what is left today, and the agent key's own on-chain permissions, balances and allowances (it flags a level that does not match the key, for example Social with token-wide `CALL`).
+
+| Level | Local ceilings (`policy.json`) | On-chain preset | Worst case |
+| --- | --- | --- | --- |
+| Look only (`look`) | `maxTxPerDay: 0`: every write needs a code | `STATICCALL` on token contracts only, no `SIGN` (or no controller) | Nothing can be moved or signed. |
+| Social (`social`) | targets: the follower registry and the profile; functions: follow, unfollow, `setData`; no value, no token budgets | `CALL` limited to the follower registry, `SETDATA` limited to `LSP3Profile`, no `TRANSFERVALUE` | Unwanted follows or a changed profile picture. |
+| Ask me (`ask-me`) | `maxTxPerDay: 0` | only the contracts and data keys the human ticks (`--allow-targets`, `--allowed-keys`); no token-wide `CALL` (the default of `permissions recommend` and `permissions authorize-link`) | Whatever the ticked contracts allow, if the agent goes around the skill. |
+| Budget (`budget`) | the amounts the human names (`--native-per-day`, `--token <address>:<perDay>[:<perTx>]`), optional `--targets`, `--source-profile` | the agent's **own** profile; the human funds it or gives an LSP7 allowance from their wallet (`authorizeOperator`); no permission on the human's profile | The money in the agent's profile plus any unused allowance. |
+| Own account (`own-account`) | value and token budgets `0` until the human names amounts; other writes free within `maxTxPerDay` 50 | the agent is sole controller (`agent-owner`) | Everything in this profile, and the profile itself. |
+
+**Which level holds when.** A brand-new setup starts with the Own-account limits but **no level**: `init` writes them before the human has picked a path, so the file does not say "Own account" yet (`up autonomy show`: `levelChosen: false`). When the agent creates its own profile (`account deploy`), those untouched limits are named Own account; nothing is loosened. On the human's own profile, joining sets no level: the agent offers the levels once and the human picks one with a `LEVEL` code (the on-chain default of the link is Ask me; the local level follows their choice). A folder upgraded from 1.x keeps its 1.x limits as `custom`.
+
+**The levels for the human, one line each** (say these, not the table; `onboarding-ux.md`, "Level"):
+
+- **Look only:** I can look, but never change or send anything. Worst case: nothing.
+- **Social:** I follow people and update the profile's name and pictures on my own. Worst case: an odd follow or picture.
+- **Ask me:** I ask you for every action. Worst case: only what you ticked in the link.
+- **Budget:** I have my own profile and can only spend what you put into it. Worst case: what's in it.
+- **Own account:** the profile is mine and I act on my own with everything in it. Worst case: everything in it.
+
+What LSP6 cannot enforce: spending amounts, time limits, counts. The skill's delegated policy (`up policy show`, version 2) adds client-side limits: allowed chains, targets and functions; native value per transaction and per UTC day per chain (`maxValuePerTx`, `maxValuePerDay`); token budgets per token per day (`tokenBudgets`: units, NFTs as items; approvals and operator grants count their full amount; an unlimited approval needs a code unless the budget is `"unlimited"`); the daily number of actions; sign-in domains (`signing.siweDomains`); the longest relay window (`maxRelayValiditySeconds`); and whether admin actions run with `--yes` (`allowAdmin`). **The limits apply to the whole transaction:** calls nested in `execute`/`executeBatch` are checked one by one, the values of all calls of one action are added up before they are compared with the amount for one send and with what is left of the day, and one action counts once toward the day's number. Approved actions count toward the day's totals; a code never raises a limit. Say so whenever a human asks for a "limit", in plain words: *"These limits are kept by the skill on this computer. What my profile holds and what its permissions allow are the hard limits."*
 
 ## Controller lifecycle
 
 - **Add** (`up controller add <address>`, needs `ADDCONTROLLER`): appends to `AddressPermissions[]`, writes the permission value and optional allow-lists. Explain that this grants permissions to an address; no key is shared and the profile address does not change.
 - **Edit** (`up controller edit <address>`, needs `EDITPERMISSIONS`): changes bits and/or allow-lists. Always show before/after.
 - **Remove** (`up controller remove <address>`, needs `EDITPERMISSIONS`): clears the permission value and allow-lists and removes the address from the array.
-  - **Last-controller rule:** the verb refuses to remove the last controller that holds `CHANGEOWNER`, `ADDCONTROLLER` or `EDITPERMISSIONS`; doing so locks the profile forever. Only override when the human, after you explained that the profile can never be administered again, typed an explicit confirmation of exactly that.
+  - **Last-controller rule:** the verb refuses to remove the last controller that holds `CHANGEOWNER`, `ADDCONTROLLER` or `EDITPERMISSIONS`; doing so locks the profile forever. Only override when the human, after you explained that the profile can never be administered again, asks for exactly that; the override always needs their code, and its sentence says that nobody could ever repair the profile's access again.
   - Removing the agent's own controller ends its ability to act; confirm that is intended.
 - **Per chain.** Your profile's permissions live on each chain where it is deployed: a controller added on LUKSO is not a controller on Base, and the agent may sign on some chain with its own key (`up key address` lists them). Grant and verify on every chain where the agent should act (`up permissions show <address> --chain <id>`; `up profile status` shows all chains at once).
 - **Ownership (LSP14)**: `up ownership transfer <newOwner>` starts a two-step transfer; the new owner must call `acceptOwnership` (`up ownership accept`, or for a new Key Manager through that Key Manager). `up ownership renounce` is a two-call, time-windowed process that leaves the profile **without any owner, unrecoverable**; never do it without an explicit, informed human request, and say that plainly.
@@ -131,4 +153,4 @@ What LSP6 cannot enforce: spending amounts, time limits, counts. The skill's del
 | `DelegateCallDisallowedViaKeyManager()` | delegate calls are never possible through the Key Manager | do not use DELEGATECALL |
 | `CallingKeyManagerNotAllowed()` | the payload targets the Key Manager itself | target the profile functions instead |
 
-When an action fails for lack of permissions, propose the smallest change that would allow it (one bit, or one allow-list entry), show its encoded value (`up permissions encode`), and let the human decide. Never apply it without approval, and never widen to a `SUPER_*` bit just to make an error go away.
+When an action fails for lack of permissions, propose the smallest change that would allow it (one bit, or one allow-list entry) in plain words (`up permissions encode` gives you the value), and let the human decide. A change of permissions answers with a code unless the limits allow such changes; never widen to a `SUPER_*` bit just to make an error go away.

@@ -27,6 +27,7 @@ import { LinuxSecretServiceBackend } from "./linux-secret-service.ts";
 import { LinuxSystemdCredsBackend } from "./linux-systemd-creds.ts";
 import { MacosKeychainBackend } from "./macos-keychain.ts";
 import { MemoryBackend, memoryEnabled } from "./memory.ts";
+import "./test-keys.ts";
 import { PROTECTED_FILE_WARNING, ProtectedFileBackend } from "./protected-file.ts";
 import { RemoteSignerBackend } from "./remote-signer.ts";
 import { WindowsDpapiBackend } from "./windows-dpapi.ts";
@@ -47,9 +48,15 @@ export const BACKEND_IDS = [
   "protected-file",
   "vm-protected-file",
   "remote-signer",
-  "memory",
+  // tests only (memory): release bundles have no memory store (test-keys.ts, build/build.mjs define)
+  ...testBackendIds(),
 ] as const;
 export type BackendId = (typeof BACKEND_IDS)[number];
+
+function testBackendIds(): "memory"[] {
+  if (__UP_TEST_KEYS__) return ["memory"];
+  return [];
+}
 
 function createDefaultBackends(): InternalBackend[] {
   return [
@@ -61,8 +68,13 @@ function createDefaultBackends(): InternalBackend[] {
     new ProtectedFileBackend("protected-file"),
     new ProtectedFileBackend("vm-protected-file"),
     new RemoteSignerBackend(),
-    new MemoryBackend(),
+    ...testBackends(),
   ];
+}
+
+function testBackends(): InternalBackend[] {
+  if (__UP_TEST_KEYS__) return [new MemoryBackend()];
+  return [];
 }
 
 let registry: InternalBackend[] = createDefaultBackends();
@@ -157,7 +169,7 @@ export async function chooseBackend(preferred?: string, envOverride?: SignerEnvi
     return b;
   }
   // Test mode (UP_TEST_EPHEMERAL_KEY set) never writes into a real OS key store: "auto" means memory.
-  if (memoryEnabled()) return internalBackend("memory");
+  if (__UP_TEST_KEYS__ && memoryEnabled()) return internalBackend("memory");
   const env = envOverride ?? (await environment());
   const probes = await probeAll();
   const id = selectAutoBackend(env, probes);
@@ -231,23 +243,31 @@ export function controllerCustodyWarnings(cfg: UpConfig, home?: string): string[
   return out;
 }
 
-/** One line, plain words, no jargon — shown by `up init` and `up key backend`. */
-export function plainProtection(p: ProtectionInfo): string {
+/** systemd-creds only: whether the machine has a TPM2 chip (WP4 F11); undefined for every other store. */
+export async function tpm2Of(id: string): Promise<"yes" | "no" | "partial" | null | undefined> {
+  const b = internalBackend(id) as InternalBackend & { tpm2?: () => Promise<"yes" | "no" | "partial" | null> };
+  return typeof b.tpm2 === "function" ? b.tpm2().catch(() => null) : undefined;
+}
+
+/** One honest sentence per store (WP4 F12, Mythos 3.3); `tpm2` (F11) adds the disk-copy sentence for systemd-creds. */
+export function plainProtection(p: ProtectionInfo, opts: { tpm2?: "yes" | "no" | "partial" | null } = {}): string {
   switch (p.backend) {
     case "macos-keychain":
-      return "Protected by your Mac's login keychain (encrypted; usable while you are logged in).";
+      return "My key is encrypted with your Mac login. Other people and a stolen Mac can't read it. Programs running under your account, including my own terminal, could.";
     case "linux-systemd-creds":
-      return "Encrypted by systemd and tied to this user account and this machine.";
+      return (
+        "My key is encrypted and tied to this user and this machine. Programs running as this user, including my own terminal, could still ask the system to open it." +
+        (opts.tpm2 === "no" || opts.tpm2 === "partial" ? " This machine has no security chip, so a full copy of its disk contains everything needed to open it." : "")
+      );
     case "linux-secret-service":
-      return "Protected by your desktop keyring (encrypted; usable while your session is unlocked).";
+      return "My key is in your desktop keyring, encrypted with your login. Any program in your session can read it while you are logged in.";
     case "windows-dpapi":
-      return "Encrypted by Windows for your user account on this computer.";
     case "wsl-dpapi":
-      return "Encrypted by Windows for your user account (used from WSL).";
+      return "My key is encrypted by Windows for your account. Other people can't read it. Programs running under your account, including my own tools, could.";
     case "vm-protected-file":
-      return "Stored in a private file inside this agent's VM, readable only by the agent's user.";
+      return "My key is a plain file on this cloud computer. Other people can't reach it. I can, because I sign with it: so the real limits are what my profile holds and what it is allowed to do.";
     case "protected-file":
-      return "Stored in a private file only your user account can read (not encrypted).";
+      return "My key is a plain file that only this user can read. It is not encrypted. Anyone or anything that can read this user's files, including me, a backup or a disk snapshot, can copy it.";
     case "memory":
       return "Test mode: held in memory only and lost when the process ends.";
     case "remote-signer":

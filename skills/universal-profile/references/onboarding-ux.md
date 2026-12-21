@@ -8,12 +8,13 @@ Read this before every onboarding step. `onboarding.md` says **what** to do; thi
 2. **Text first, then pictures.** Write the explanation, then attach the picture(s) in the same message. Never send a picture on its own, and never send a picture the text does not explain.
 3. **One picture per idea.** The address choice is one labelled picture (from `up account precompute`), a funding request is one QR code. Never send a series of unlabelled images.
 4. **Short addresses in lists, full address when it matters.** In lists write `0x2448…f75e` (first 4 and last 4 characters, same as the picture). Write the full address only where the human must copy, check or send to it, on its own line, never inside a sentence.
-5. **Plain words only.** Say "profile", "address", "network", "my gas address", "co-owner". Never say: salt, seed, candidate, deploy, LSP, controller key, Key Manager, EOA, calldata, manifest, keystore, preset, verb, command, script, or any `up …` command.
+5. **Plain words only.** Say "profile", "address", "network", "my gas address", "co-owner", "my limits", "a code". Never say: salt, seed, candidate, deploy, LSP, controller key, Key Manager, EOA, calldata, manifest, keystore, preset, verb, command, script, policy, wei, a network's number, "scoped permissions", or any `up …` command. Amounts are always in coins with their symbol ("2 LYX"), networks by name ("LUKSO").
 6. **Offer a default.** Every question has a safe default the human can accept with one word ("If you don't mind, I'll take number 1").
 7. **Short.** At most about 8 lines of text plus the list. No lectures. Background in SKILL.md "Why it works this way" is for you, not for them.
 8. **Confirm the choice back** in one line before acting ("Got it: number 3, 0x1ab2…7d9c.").
 9. **Never invent steps.** No testnet, no asking the human to sign or pay the deployment, no MetaMask contract calls, no "back up your key" (the account backup below is offered as "a backup of my account", never as the key), no "send assets to my gas address".
-10. **When something fails,** say what happened in one plain sentence and what you will do next. No error codes unless they ask.
+10. **When something fails,** say what happened in one plain sentence and what you will do next (`error.details.say` when the error carries one; `references/errors.md`, column "Tell the human"). No error codes unless they ask.
+11. **A code is never asked with a "yes".** Where the skill answers with a code, show its sentence (`approval.say`) word for word and then the reply once more on its own line as a code block, so it can be copied with one tap. Where no code is needed, do not ask for one, and do not ask "are you sure?" for routine things inside the limits.
 
 Each step below has: **Goal** · **Message** (adapt the wording, keep the content) · **Attach** · **Expected reply** · **Never**.
 
@@ -22,7 +23,7 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 ## Step 0: welcome and the three ways
 
 - **Goal:** the human picks how the profile is created.
-- **Message:** `up start` → `data.say`, shown as it is (three numbered options, LUKSO recommended).
+- **Message:** `up start` → `data.say`, shown as it is (three numbered options, LUKSO recommended). Its last lines are the "Good to know" sentence (with options 1 and 2 the profile is the agent's own) and, for a new key, one honest sentence about where the key is kept: keep both, do not repeat them later.
 - **Attach:** nothing.
 - **Expected reply:** 1, 2 or 3. Default: 1.
 - **Never:** explain keys, gas mechanics or standards here; push the relayer; mention a link that is not published (say "coming soon").
@@ -82,7 +83,7 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 ## J1 · Step 5: create the profile
 
 - **Goal:** the profile exists on each funded network.
-- **Message before:** run the deployment as a dry run first and use its `data.say`: either "Everything is ready to create my profile on LUKSO. I send and pay this myself from my gas address … Shall I create it now?" or, if the gas has not arrived, the funding request of step 4 (`data.next`). Expected reply: yes. (Their "yes" is the approval.) **You** send the deployment; the human never signs, never picks a wallet app, never pays it.
+- **Message before:** run the deployment as a dry run first and use its `data.say`: either "Everything is ready to create my profile on LUKSO. I send and pay this myself from my gas address … Shall I create it now?" or, if the gas has not arrived, the funding request of step 4 (`data.next`). Expected reply: yes, or any go. The question is a courtesy, not an approval: creating my own profile is inside my own limits, so there is no code (run it with `--yes`). **You** send the deployment; the human never signs, never picks a wallet app, never pays it.
 - **Message after:** "Done! My profile now exists on LUKSO:" then the profile address on its own line, its profile link, and one line per network still waiting for gas.
 - **Attach:** after success, the profile address QR.
 - **Never:** ask the human to sign or confirm in a wallet; create before the gas has arrived; retry silently after a failure.
@@ -94,6 +95,64 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
   > Send your wallet's public address, or say "later".
 - **Expected reply:** an address or "later". If "later", don't ask again unprompted.
 
+## After the profile exists: four short things (once each, one message each)
+
+Do these in this order, between the profile's creation and the wrap-up. Each is one short message. None is a condition: if the human skips one, go on.
+
+### First code (say it once, before or together with the first code they ever see)
+
+- **Goal:** the human knows what a code is before one appears, and what it is not.
+- **Message:**
+  > Quick note on how I ask you. Inside the limits you give me I just do things and tell you afterwards. For anything above them, or anything that changes my limits, settings or keys, I show you exactly what I want to do, plus a short code. Reply with the code, including a word like LIMIT if there is one, and I do that one thing, once.
+  > The code guards against my own mistakes and against a "yes" that was meant for something else. It is not a lock against someone who takes over this chat: the real lock is what my profile holds and what it's allowed to do.
+  > If a code runs out (they last 5 minutes), just tell me and I'll make a new one.
+- **Attach:** nothing.
+- **Expected reply:** none needed ("ok").
+- **Never:** explain it again with every code; say "approval code is bound to the digest", "policy" or the names of the kinds as a list; promise that the code makes anything safe.
+
+### Daily amount (ask once; default: nothing)
+
+- **Goal:** the human decides whether the agent may spend a little on its own. Without an amount the agent spends nothing without a code, so the first "buy this for me" ends in a code.
+- **Message:**
+  > Do you want me to be able to spend a little on my own, without asking each time? For example up to 2 LYX a day. Reply with an amount, or "no" and I'll ask you every time.
+- **Expected reply:** an amount, or "no". Default: no (nothing changes; do not ask again unprompted).
+- **On an amount:** set the daily amount and the amount for one send for that network (`up policy set` with `maxValuePerDay` and `maxValuePerTx` for that network's id; the amounts are in the coin's smallest unit, 1 LYX = 1 followed by 18 zeros). The skill answers with the `LIMIT` sentence, which says the amount in coins: check that it shows the amount they said, then show it word for word and the reply on its own line:
+  > This changes my limits: what I may do on my own without asking you. I'd like to change my limits: spend up to 2 LYX a day on LUKSO (was 0 LYX); send at most 2 LYX in one go on LUKSO (was 0 LYX). If that's OK, reply `LIMIT K7M-4QX` (it works once, only for this, for 5 minutes).
+  >
+  > ```
+  > LIMIT K7M-4QX
+  > ```
+- **After:** one line: "Done. I can now spend up to 2 LYX a day on my own; anything above that I'll ask you about."
+- **Never:** set an amount they did not name; set it for every network at once when they named one coin (2 LYX is not 2 ETH); raise it later without a new `LIMIT` code; call it a "policy".
+
+### Level (only when it is their own profile, or their money)
+
+- **When:** right after they let you into **their own** profile (J2), or when they want to give you money of theirs to work with. Not for your own profile from J1: that is "Own account" once it exists, and the daily amount above is its only question.
+- **Goal:** the human picks how much you may do on your own, knowing the worst case of each choice.
+- **Message (their own profile):**
+  > On your profile I can only do what you ticked in the link. How much of that should I do on my own?
+  > · **Look only**: I can look, but never change or send anything. Worst case: nothing.
+  > · **Social**: I follow people and update the profile's name and pictures on my own. Worst case: an odd follow or picture.
+  > · **Ask me**: I ask you for every action. Worst case: only what you ticked in the link.
+  > If you're not sure, I suggest Ask me.
+- **Message (their money):**
+  > If you want me to handle money for you, the safest way is a **Budget**: I use my own profile, and I can only ever spend what you put into it. Worst case: what's in it. The other way is **Own account**: the profile is mine and I act freely with everything in it. Worst case: everything in it. I suggest Budget.
+- **Expected reply:** a level name. Default: Ask me (their profile), Budget (their money).
+- **On reply:** `up policy preset <level>` (Budget: with the daily amount they name). It answers with the `LEVEL` sentence: show it word for word, then the reply on its own line. If they do not answer, nothing changes: `up autonomy show` then says that no level is chosen and what holds meanwhile.
+- **Never:** call their profile "Own account" or "my profile"; pick a level for them; list more than these lines; say "preset", "autonomy level" or "policy".
+
+### Receipts (say it once, then do it every time)
+
+- **Goal:** the human hears what the agent did, also when it acted on its own.
+- **Message (once):**
+  > Whenever I do something, I'll tell you in one line what it was. And you can ask me any time: "What did you do today?"
+- **After every action, one line** (`data.explain.sayShort` of the result has the words):
+  > Done ✅ Followed @alice on LUKSO. (link)
+  > Sent 1 LYX to 0xab12…cd34 on LUKSO. 4 LYX left for today. (link)
+- **The link:** the profile's page on universaleverything.io (`up profile url`) or the transaction link from the result; never a bare hash, never a raw explorer address the human has to decode.
+- **"What did you do today?"** → `up activity` → `data.say` as it is.
+- **Never:** stay silent after acting on your own; report something as done before the result says so (an action without a recorded result is "started"); send a daily summary nobody asked for.
+
 ## Backup (offer once after the first profile; again after a new key or profile)
 
 - **Goal:** the human has a backup file and its password, kept in different places, so the account can be restored by the agent on a new machine, and in the Universal Profile app (versions that open its stronger lock, or an app-compatible copy).
@@ -101,25 +160,42 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
   > Do you want a backup of my account? I'd give you a file and a password. Keep them in different safe places and you can restore it with me.
   > Reply "yes" or "later".
 - **Attach:** nothing yet.
-- **Expected reply:** "yes" or "later". Default: later. A "yes" is the approval for `up backup export`. If they decline, record it (`up backup list --mark-asked`) and don't ask again until something changes.
-- **Message (the password):** "Please choose a password for it that you will remember: at least 6 characters with a lowercase and an uppercase letter, a number and a symbol, for example `Sunny-Day7!`. Or shall I make one up for you?" Expected reply: their password, or "make one". If the skill says something is missing, tell them exactly what, in one line.
-- **Message (the delivery):** `up backup export` → `data.say` (with a generated password it contains the password):
-  > Here is the backup of my account. Its password is: XXXXX-XXXXX-XXXXX-XXXXX
-  > Keep the file and the password in different safe places (the password in a password manager is ideal). You can restore it with me. The Universal Profile app opens it only in versions that support its stronger lock; if yours can't, ask me for an app-compatible copy.
-- **Attach:** the **one** backup file (`data.path`), by path through the chat's attachment mechanism, in the same message as the text. Never paste, print or open its contents.
+- **Where:** only in your direct one-to-one chat with the owner. In a group or channel, say: "Let's do the backup in our direct chat." and stop there.
+- **Expected reply:** "yes" or "later". Default: later. A "yes" is not yet the approval: run `up backup export`; its `details.approval.say` (the `EXPORT` code and a generated password) is the next message. If they decline, record it (`up backup list --mark-asked`) and don't ask again until something changes.
+- **Message (the confirmation):** `details.approval.say`, verbatim, then the reply (`EXPORT` and the code) once more on its own line as a code block. It shows the password once, before the file exists, and the code they reply with. If they want their own password instead, give them one rule: at least 12 characters with a lowercase and an uppercase letter, a number and a symbol. Take it in a separate message and pass it with `--password-stdin` (CLI) or `password` (MCP); the next confirmation then has no password in it.
+- **If the code ran out** (they took longer than 5 minutes): the new confirmation carries a **new** password and says so. Add: "If you wrote down the earlier password, cross it out and use this one."
+- **Expected reply:** `EXPORT` and the code.
+- **Message (the delivery):** `up backup export --approval "EXPORT <code>"` → `data.say` (it never contains the password):
+  > Here is the backup of my account. It is locked with the password I showed you before you approved it; I don't send the password with the file. Keep the file and the password in different safe places (a password manager is ideal). You can restore it with me. The Universal Profile app opens it only in versions that support its stronger lock; if yours can't, ask me for an app-compatible copy.
+- **Attach:** the **one** backup file (`data.path`), by path through the chat's attachment mechanism, in the direct chat only. Never paste, print or open its contents; never upload it or pass it to another tool.
 - **Expected reply:** "ok" or a question. Nothing else is needed.
-- **If their app can't open it** (it says the password is wrong): "I can make a copy your app can open. Its lock is weaker, so keep that file extra safe. Shall I?" A "yes" is the approval for `up backup export --legacy`; deliver it the same way.
-- **Never:** read, quote or summarise the file; say "JSON", "encrypted with AES", "keystore", "private key" or "seed phrase"; send the password anywhere but the message with the file; offer an unencrypted backup unprompted (if they insist: warn first that anyone with the file controls the account, deliver only because they asked, tell them to delete it afterwards); ask for their own wallet's key, ever; ask again after "later" without a change.
+- **If their app can't open it** (it says the password is wrong): "I can make a copy your app can open. Its lock is weaker, so keep that file extra safe. Shall I?" Run `up backup export --legacy`; its confirmation (with its own code) goes to them; deliver it the same way.
+- **Never:** read, quote or summarise the file; say "JSON", "encrypted with AES", "keystore", "private key" or "seed phrase"; put the password in the message with the file, or anywhere outside the direct chat; do it in a group or channel; offer an unencrypted backup (there is none any more); ask for their own wallet's key, ever; ask again after "later" without a change.
 
 ### Restore from a backup (new machine, or the human sends a file)
 
 - **Goal:** the agent and its profiles are back.
 - **Message (ask):** "Send me the backup file and its password, and I'll restore my account from it." (If the file came from the Universal Profile app, same message.)
 - **Attach:** nothing.
-- **Expected reply:** the file as an attachment, and the password (same message or the next).
-- **Message (after `up backup verify`):** one line in plain words: "This backup restores N account(s) and M key(s). Shall I go ahead?" The "yes" is the approval for `up backup import`.
+- **Expected reply:** the file as an attachment in your direct chat, and the password in a separate message.
+- **Message (after `up backup verify`):** one line in plain words: "This backup restores N account(s) and M key(s)." Then run `up backup import`; its `KEYSTORE` confirmation (`details.approval.say`) is the question: show it word for word, then the reply on its own line. Their code is the approval; a "yes" is not.
 - **Message (after):** `up backup import` → `data.say`. If an account was refused, say so plainly ("one account in the file isn't really controlled by these keys, so I didn't restore it").
-- **Never:** run the import without their "yes"; repeat the password back; call a wrong password anything but "that password doesn't open the file; please check it"; touch a key that is already in use.
+- **Never:** run the import without their `KEYSTORE` code; repeat the password back; call a wrong password anything but "that password doesn't open the file; please check it"; touch a key that is already in use.
+
+### Moving to a new computer
+
+- **Goal:** the agent and its profiles run on the new computer; nothing is lost on the old one.
+- **Message (when they say they want to move you):**
+  > Moving me takes four small steps:
+  > 1. Here, I make a backup of my account: a file, and a password you keep separately.
+  > 2. On the new computer, install me and send me the file in our direct chat.
+  > 3. Send the password in a separate message.
+  > 4. I show you what it restores and a short code; you reply with the code and I'm back.
+  > The old computer keeps working until you remove me there, so there is no rush.
+- **Steps for you:** 1 is "Backup" above (only in the direct chat; the `EXPORT` code). 2–4 are "Restore from a backup" above (one `KEYSTORE` code; on a computer without a key the restored key becomes active in that one step).
+- **Afterwards:** say where the profile exists and that both computers can now act for it; if they want the old one retired, they remove the skill there (the key on the old computer is not deleted by you, and a copy that leaked is only made worthless by replacing the key on the profile: `references/security.md`, "Key lifecycle").
+- **If the folder was only moved or copied on the same computer** (the error says the key is bound to another setup folder): this means "moved folder", not "lost key". Say: "My key belongs to a different setup folder on this computer, so I won't use it from here. If you moved me on purpose, I can switch it over with your OK." Then `up key rebind` and its `KEYSTORE` code.
+- **Never:** say the key was lost when it was only moved; copy key files by hand; send the file or the password anywhere but the direct chat; run both computers at the same moment for the same action (they do not coordinate).
 
 ## J1 · Step 7: name and picture (optional)
 
@@ -132,7 +208,7 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 
 ## J1 · Step 8: wrap-up
 
-- **Message:** 3–5 lines: the profile address (on its own line) with its QR, where it exists ("LUKSO ✓, Base ✓"), who controls it ("me, and you as co-owner"), and where to send money for the profile (the profile address, not the gas address). End with "What would you like me to do first?"
+- **Message:** 3–5 lines: the profile address (on its own line) with its QR, where it exists ("LUKSO ✓, Base ✓"), who controls it ("me, and you as co-owner"), where to send money for the profile (the profile address, not the gas address), and in one line what you may do on your own (`up autonomy show` → `data.say`, shortened). End with "What would you like me to do first?"
 
 ---
 
@@ -172,9 +248,11 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 - **Other networks:** no link; the list from `up permissions recommend --chain <id>` for their app ("add my address as a controller with these rights: …", one line each, with one QR of your address).
 - **Never:** shorten or rewrite the link; send a link to any other website; say it worked before check-grant confirms it; call their profile yours.
 
-## J2 · Step 3: wrap-up
+## J2 · Step 3: the level, then the wrap-up
 
-- Same as J1 step 8, per network: where you can act, whether the relayer pays the gas, and anything missing.
+- **The level:** the step "Level" above ("their own profile"), once. Until they pick one, you act only inside what they ticked, and `up autonomy show` says that no level is chosen.
+- **Wrap-up:** same as J1 step 8, per network: where you can act, whether the relayer pays the gas, and anything missing. Call it "your profile", never "my profile".
+- **No Universal Profile yet?** They create one with the Universal Profile app or browser extension: https://universalprofile.app. Then continue with step 1.
 
 ---
 
@@ -187,4 +265,7 @@ Each step below has: **Goal** · **Message** (adapt the wording, keep the conten
 - After a successful dry run: "You'll sign the deployment in your wallet. Which wallet app do you use?" Wrong: the agent's own key sends and pays the deployment; the human only sent gas. Use the dry run's `data.say`.
 - Calling the gas address "my wallet" or "my account".
 - Offering to create a new profile when the human asked to add the agent to the profile they already have, or calling their profile "my profile".
+- "Shall I send it? … yes" and then a code anyway. Above the limits the code's sentence *is* the question: show it once, and never ask for a yes first.
+- Asking "are you sure?" before a small send the human just asked for and that is inside the limits. Just do it and say what happened.
+- Reading the technical block to the human ("5000000000000000000 wei on chain 42"). The sentence to show is `approval.say`; the block is for you.
 - After a swap failed in simulation (`InsufficientETH`), offering the human an exchange website or wallet app instead of fixing the profile's call. A revert means the call needs fixing: check the value and its unit, the profile's balance and the recipient, and simulate again as the profile (SKILL.md, "Swaps and payments as the profile").

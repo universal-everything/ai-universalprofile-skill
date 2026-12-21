@@ -24,6 +24,7 @@ defineVerb({
   risk: "local",
   changesState: true, // saves the request in authorize-requests.json
   params: [
+    { name: "level", type: "string", description: "Autonomy level preset (look, social, ask-me).", enum: ["look", "social", "ask-me", "budget", "own-account"] },
     { name: "for", type: "string[]", description: `What the agent may do: ${CAPABILITIES.join(", ")} (comma separated).` },
     { name: "pay-to", type: "string[]", description: "Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts)." },
     { name: "allow-targets", type: "json", description: 'Extra AllowedCalls entries: [{"address":"0x…","callTypes":["CALL"],"selector":"0x…","standard":"*"}] (VALUE, CALL, STATICCALL).' },

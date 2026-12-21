@@ -10,10 +10,11 @@
 // consent block is shown, and only then is the real userOpHash signed — exactly
 // once, never in --dry-run; dry-run output never contains a signature.
 import { encodeFunctionData, type Address, type Hex } from "viem";
-import type { Signer, VerbContext } from "../core/types.ts";
+import type { Signer, VerbContext, Decision } from "../core/types.ts";
 import { UpError } from "../core/errors.ts";
-import { loadPolicy, policyAllows } from "../core/policy.ts";
+import { DEFAULT_USEROP_FEE_CEILING } from "../core/policy.ts";
 import { hintForRevert } from "../chain/tx.ts";
+import { releaseUnsent } from "../exec/common.ts";
 import { registerTransport, type ExecOptions, type ExecOutcome, type ExecRequest, type ExecTransport } from "../exec/transport.ts";
 import { ENTRYPOINT_V06, entryPoint06Abi } from "./constants.ts";
 import { BundlerClient, redactUrl, validateBundlerUrl } from "./bundler.ts";
@@ -45,7 +46,25 @@ export interface UserOpExecOptions extends ExecOptions {
     nonceKey?: bigint;
     /** skip the client-side permission preflight (tests of on-chain failure decoding only) */
     skipPreflight?: boolean;
+    /** the fee ceiling: the largest prefund (wei) the op may require (default DEFAULT_USEROP_FEE_CEILING) */
+    maxPrefund?: bigint;
   };
+}
+
+/**
+ * The fee ceiling of a user operation without --max-prefund (core/policy.ts): 0.01 native units. The op's
+ * requiredPrefund must not exceed the ceiling; the ceiling, not the moving gas price, is bound in the approval
+ * digest, so a preview's code still passes when gas moves, and a bundler cannot inflate the fee. A higher ceiling
+ * needs the human's code (policy-eval.ts).
+ */
+export { DEFAULT_USEROP_FEE_CEILING };
+
+/** A ceiling to suggest: twice the prefund, rounded up to one significant digit (e.g. 2,469,134 → 3,000,000). */
+export function suggestCeiling(prefund: bigint): bigint {
+  const x = prefund * 2n;
+  let p = 1n;
+  while (p * 10n <= x) p *= 10n;
+  return ((x + p - 1n) / p) * p;
 }
 
 /**
@@ -53,22 +72,22 @@ export interface UserOpExecOptions extends ExecOptions {
  * not the configured bundler needs the same consent as `bundler set` (the human's approval; dry runs excepted):
  * a bundler sees the operation and can delay or drop it.
  */
-export async function resolveBundler(ctx: VerbContext, chainId: number, override?: string | null, forceSelf = false): Promise<BundlerClient | undefined> {
-  if (forceSelf || override === null || override === "none") return undefined;
+export async function resolveBundler(ctx: VerbContext, chainId: number, override?: string | null, forceSelf = false): Promise<{ client?: BundlerClient; override?: { url: string; summary: Record<string, unknown> } }> {
+  if (forceSelf || override === null || override === "none") return {};
   const configured = (await ctx.config()).bundlers?.[String(chainId)];
-  if (override === undefined) return configured ? new BundlerClient(validateBundlerUrl(configured)) : undefined;
+  if (override === undefined) return configured ? { client: new BundlerClient(validateBundlerUrl(configured)) } : {};
   const url = validateBundlerUrl(override);
-  if (!configured || validateBundlerUrl(configured) !== url) {
-    await ctx.consent({
-      verb: "exec userop --bundler", risk: "config", chainId,
-      summary: {
-        effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`, bundler: redactUrl(url),
-        ...(configured ? { configured: redactUrl(configured) } : {}),
-        note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts",
-      },
-    });
-  }
-  return new BundlerClient(url);
+  // another bundler than the configured one is a CONFIG decision; it is folded into the user operation's own
+  // consent (one code for the whole call, kind CONFIG, the bundler in the digest)
+  const differs = !configured || validateBundlerUrl(configured) !== url;
+  return {
+    client: new BundlerClient(url),
+    ...(differs ? { override: { url, summary: {
+      effect: `send this user operation on chain ${chainId} through ${new URL(url).host} (this call only)`, bundler: redactUrl(url),
+      ...(configured ? { configured: redactUrl(configured) } : {}),
+      note: "a bundler sees every user operation it carries and can delay or drop it; only use one the human trusts",
+    } } } : {}),
+  };
 }
 
 /** What the profile will actually do: explicit calls, or the decoded raw payload. */
@@ -93,17 +112,18 @@ function decodedView(d: DecodedProfilePayload) {
  * Consent with the real economic content of the op: total native value, real target(s) and inner selector(s).
  * Payloads that change control (permissions, extensions, URD, ownership) or cannot be classified are "admin".
  */
-export async function consentForUserOp(ctx: VerbContext, req: ExecRequest, d: DecodedProfilePayload, summary: Record<string, unknown>, verb = "exec (via userop)"): Promise<void> {
-  // A batch is only autonomous if every call is inside the delegated policy.
-  if (d.risk === "write" && d.calls.length > 1 && ctx.flags.yes && !ctx.flags.approval && !ctx.flags.dryRun) {
-    const policy = await loadPolicy(ctx.home);
-    d.calls.forEach((c, i) => {
-      const v = policyAllows(policy, { verb, risk: "write", chainId: req.chainId, summary: {}, target: c.to, selector: d.innerSelectors[i], value: c.value });
-      if (!v.ok) throw new UpError("POLICY_DENIED", `outside the delegated policy: ${v.reason}`, { hint: "ask the human to approve this exact batch and pass their words with --approval", details: { confirmation: summary } });
-    });
-  }
+export async function consentForUserOp(ctx: VerbContext, req: ExecRequest, d: DecodedProfilePayload, summary: Record<string, unknown>, verb = "exec userop", bundlerOverride?: { url: string; summary: Record<string, unknown> }, feeCeiling: bigint = DEFAULT_USEROP_FEE_CEILING): Promise<Decision> {
+  // every call is checked against the policy inside requireConsent (SKILL-09), for this transport too
   const single = d.calls.length === 1 ? { target: d.calls[0].to, selector: d.innerSelectors[0] } : d.calls.length === 0 ? { target: req.profile, selector: d.selector } : {};
-  await ctx.consent({ verb, risk: d.risk, chainId: req.chainId, value: d.totalValue, ...single, calls: d.calls.map((c, i) => ({ target: c.to, selector: d.innerSelectors[i], value: c.value })), summary: { ...summary, decoded: decodedView(d) } });
+  // the fee ceiling (not the moving requiredPrefund) is bound and named in say
+  return ctx.consent({
+    verb, risk: d.risk, chainId: req.chainId, value: d.totalValue, ...single, profile: req.profile, feeCeiling,
+    ...(typeof summary.signer === "string" ? { signer: summary.signer as Address } : {}),
+    calls: d.calls.map((c) => ({ to: c.to, value: c.value, data: c.data, operation: c.operation })),
+    ...(d.calls.length ? {} : { body: { payload: buildCallData(req).toLowerCase() } }),
+    ...(bundlerOverride ? { kind: "CONFIG" as const, body: { bundler: bundlerOverride.url, ...(d.calls.length ? {} : { payload: buildCallData(req).toLowerCase() }) } } : {}),
+    summary: { ...summary, decoded: decodedView(d), ...(bundlerOverride ? { bundlerOverride: bundlerOverride.summary } : {}) },
+  });
 }
 
 export const userOpTransport: ExecTransport = {
@@ -126,7 +146,7 @@ export const userOpTransport: ExecTransport = {
       const err = preflightError(pf, { entryPoint, signer: signer.address, chainId });
       if (err) throw err;
     }
-    const bundler = await resolveBundler(ctx, chainId, opts.bundlerUrl, opts.selfBundle);
+    const { client: bundler, override: bundlerOverride } = await resolveBundler(ctx, chainId, opts.bundlerUrl, opts.selfBundle);
     if (bundler) await bundler.verify(chainId, entryPoint);
     const mode = bundler ? "bundler" : "self-bundle";
     const gasPayer = bundler
@@ -150,6 +170,7 @@ export const userOpTransport: ExecTransport = {
       path: "userop (ERC-4337, EntryPoint v0.6, Extension4337)",
       profile: s.profile,
       signer: signer.address,
+      keyManager: s.keyManager,
       entryPoint,
       extension: s.extension.linked,
       mode,
@@ -162,20 +183,33 @@ export const userOpTransport: ExecTransport = {
       signed: false,
       gasSource: prep.gasSource,
     };
+    // the fee ceiling holds before any consent (no code is spent on an op that cannot pass), also in a preview
+    const feeCeiling = opts.maxPrefund ?? DEFAULT_USEROP_FEE_CEILING;
+    summary.feeCeiling = feeCeiling.toString();
+    if (prep.requiredPrefund > feeCeiling) {
+      const suggested = suggestCeiling(prep.requiredPrefund);
+      throw new UpError("POLICY_DENIED", `requiredPrefund ${prep.requiredPrefund} wei is above the fee ceiling ${feeCeiling} wei; nothing was signed`, {
+        hint: suggested > DEFAULT_USEROP_FEE_CEILING
+          ? `a higher fee needs the human's approval code: preview with exec userop --max-prefund ${suggested} --dry-run, show details.approval.say, and re-run with the same --max-prefund and --approval "<the code from their reply>"`
+          : `re-run with exec userop --max-prefund ${suggested} (inside the default ceiling)`,
+        details: { requiredPrefund: prep.requiredPrefund.toString(), feeCeiling: feeCeiling.toString(), suggestedMaxPrefund: suggested.toString() },
+      });
+    }
     const underfunded = prep.op.paymasterAndData === "0x" && prep.deposit < prep.requiredPrefund;
     if (underfunded && !ctx.flags.dryRun) {
       throw aaUpError("AA21 didn't pay prefund", "pre-submission check", { deposit: prep.deposit, requiredPrefund: prep.requiredPrefund }, `top up the profile's EntryPoint deposit by at least ${prep.requiredPrefund - prep.deposit} wei: up account 4337 deposit --chain ${chainId} --amount ${prep.requiredPrefund - prep.deposit}`);
     }
 
-    await consentForUserOp(ctx, req, decoded, summary);
+    const decision = await consentForUserOp(ctx, req, decoded, summary, (req as { verb?: string }).verb ?? "exec userop", bundlerOverride, feeCeiling);
 
     const base = { path: "userop" as const, chainId, profile: s.profile, keyManager: s.keyManager, gasPayer, userOpHash: prep.userOpHash, confirmation: summary, warnings };
     // Dry-run: never sign. The output carries the unsigned op only (it cannot pass validation).
     if (ctx.flags.dryRun) return { ...base, status: "dry-run" };
 
     // Consent passed: sign exactly once, re-validate with the real signature, submit.
-    const signed = await signPreparedUserOp(ctx, signer, prep);
-    await validatePrepared(ctx, signed);
+    // nothing reaches the bundler or the chain before the submission: a failure up to there gives the day's counts back
+    const signed = await signPreparedUserOp(ctx, signer, prep).catch((e) => releaseUnsent(decision, e, () => false));
+    await validatePrepared(ctx, signed).catch((e) => releaseUnsent(decision, e, () => false));
     const entryCalldata = bundler ? undefined : encodeFunctionData({ abi: entryPoint06Abi, functionName: "handleOps", args: [[signed.op], signer.address] });
     const result: UserOpResult = bundler ? await submitToBundler(ctx, bundler, signed) : await selfBundle(ctx, signer, signed);
     const outcome: ExecOutcome = {

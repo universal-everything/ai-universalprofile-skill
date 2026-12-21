@@ -85,13 +85,31 @@ export function verbFromToolName(tool: string): VerbDef | undefined {
   return undefined;
 }
 
+/**
+ * Parameters removed in 2.0.0, per verb ("*" = every verb): sent anyway (hosts with cached tool schemas, old
+ * scripts), they get BAD_ARGS with a hint naming the replacement instead of a generic "unknown option". Removed
+ * values of a parameter that still exists go in REMOVED_VALUES. Session C lists the backup ones.
+ */
+export const REMOVED_PARAMS: Record<string, Record<string, string>> = {};
+export const REMOVED_VALUES: Record<string, Record<string, Record<string, string>>> = {};
+
+function assertNotRemoved(v: VerbDef, raw: Record<string, unknown>): void {
+  for (const k of Object.keys(raw)) {
+    const hint = REMOVED_PARAMS[v.name]?.[k] ?? REMOVED_PARAMS["*"]?.[k];
+    if (hint) throw new UpError("BAD_ARGS", `--${k} was removed in 2.0.0 ("${v.name}")`, { hint, details: { removed: k } });
+    const value = raw[k];
+    const vhint = typeof value === "string" ? REMOVED_VALUES[v.name]?.[k]?.[value] : undefined;
+    if (vhint) throw new UpError("BAD_ARGS", `--${k} ${value} was removed in 2.0.0 ("${v.name}")`, { hint: vhint, details: { removed: `${k}=${value}` } });
+  }
+}
+
 /** Global flags accepted by every verb (CLI: --flag; MCP: same property names). */
 export const GLOBAL_PARAMS: ParamDef[] = [
   { name: "chain", type: "string", description: "Chain id or slug/name from the registry (e.g. 42, lukso, base). Defaults to config.defaultChain." },
   { name: "profile", type: "string", description: "Universal Profile address or alias. Defaults to config.defaultProfile." },
   { name: "dry-run", type: "boolean", description: "Build, simulate and show everything but never sign or send." },
   { name: "yes", type: "boolean", description: "Agent confirms the action is within the delegated policy (policy.json). Not sufficient for admin actions without policy.allowAdmin." },
-  { name: "approval", type: "string", description: "Verbatim human approval text for this exact action (recorded in the local audit log). Required for admin actions and anything outside the delegated policy." },
+  { name: "approval", type: "string", description: "The human's one-time code for this exact action, as they replied (e.g. K7M-4QX, or LIMIT K7M-4QX). The refusal or a --dry-run preview shows the code in details/data.approval.say. Free text never approves anything; pass a code only when it appears in the human's own message." },
   { name: "json", type: "boolean", description: "Force JSON output (default when stdout is not a TTY)." },
 ];
 
@@ -147,6 +165,7 @@ export function coerceArgs(v: VerbDef, raw: Record<string, unknown>): Record<str
   const out: Record<string, any> = {};
   const defs = [...v.params, ...GLOBAL_PARAMS.filter((g) => !v.params.some((p) => p.name === g.name))];
   const known = new Set(defs.map((d) => d.name));
+  assertNotRemoved(v, raw);
   for (const k of Object.keys(raw)) {
     if (!known.has(k)) throw new UpError("BAD_ARGS", `unknown option --${k} for "${v.name}"`, { hint: `run: up ${v.name} --help` });
   }

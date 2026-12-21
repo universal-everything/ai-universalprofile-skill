@@ -61,7 +61,7 @@ export interface ExecOptions {
   /** internal: the chain preflight already ran for this request (executeAuto) */
   chainChecked?: boolean;
   /** userop only (opt-in ERC-4337 module) */
-  userop?: { bundlerUrl?: string | null; selfBundle?: boolean; paymasterAndData?: Hex; gas?: object; nonceKey?: bigint; skipPreflight?: boolean };
+  userop?: { bundlerUrl?: string | null; selfBundle?: boolean; paymasterAndData?: Hex; gas?: object; nonceKey?: bigint; skipPreflight?: boolean; maxPrefund?: bigint };
 }
 
 export interface ExecOutcome {

@@ -1,13 +1,14 @@
 // Universal Profile skill — x402 payments (loaded on demand by app.mjs)
-// Universal Profile Agent Skill v1.1.1 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
-// Built from source fingerprint 71eeed355652 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
-import { $s9, $s10, $s11, $s12, $s14, $s15, $s25, $s26, $s28, $s30, $s38, $s39 } from "./app.mjs";
+// Universal Profile Agent Skill v2.0.0 — MIT-0 — https://github.com/universal-everything/ai-universalprofile-skill
+// Built from source fingerprint 8e16506a8132 (sha256 of the bundled src/ modules and build inputs) with `npm ci && npm run build` (esbuild, unminified). Do not edit; edit src/ instead.
+import { $s11, $s12, $s13, $s17, $s19, $s20, $s27, $s34, $s35, $s37, $s39, $s47, $s49 } from "./app.mjs";
 import { createRequire as __upCreateRequire } from "node:module";
 const require = __upCreateRequire(import.meta.url);
 
 
 // src/x402/run.ts
 import { createHash, randomUUID } from "node:crypto";
+const { loadExplain } = $s27;
 import { join as join2 } from "node:path";
 import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem.mjs";
 
@@ -15,23 +16,23 @@ import { formatUnits, hashTypedData, parseAbi as parseAbi2 } from "./vendor-viem
 import { createHmac, randomBytes as randomBytes2 } from "node:crypto";
 import { join } from "node:path";
 import { encodeEventTopics, isAddress as isAddress2, parseAbi, toHex } from "./vendor-viem.mjs";
-const { UpError: UpError3 } = $s9;
-const { isJsonObject: isJsonObject2, readJsonStrict, writeJson } = $s10;
-const { assertRpcChainId, read } = $s28;
+const { UpError: UpError3 } = $s11;
+const { isJsonObject: isJsonObject2, readJsonStrict, writeJson } = $s12;
+const { assertRpcChainId, read } = $s37;
 
 // src/x402/protocol.ts
 import { randomBytes } from "node:crypto";
 import { getAddress, isAddress, maxUint256, zeroAddress } from "./vendor-viem.mjs";
-const { UpError: UpError2 } = $s9;
-const { isJsonObject } = $s10;
-const { safeEcho } = $s14;
+const { UpError: UpError2 } = $s11;
+const { isJsonObject } = $s12;
+const { safeEcho } = $s19;
 
 // src/x402/http.ts
 import { lookup } from "node:dns";
 import { get } from "node:https";
 import { isIP } from "node:net";
-const { UpError } = $s9;
-const { isBlockedAddress } = $s38;
+const { UpError } = $s11;
+const { isBlockedAddress } = $s47;
 function resourceUrl(raw) {
   const invalid = new UpError("BAD_ARGS", "use a public HTTPS URL with a DNS name, no credentials or fragment, on port 443");
   if (!URL.canParse(raw) || raw.length > 4096 || raw.includes("#") || /[\s\\]/.test(raw)) throw invalid;
@@ -455,16 +456,16 @@ async function status(ctx, args) {
 }
 
 // src/x402/run.ts
-const { assertNothingSecretToWrite } = $s15;
-const { UpError: UpError4 } = $s9;
-const { isJsonObject: isJsonObject3, paths, readJsonStrict: readJsonStrict2, writeJson: writeJson2, writeFileAtomic } = $s10;
-const { toJson } = $s11;
-const { auditEvent } = $s12;
-const { preflightProfileOnChain } = $s25;
-const { hasPermission } = $s26;
-const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s28;
-const { isValidSignature1271 } = $s30;
-const { suspendX402, x402Suspension } = $s39;
+const { assertNothingSecretToWrite } = $s20;
+const { UpError: UpError4 } = $s11;
+const { isJsonObject: isJsonObject3, paths, readJsonStrict: readJsonStrict2, writeJson: writeJson2, writeFileAtomic } = $s12;
+const { toJson } = $s13;
+const { auditEvent } = $s17;
+const { preflightProfileOnChain } = $s34;
+const { hasPermission } = $s35;
+const { assertRpcChainId: assertRpcChainId2, read: read2 } = $s37;
+const { isValidSignature1271 } = $s39;
+const { suspendX402, x402Suspension } = $s49;
 var abi2 = parseAbi2([
   "function balanceOf(address) view returns (uint256)"
 ]);
@@ -523,7 +524,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
     const seen = suspended.unreadable ? "earlier" : `on ${suspended.at ?? "an earlier date"}${suspended.origin ? ` from ${suspended.origin}` : ""}${suspended.chainId ? ` (chain ${suspended.chainId})` : ""}`;
     const old = suspended.controller ?? "<old address>";
     throw new UpError4("POLICY_DENIED", `x402 payments are suspended: paid content ${seen} contained this agent's own private key or passphrase, so the key is likely leaked`, {
-      hint: `Tell the human now that the key of controller ${old} is likely leaked and must be replaced: up key new-candidate, the human adds the new address on each network, up key activate <new address>, then up controller remove ${old}. Only then the human lifts the suspension by approving up policy set (--approval "<their exact words>"). --yes, --quote or --approval on x402 pay do not lift it.`,
+      hint: `Tell the human now that the key of controller ${old} is likely leaked and must be replaced: up key new-candidate, the human adds the new address on each network, up key activate <new address>, then up controller remove ${old}. Only then the human lifts the suspension with a LIMIT code for up policy set (its confirmation shows liftsX402Suspension). --yes, --quote or --approval on x402 pay do not lift it, and no x402 code is issued or accepted while it lasts.`,
       details: { reason: "X402_SUSPENDED", suspended }
     });
   }
@@ -579,17 +580,40 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
   const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
-  if (ctx.flags.dryRun) return {
-    data: { ...summary, dryRun: true, quote },
-    warnings: [
-      ...outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : [],
-      ...previous ? [`Check the earlier purchase with up x402 status ${previous} --chain ${chainId} before making a new one.`] : []
-    ]
-  };
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
+    chainId,
+    profile,
+    signer: signer.address,
+    payFor: new URL(url).host,
+    request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } }
+  })).catch(() => void 0);
+  const consentFor = (summaryShown, auditSummary2) => ({
+    verb: "x402 pay",
+    risk: "write",
+    chainId,
+    profile,
+    signer: signer.address,
+    summary: summaryShown,
+    body: { quote },
+    outside,
+    ...explain ? { explain } : {},
+    describe: `pay ${usd(amount)} USDC from ${profile} to ${offer.payTo} for ${shown.text} on chain ${chainId}`,
+    ...auditSummary2 ? { auditSummary: auditSummary2 } : {}
+  });
+  if (ctx.flags.dryRun) {
+    const d = await ctx.consent(consentFor(summary));
+    return {
+      data: { ...summary, dryRun: true, quote },
+      warnings: [
+        ...outside ? [`Needs the human's approval: ${outside}. Show data.approval.say, then pay with --quote ${quote} and --approval "<the code from their reply>". Approval lets this one payment through and does not change the limits.`] : [],
+        ...previous ? [`Check the earlier purchase with up x402 status ${previous} --chain ${chainId} before making a new one.`] : []
+      ]
+    };
+  }
   if (outside && args.quote === void 0) {
     throw new UpError4("POLICY_DENIED", outside, {
       details: previous ? { previous, check: `up x402 status ${previous} --chain ${chainId}` } : void 0,
-      hint: 'preview with --dry-run, show the preview to the human and pay with its --quote and --approval "<their exact words>"; this does not change the limits'
+      hint: 'preview with --dry-run: it shows the price and issues a one-time code; show its data.approval.say to the human and pay with its --quote and --approval "<the code from their reply>"; this does not change the limits'
     });
   }
   if (args.quote !== void 0 && (!Number.isSafeInteger(issued) || issued > at || at - issued > 300 || args.quote !== quote)) {
@@ -600,7 +624,7 @@ async function pay(ctx, args, get2 = request, poll = POLL) {
   const { nonce, validBefore } = typed.message;
   const record = { ...summary, nonce, validBefore: String(validBefore), hash };
   const { resource, ...auditSummary } = record;
-  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, outside });
+  await ctx.consent(consentFor(record, auditSummary));
   const fromBlock = await ctx.rpc.request(chainId, "eth_blockNumber", []);
   if (!/^0x[0-9a-f]{1,16}$/i.test(fromBlock)) throw new UpError4("RPC_UNAVAILABLE", "cannot locate the current block");
   if (monthUTC() !== month || args.quote !== void 0 && now() - issued > 300 || BigInt(now() + 6) >= validBefore) {

@@ -80,8 +80,9 @@ export function encodeValidityTimestamps(start: bigint, end: bigint): bigint {
   return (start << 128n) | end;
 }
 
+/** `unlimited`: no expiry. LSP25 treats an end of 0 as no expiry whatever the start (`_verifyValidityTimestamps`). */
 export function decodeValidityTimestamps(v: bigint): { start: bigint; end: bigint; unlimited: boolean } {
-  return { start: v >> 128n, end: v & U128, unlimited: v === 0n };
+  return { start: v >> 128n, end: v & U128, unlimited: (v & U128) === 0n };
 }
 
 /** Window [now - backdate, now + seconds]; seconds = 0 => unlimited (validityTimestamps = 0). */

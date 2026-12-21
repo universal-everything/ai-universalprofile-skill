@@ -11,18 +11,21 @@ import type { Address, BackendProbe, Hex, ProtectionInfo } from "../core/types.t
 import { KeyBackend, probeResult } from "./base.ts";
 import { addressOf, generateKey, isValidPrivateKey, normalizePrivateKey, storageId } from "./local-signer.ts";
 
+/** The test key variable (named only here, so release bundles, which drop this module, never mention it). */
+export const TEST_KEY_ENV = "UP_TEST_EPHEMERAL_KEY";
+
 const store = new Map<string, Hex>();
 let fixedKeyUsed = false;
 
 function fixedKey(): Hex | undefined {
-  const v = process.env.UP_TEST_EPHEMERAL_KEY?.trim();
+  const v = process.env[TEST_KEY_ENV]?.trim();
   if (!v) return undefined;
   const k = normalizePrivateKey(v);
   return isValidPrivateKey(k) ? k : undefined;
 }
 
 export function memoryEnabled(): boolean {
-  return Boolean(process.env.UP_TEST_EPHEMERAL_KEY?.trim());
+  return Boolean(process.env[TEST_KEY_ENV]?.trim());
 }
 
 /** Tests only: forget all in-memory keys. */

@@ -670,6 +670,7 @@ export async function submitToBundler(ctx: VerbContext, bundler: BundlerClient, 
   if (txHash) {
     const chainReceipt = await ctx.rpc.request<any>(chainId, "eth_getTransactionReceipt", [txHash]);
     if (chainReceipt) {
+      ctx.noteReceipt?.(chainId, chainReceipt);
       decoded = decodeUserOpLogs(chainReceipt.logs ?? [], userOpHash, entryPoint);
       blockNumber = BigInt(chainReceipt.blockNumber).toString();
     }

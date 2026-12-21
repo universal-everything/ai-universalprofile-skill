@@ -1,7 +1,7 @@
 // Builds the VerbContext handed to every verb.
 import { getAddress, isAddress, type Address } from "viem";
 import { readFileSync, existsSync } from "node:fs";
-import type { Flags, UpConfig, VerbContext } from "./types.ts";
+import type { ApprovalOffer, ConsentRequest, Decision, Flags, UpConfig, VerbContext } from "./types.ts";
 import { upHome, paths, readJsonStrict, writeJsonWithBackup, ensureDir, isJsonObject } from "./home.ts";
 import { withLock } from "./lock.ts";
 import { UpError } from "./errors.ts";
@@ -81,8 +81,22 @@ export function applyChangedFields(latest: UpConfig, base: UpConfig, next: UpCon
 export interface ContextOptions {
   home?: string;
   flags: Flags;
+  /** The --approval / MCP `approval` value, handed unread to the decision (src/core/approval.ts reads it). */
+  approval?: string;
+  /** The verb's coerced arguments (CLI/MCP): their normalised form is part of every digest (ConsentRequest.verbArgs). */
+  args?: Record<string, unknown>;
   /** stderr logger (CLI) or no-op (MCP) */
   log?: (m: string) => void;
+}
+
+/** Arguments that differ between the preview and the approved call, or carry secrets: never part of a digest. */
+const NOT_DIGESTED = new Set(["approval", "yes", "dry-run", "json", "quote", "password", "password-env", "password-stdin"]);
+
+/** The verb arguments as bound into a digest: without NOT_DIGESTED and without any password- or secret-shaped key. */
+export function digestArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(args)) if (v !== undefined && !NOT_DIGESTED.has(k) && !/pass(word|phrase)|secret|private|mnemonic/i.test(k)) out[k] = v;
+  return out;
 }
 
 export function createContext(opts: ContextOptions): VerbContext {
@@ -101,6 +115,11 @@ export function createContext(opts: ContextOptions): VerbContext {
   };
   const registry = createRegistry(home);
   const rpc = createRpcManager(home, registry, config);
+  const verbArgs = opts.args ? digestArgs(opts.args) : undefined;
+  /** Codes issued by --dry-run previews of this run, attached to the result by the CLI / MCP output layer. */
+  const issued: ApprovalOffer[] = [];
+  /** Explained decisions and receipts of this run (session D1): the output layer turns them into data.explain. */
+  const explained: NonNullable<ReturnType<NonNullable<VerbContext["explained"]>>> = { decisions: [], receipts: [] };
 
   const ctx: VerbContext = {
     home,
@@ -137,15 +156,15 @@ export function createContext(opts: ContextOptions): VerbContext {
       return loadSignerFromConfig(cfg, chainId ?? verbChain());
     },
     async consent(req) {
-      // Autonomous writes (--yes, no human approval) must not touch token contracts outside the
-      // delegation, whatever function or wrapper is used (allowlist; see token-guard.ts).
-      if (req.risk === "write" && !opts.flags.dryRun && !(opts.flags.approval && opts.flags.approval.trim().length >= 3)) {
-        const { loadPolicy } = await import("./policy.ts");
-        const { guardTokenMoves } = await import("./token-guard.ts");
-        await guardTokenMoves(ctx, await loadPolicy(home), req);
-      }
-      return requireConsent(home, opts.flags, req);
+      // the one decision (policy.ts → approval.ts); the --approval value is handed on unread
+      const d = await requireConsent(ctx, opts.approval, verbArgs && req.verbArgs === undefined ? { ...req, verbArgs } : req);
+      if (d.approval) issued.push(d.approval);
+      if (d.explain) explained.decisions.push({ explain: d.explain, verb: req.verb, digest: d.digest, chainId: req.chainId, via: d.via });
+      return d;
     },
+    issuedApprovals: () => [...issued],
+    explained: () => explained,
+    noteReceipt: (chainId, receipt) => void explained.receipts.push({ chainId, receipt }),
     chainId(arg) {
       const v = arg ?? opts.flags.chain;
       if (v !== undefined && v !== "") return registry.chain(v).chainId;
@@ -196,6 +215,39 @@ export function createContext(opts: ContextOptions): VerbContext {
   // Pre-load config so chainId() can see the default synchronously after the first await in verbs.
   void config().catch(() => {});
   return ctx;
+}
+
+/**
+ * The context for an action that only the human can allow, whatever the policy says (an untrusted ABI,
+ * locking the profile, renouncing, call value from the agent's gas money …): every consent of it carries
+ * `reason` as `needsHuman`, so --yes is refused and the code's confirmation names the consequence.
+ */
+export function humanRequired(ctx: VerbContext, reason: string): VerbContext {
+  return Object.create(ctx, {
+    consent: { value: (req: ConsentRequest) => ctx.consent({ ...req, needsHuman: req.needsHuman ? `${req.needsHuman}; ${reason}` : reason }) },
+  });
+}
+
+/**
+ * The context for the steps of one action the human already approved (decision via code or host): the steps
+ * listed in that confirmation (e.g. the transactions of 4337 enable) do not ask again, so one code covers one
+ * confirmed plan. A preview's steps do not issue codes of their own. Policy decisions are not carried over.
+ * Only the steps of the approved request `top` are covered (approval.ts stepsOf); anything else asks again.
+ */
+export function withinApproved(ctx: VerbContext, d: Decision, top: ConsentRequest): VerbContext {
+  if (d.via === "policy") return ctx;
+  return Object.create(ctx, {
+    consent: { value: async (req: ConsentRequest) => ((await import("./approval.ts")).stepsOf(top, req) ? { via: d.via, kind: d.kind, digest: d.digest } : ctx.consent(req)) },
+  });
+}
+
+/**
+ * The relay window (seconds or "unlimited") a relayed call with these options binds, as relay.ts computes it:
+ * --valid-from/--valid-until as given (until 0 = no expiry), else validityWindow(now, --validity ?? 600) backdated 60 s.
+ */
+export function plannedRelayWindow(o: { validitySeconds?: number; validFrom?: number | bigint; validUntil?: number | bigint } = {}): bigint | "unlimited" {
+  if (o.validFrom !== undefined || o.validUntil !== undefined) return BigInt(o.validUntil ?? 0) === 0n ? "unlimited" : BigInt(o.validUntil!) - BigInt(o.validFrom ?? 0);
+  return o.validitySeconds === 0 ? "unlimited" : BigInt(o.validitySeconds ?? 600) + 60n;
 }
 
 export async function preloadConfig(ctx: VerbContext): Promise<UpConfig> {

@@ -70,7 +70,7 @@ defineVerb({
 defineVerb({
   name: "profile link",
   group: "account",
-  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Human approval required.",
+  summary: "Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Always needs the human's CONFIG code.",
   description:
     "Normally a profile has the same address on every chain and needs no link. A link makes every verb act as (and show) the linked address on that chain only; all other chains keep the profile's address. The linked contract must be a deployed Universal Profile (LSP0) owned by an LSP6 Key Manager on that chain. Because a wrong link would send the human's assets to someone else's contract on that chain, linking and unlinking always need the human's --approval.",
   risk: "admin",
@@ -78,7 +78,7 @@ defineVerb({
     { name: "address", type: "string", description: "The profile's address on --chain (omit with --unlink).", positional: 0 },
     { name: "unlink", type: "boolean", description: "Remove the link for --chain (the chain then uses the profile's usual address again)." },
   ],
-  examples: ['up profile link 0xAddressOnBase --chain base --approval "<human\'s words>"', 'up profile link --unlink --chain base --approval "<human\'s words>"'],
+  examples: ['up profile link 0xAddressOnBase --chain base --approval "CONFIG <code from their reply>"', 'up profile link --unlink --chain base --approval "CONFIG <code from their reply>"'],
   async run(ctx, a) {
     await ctx.config();
     if (a.chain === undefined || a.chain === "") throw new UpError("BAD_ARGS", "pass the chain the address belongs to: --chain <id|name>", { hint: "a link applies to exactly one chain" });
@@ -94,7 +94,7 @@ defineVerb({
     if (a.unlink) {
       if (a.address !== undefined) throw new UpError("BAD_ARGS", "--unlink takes no address");
       if (!previous) return { data: { profile: identity, chainId, linked: null, changed: false }, text: `Your profile ${identity} has no linked address on ${where}; it uses ${identity} there.` };
-      await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
+      await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, body: { unlink: previous.toLowerCase() }, summary: { effect: `stop using ${previous} as your profile on ${where}; use ${identity} there again`, profile: identity, chain: where, removedLink: previous } });
       if (ctx.flags.dryRun) return { data: { dryRun: true, profile: identity, chainId, removedLink: previous }, text: `DRY RUN: the link ${previous} on ${where} would be removed.` };
       // only this chain's entry changes, against the latest record (a concurrent link elsewhere is kept)
       await updateProfileRecord(ctx.home, identity, (latest) => {
@@ -133,7 +133,7 @@ defineVerb({
       checks: { deployed: true, lsp0: true, keyManager: km.keyManager, agentKey: agentKey ?? null, agentIsController: agentIsController ?? null },
       note: "assets sent to your profile on this chain must go to the linked address; a wrong link would point the human to someone else's contract",
     };
-    await ctx.consent({ verb: "profile link", risk: "admin", chainId, summary, target: address });
+    await ctx.consent({ verb: "profile link", risk: "admin", chainId, profile: identity, summary, target: address, body: { link: address.toLowerCase(), previous: previous?.toLowerCase() ?? null } });
     if (ctx.flags.dryRun) return { data: { dryRun: true, ...summary }, text: `DRY RUN: on ${where} your profile would be ${address}.`, warnings };
     // the link keeps what was verified about it: the agent's key controls the linked address (a backup then lists that controller for it)
     await updateProfileRecord(ctx.home, identity, (latest) => {

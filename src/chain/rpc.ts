@@ -26,7 +26,8 @@ export class JsonRpcError extends Error {
 
 let requestId = 1;
 
-export async function rawRpc(url: string, method: string, params: unknown[] = [], timeoutMs = TIMEOUT_MS): Promise<any> {
+/** `read`: reads the answer instead of res.json() (explain/simulate.ts reads an optional method's answer up to a size limit). */
+export async function rawRpc(url: string, method: string, params: unknown[] = [], timeoutMs = TIMEOUT_MS, read?: (res: Response) => Promise<unknown>): Promise<any> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -38,7 +39,7 @@ export async function rawRpc(url: string, method: string, params: unknown[] = []
     });
     if (res.status === 429) throw new TransportError(`HTTP 429 rate limited`, true);
     if (!res.ok) throw new TransportError(`HTTP ${res.status}`, res.status >= 500);
-    const body: any = await res.json();
+    const body: any = await (read ? read(res) : res.json());
     if (body.error) throw new JsonRpcError(body.error.code, body.error.message, body.error.data);
     return body.result;
   } catch (e: any) {
@@ -168,8 +169,22 @@ export function createRpcManager(home: string, registry: Registry, getConfig: ()
     });
   }
 
+  /** One request to the endpoint in use: no failover and no demotion (an optional method is not an unhealthy node). */
+  const inUse = async (chainId: number) => (await endpoints(chainId)).find((e) => verified.has(`${chainId}:${e.url}`))?.url;
+  async function ask<T>(chainId: number, method: string, params: unknown[] = [], timeoutMs = TIMEOUT_MS, read?: (res: Response) => Promise<unknown>): Promise<T> {
+    let url = await inUse(chainId);
+    if (!url) {
+      await request(chainId, "eth_chainId");
+      url = await inUse(chainId);
+    }
+    if (!url) throw new UpError("RPC_UNAVAILABLE", `no RPC endpoint in use for chain ${chainId}`);
+    return (await rawRpc(url, method, params, timeoutMs, read)) as T;
+  }
+
   return {
     request,
+    ask,
+    inUse,
     ranked: (chainId) => {
       try {
         return registry.chain(chainId).rpcs;

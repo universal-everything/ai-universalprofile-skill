@@ -1,7 +1,9 @@
 // L1 — `systemd-creds --user` (systemd >= 256).
-//   encrypt: hex key on stdin → `systemd-creds encrypt --user --with-key=auto --name=up-signer-<addr> - -`
+//   encrypt: hex key on stdin → `systemd-creds encrypt --user --with-key=auto --name=up-signer-<addr>-<home> - -`
 //            → ciphertext on stdout → written atomically to <UP_HOME>/keys/<addr>.cred (0600)
-//   decrypt: ciphertext on stdin → `systemd-creds decrypt --user --name=up-signer-<addr> - -` → hex on stdout
+//   decrypt: ciphertext on stdin → `systemd-creds decrypt --user --name=up-signer-<addr>-<home> - -` → hex on stdout
+// 2.0 (F7): <home> hashes the real path of UP_HOME; systemd checks the embedded name, so a copy in another folder does
+// not open (KEY_BOUND_ELSEWHERE; key rebind). 1.x names (no <home>) still load. 2.0-bound keys do not load in 1.1.x.
 // The credential is AES-256-GCM under the root-only host key and/or TPM2 and
 // bound to this UID + machine; the unprivileged process goes through the
 // systemd-creds.socket Varlink service. Works unattended after reboot,
@@ -11,11 +13,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { UpError } from "../core/errors.ts";
-import { ensureDir, paths, upHome, writeFileAtomic } from "../core/home.ts";
+import { boundElsewhere, ensureDir, homeBinding, paths, upHome, writeFileAtomic } from "../core/home.ts";
 import type { BackendProbe, Hex, ProtectionInfo } from "../core/types.ts";
 import { KeyBackend, missingKeyHint, probeResult } from "./base.ts";
+import { registerSecret } from "../core/secret-guard.ts";
 import { parseSystemdVersion } from "./env.ts";
 import { resolveSystemBinary, runProcess, stderrSummary, type RunFn, type RunResult, type WhichFn } from "./proc.ts";
+
+export { homeBinding } from "../core/home.ts";
 
 export const SYSTEMD_CREDS_BIN = "systemd-creds";
 export const MIN_SYSTEMD_VERSION = 256;
@@ -25,12 +30,28 @@ export interface SystemdCredsOptions {
   platform?: NodeJS.Platform;
   dir?: () => string;
   timeoutMs?: number;
-  /** Binary resolver (default: system directories only, never $PATH). */
+  // Binary resolver (default: system directories only, never $PATH).
   which?: WhichFn;
+  // The state folder the keys are bound to (default: UP_HOME).
+  home?: () => string;
 }
 
+export type Tpm2State = "yes" | "no" | "partial";
+
+// The first line of `systemd-creds has-tpm2`: yes, no or partial (null when it says something else).
+export function parseHasTpm2(stdout: string): Tpm2State | null {
+  const first = stdout.trim().split("\n")[0]?.trim().toLowerCase();
+  return first === "yes" || first === "no" || first === "partial" ? first : null;
+}
+
+// The name a 1.x credential carries (unbound).
 export function credentialName(id: string): string {
   return `up-signer-${id}`;
+}
+
+// The name a 2.0 credential carries: bound to the state folder at `home`.
+export function boundCredentialName(id: string, home: string): string {
+  return `${credentialName(id)}-${homeBinding(home)}`;
 }
 
 export class LinuxSystemdCredsBackend extends KeyBackend {
@@ -41,9 +62,12 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
   private readonly dirFn: () => string;
   private readonly timeoutMs: number;
   private readonly which: WhichFn;
+  // The state folder keys are bound to (F7; binding and key rebind live in binding-run.ts, loaded on demand).
+  readonly homeFn: () => string;
 
   constructor(opts: SystemdCredsOptions = {}) {
     super();
+    this.homeFn = opts.home ?? upHome;
     this.which = opts.which ?? ((n) => resolveSystemBinary(n));
     this.run = opts.run ?? runProcess;
     this.platform = opts.platform ?? process.platform;
@@ -89,7 +113,16 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
     return probeResult(this, level, true, `systemd ${version}: user-scoped credential encryption works (canary round trip ok)`);
   }
 
-  private file(id: string): string {
+  // F11: a TPM2 chip? Without one a full disk copy holds everything needed to decrypt. Null: unknown.
+  async tpm2(): Promise<Tpm2State | null> {
+    if (this.platform !== "linux") return null;
+    const bin = this.which(SYSTEMD_CREDS_BIN);
+    if (!bin) return null;
+    const r = await this.run(bin, ["has-tpm2"], { timeoutMs: 10_000 });
+    return r.error ? null : parseHasTpm2(r.stdout.toString("utf8")); // a non-zero exit only means "not fully"
+  }
+
+  file(id: string): string {
     return join(this.dirFn(), `${id}.cred`);
   }
 
@@ -97,27 +130,45 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
     this.assertPlatform();
     const f = this.file(id);
     if (existsSync(f)) throw new UpError("INTERNAL", `a credential file for ${id} already exists; refusing to overwrite it`);
-    const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${credentialName(id)}`, "-", "-"], { input: privateKey, timeoutMs: this.timeoutMs });
-    if (r.error || r.code !== 0 || r.stdout.length === 0) throw this.mapError(r, "encrypt", [privateKey]);
-    await ensureDir(this.dirFn(), 0o700);
-    await writeFileAtomic(f, r.stdout, 0o600);
+    this.bin(); // the helper must exist before any folder is created
+    await ensureDir(this.dirFn(), 0o700); // then the folder: its real path is what the name binds to
+    await writeFileAtomic(f, await this.encrypt(privateKey, boundCredentialName(id, this.homeFn())), 0o600);
+  }
+
+  // Encrypts `key` under credential name `name` (the ciphertext).
+  async encrypt(key: string, name: string): Promise<Buffer> {
+    const r = await this.run(this.bin(), ["encrypt", "--user", "--with-key=auto", `--name=${name}`, "-", "-"], { input: key, timeoutMs: this.timeoutMs });
+    if (r.error || r.code !== 0 || r.stdout.length === 0) throw this.mapError(r, "encrypt", [key]);
+    return r.stdout;
+  }
+
+  // Decrypts with credential name `name` ("" turns systemd's name check off). A key that comes out is registered with the guard.
+  async decrypt(blob: Buffer, name: string): Promise<RunResult> {
+    const r = await this.run(this.bin(), ["decrypt", "--user", `--name=${name}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
+    if (!r.error && r.code === 0) registerSecret(r.stdout.toString("utf8").trim());
+    return r;
+  }
+
+  async blob(id: string): Promise<Buffer> {
+    this.assertPlatform();
+    try {
+      return await readFile(this.file(id));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new UpError("NO_SIGNER", `no systemd credential for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its systemd credential file") });
+      throw new UpError("SIGNER_LOCKED", `cannot read the credential file for ${id} (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+    }
   }
 
   protected async readSecret(id: string): Promise<string> {
-    this.assertPlatform();
-    const f = this.file(id);
-    let blob: Buffer;
-    try {
-      blob = await readFile(f);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new UpError("NO_SIGNER", `no systemd credential for ${id} in ${this.dirFn()}`, { hint: missingKeyHint("its systemd credential file") });
-      }
-      throw new UpError("SIGNER_LOCKED", `cannot read the credential file for ${id} (${(e as NodeJS.ErrnoException).code ?? "error"})`);
-    }
-    const r = await this.run(this.bin(), ["decrypt", "--user", `--name=${credentialName(id)}`, "-", "-"], { input: blob, timeoutMs: this.timeoutMs });
-    if (r.error || r.code !== 0) throw this.mapError(r, "decrypt");
-    return r.stdout.toString("utf8").trim();
+    const blob = await this.blob(id);
+    const r = await this.decrypt(blob, boundCredentialName(id, this.homeFn()));
+    if (!r.error && r.code === 0) return r.stdout.toString("utf8").trim();
+    if (r.error) throw this.mapError(r, "decrypt");
+    const legacy = await this.decrypt(blob, credentialName(id));
+    if (!legacy.error && legacy.code === 0) return legacy.stdout.toString("utf8").trim();
+    const any = await this.decrypt(blob, ""); // only to tell the cases apart; the key is never used
+    if (!any.error && any.code === 0) throw boundElsewhere(id, this.homeFn());
+    throw this.mapError(r, "decrypt");
   }
 
   protected async deleteSecret(id: string): Promise<void> {
@@ -138,7 +189,7 @@ export class LinuxSystemdCredsBackend extends KeyBackend {
     return b;
   }
 
-  private mapError(r: RunResult, action: "encrypt" | "decrypt", secrets: string[] = []): UpError {
+  mapError(r: RunResult, action: "encrypt" | "decrypt", secrets: string[] = []): UpError {
     const detail = stderrSummary(r, secrets) || r.error?.message || `exit ${r.code}`;
     if (r.error?.code === "ENOENT") return new UpError("SIGNER_BACKEND_UNAVAILABLE", "systemd-creds not found", { hint: "run: up key backend" });
     if (r.error?.code === "TIMEOUT") return new UpError("SIGNER_LOCKED", `systemd-creds did not answer (${action})`, { hint: "check that systemd-creds.socket is running: systemctl status systemd-creds.socket" });

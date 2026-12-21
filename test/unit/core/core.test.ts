@@ -5,7 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgv } from "../../../src/core/args.ts";
 import { defineVerb, coerceArgs, matchVerb, mcpToolName, inputSchema } from "../../../src/core/verbs.ts";
-import { requireConsent, policyAllows, DEFAULT_POLICY, savePolicy } from "../../../src/core/policy.ts";
+import { requireConsent, DEFAULT_POLICY, savePolicy } from "../../../src/core/policy.ts";
+import { policyFromFile } from "../../../src/verbs/autonomy-run.ts";
+import { policyAllows } from "../../../src/core/policy-eval.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { redact, releaseKeys, toJson } from "../../../src/core/json.ts";
 import { writeFileAtomic, paths } from "../../../src/core/home.ts";
@@ -66,27 +68,43 @@ describe("consent policy", () => {
     home = tmp();
   });
   const base = { json: true, dryRun: false, yes: false };
-  it("read/local never need consent; dry-run never needs consent", async () => {
-    await requireConsent(home, base, { verb: "x", risk: "read", summary: {} });
-    await requireConsent(home, { ...base, dryRun: true }, { verb: "x", risk: "admin", summary: {} });
+  // the decision with a context of this home and these flags (2.0.0: requireConsent(ctx, approvalInput, req))
+  const rc = (flags: typeof base, req: any, approval?: string) => requireConsent({ home, flags } as any, approval, req);
+  const codeOf = async (p: Promise<unknown>) => ((await p.then(() => { throw new Error("expected a refusal"); }, (e) => e)) as any).details.approval.reply as string;
+  it("read/local never need consent; dry-run never sends and issues a code when the action needs one", async () => {
+    await rc(base, { verb: "x", risk: "read", summary: {} });
+    const d = await rc({ ...base, dryRun: true }, { verb: "x", risk: "admin", summary: {} });
+    expect(d).toMatchObject({ via: "preview", approval: { code: expect.stringMatching(/^[2-9A-Z]{3}-[2-9A-Z]{3}$/) } });
+    await expect(rc(base, { verb: "x", risk: "admin", summary: {} }, d.approval!.reply)).resolves.toMatchObject({ via: "code" });
   });
   it("write needs --yes within policy, else CONSENT_REQUIRED", async () => {
-    await expect(requireConsent(home, base, { verb: "exec send", risk: "write", chainId: 42, summary: { to: "0x1" } })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
-    await requireConsent(home, { ...base, yes: true }, { verb: "exec send", risk: "write", chainId: 42, summary: {}, value: 0n });
+    await expect(rc(base, { verb: "exec send", risk: "write", chainId: 42, summary: { to: "0x1" } })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+    await rc({ ...base, yes: true }, { verb: "exec send", risk: "write", chainId: 42, summary: {}, value: 0n });
     const audit = readFileSync(paths.audit(home), "utf8");
     expect(audit).toContain('"decision":"policy"');
+    expect(audit).toContain('"digest":');
+    expect(audit).not.toContain('"approval"');
   });
-  it("native value above the policy cap is denied with --yes but allowed with --approval", async () => {
-    await expect(requireConsent(home, { ...base, yes: true }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} })).rejects.toMatchObject({ code: "POLICY_DENIED" });
-    await requireConsent(home, { ...base, approval: "yes send 1 wei" }, { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} });
+  it("native value above the policy cap is denied with --yes (with a code) and allowed with that code, never with words", async () => {
+    const req = { verb: "exec send", risk: "write", chainId: 42, value: 1n, summary: {} };
+    await expect(rc(base, req, "yes send 1 wei")).rejects.toMatchObject({ code: "APPROVAL_CODE_REQUIRED" });
+    const reply = await codeOf(rc({ ...base, yes: true }, req));
+    await expect(rc(base, { ...req, value: 2n }, reply)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    await expect(rc(base, req, reply)).resolves.toMatchObject({ via: "code", kind: "action" });
+    await expect(rc(base, req, reply)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+    expect(readFileSync(paths.audit(home), "utf8")).toContain('"decision":"code"');
   });
-  it("admin needs a human approval unless policy.allowAdmin", async () => {
-    await expect(requireConsent(home, { ...base, yes: true }, { verb: "controller add", risk: "admin", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED" });
+  it("admin needs a human code unless policy.allowAdmin", async () => {
+    await expect(rc({ ...base, yes: true }, { verb: "controller add", risk: "admin", summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
     await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true });
-    await requireConsent(home, { ...base, yes: true }, { verb: "controller add", risk: "admin", summary: {} });
+    await rc({ ...base, yes: true }, { verb: "controller add", risk: "admin", summary: {} });
+  });
+  it("a sensitive kind (CONFIG) is never covered by --yes, whatever the risk class says", async () => {
+    await savePolicy(home, { ...DEFAULT_POLICY, allowAdmin: true });
+    await expect(rc({ ...base, yes: true }, { verb: "exec (via userop)", risk: "write", kind: "CONFIG", chainId: 42, value: 0n, summary: {} })).rejects.toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "CONFIG" } } });
   });
   it("policy target/selector/chain filters", () => {
-    const p = { ...DEFAULT_POLICY, chains: [42], targets: ["0xAbC0000000000000000000000000000000000001"], selectors: ["0xa9059cbb"], maxValuePerTx: { "*": "100" }, allowTokenMoves: true, tokenTargets: ["*"] } as any;
+    const p = policyFromFile({ ...DEFAULT_POLICY, chains: [42], targets: ["0xAbC0000000000000000000000000000000000001"], selectors: ["0xa9059cbb"], maxValuePerTx: { "*": "100" }, allowTokenMoves: true, tokenTargets: ["*"] });
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 1, summary: {} }).ok).toBe(false);
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 42, target: "0xabc0000000000000000000000000000000000001", selector: "0xA9059CBB", value: 100n, summary: {} }).ok).toBe(true);
     expect(policyAllows(p, { verb: "v", risk: "write", chainId: 42, target: "0xabc0000000000000000000000000000000000002", summary: {} }).ok).toBe(false);

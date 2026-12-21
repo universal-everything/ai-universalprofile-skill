@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { loadExplain } from "../explain/load.ts";
 import { join } from "node:path";
 import { formatUnits, hashTypedData, parseAbi, type Address, type Hex } from "viem";
 import { confirmed, receiptState, resourceKey, saveAttempt, previousAttempt, settledTransaction, type Attempt } from "./status.ts";
@@ -93,7 +94,7 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
       : `on ${suspended.at ?? "an earlier date"}${suspended.origin ? ` from ${suspended.origin}` : ""}${suspended.chainId ? ` (chain ${suspended.chainId})` : ""}`;
     const old = suspended.controller ?? "<old address>";
     throw new UpError("POLICY_DENIED", `x402 payments are suspended: paid content ${seen} contained this agent's own private key or passphrase, so the key is likely leaked`, {
-      hint: `Tell the human now that the key of controller ${old} is likely leaked and must be replaced: up key new-candidate, the human adds the new address on each network, up key activate <new address>, then up controller remove ${old}. Only then the human lifts the suspension by approving up policy set (--approval "<their exact words>"). --yes, --quote or --approval on x402 pay do not lift it.`,
+      hint: `Tell the human now that the key of controller ${old} is likely leaked and must be replaced: up key new-candidate, the human adds the new address on each network, up key activate <new address>, then up controller remove ${old}. Only then the human lifts the suspension with a LIMIT code for up policy set (its confirmation shows liftsX402Suspension). --yes, --quote or --approval on x402 pay do not lift it, and no x402 code is issued or accepted while it lasts.`,
       details: { reason: "X402_SUSPENDED", suspended },
     });
   }
@@ -148,17 +149,33 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const at = now();
   const issued = ctx.flags.dryRun ? at : Number(args.quote?.split(".")[0]);
   const quote = `${issued}.${digest({ issued, summary, url, requirements: offer.accepted, identifier: offer.identifier })}`;
-  if (ctx.flags.dryRun) return {
-    data: { ...summary, dryRun: true, quote },
-    warnings: [
-      ...(outside ? [`Needs the human's approval: ${outside}. Show this preview, then pay with --quote and --approval "<their words>". Approval lets this one payment through and does not change the limits.`] : []),
-      ...(previous ? [`Check the earlier purchase with up x402 status ${previous} --chain ${chainId} before making a new one.`] : []),
-    ],
-  };
+  // Above the limits the code is bound to the quote (price, recipient, account, chain, URL, budget state): the
+  // preview (or the refused call) issues it; free text never pays (2.0.0).
+  // what the payment signature lets the seller do (an ERC-3009 transfer authorisation): who, how much, until when
+  // (a missing or broken explain chunk never stops a payment: it then goes on without the explanation)
+  const explain = await loadExplain().then((x) => x.explainSigning(ctx, {
+    chainId, profile, signer: signer.address, payFor: new URL(url).host,
+    request: { type: "typed-data", domain: { verifyingContract: offer.asset, chainId }, primaryType: "TransferWithAuthorization", message: { from: profile, to: offer.payTo, value: amount.toString(), validAfter: "0", validBefore: String(at + offer.timeout) } },
+  })).catch(() => undefined);
+  const consentFor = (summaryShown: Record<string, unknown>, auditSummary?: Record<string, unknown>) => ({
+    verb: "x402 pay", risk: "write" as const, chainId, profile, signer: signer.address, summary: summaryShown, body: { quote }, outside, ...(explain ? { explain } : {}),
+    describe: `pay ${usd(amount)} USDC from ${profile} to ${offer.payTo} for ${shown.text} on chain ${chainId}`,
+    ...(auditSummary ? { auditSummary } : {}),
+  });
+  if (ctx.flags.dryRun) {
+    const d = await ctx.consent(consentFor(summary));
+    return {
+      data: { ...summary, dryRun: true, quote },
+      warnings: [
+        ...(outside ? [`Needs the human's approval: ${outside}. Show data.approval.say, then pay with --quote ${quote} and --approval "<the code from their reply>". Approval lets this one payment through and does not change the limits.`] : []),
+        ...(previous ? [`Check the earlier purchase with up x402 status ${previous} --chain ${chainId} before making a new one.`] : []),
+      ],
+    };
+  }
   if (outside && args.quote === undefined) {
     throw new UpError("POLICY_DENIED", outside, {
       details: previous ? { previous, check: `up x402 status ${previous} --chain ${chainId}` } : undefined,
-      hint: "preview with --dry-run, show the preview to the human and pay with its --quote and --approval \"<their exact words>\"; this does not change the limits",
+      hint: "preview with --dry-run: it shows the price and issues a one-time code; show its data.approval.say to the human and pay with its --quote and --approval \"<the code from their reply>\"; this does not change the limits",
     });
   }
   if (args.quote !== undefined &&
@@ -171,10 +188,10 @@ export async function pay(ctx: VerbContext, args: Record<string, string>, get = 
   const hash = hashTypedData(typed);
   const { nonce, validBefore } = typed.message;
   const record = { ...summary, nonce, validBefore: String(validBefore), hash };
-  // Inside both limits --yes passes (policy path); above them only the human's approval, relayed in chat
-  // (--approval), lets this one payment through. Keep the full URL out of the audit log and the journal.
+  // Inside both limits --yes passes (policy path); above them only the human's code for this quote, relayed in
+  // chat (--approval), lets this one payment through. Keep the full URL out of the audit log and the journal.
   const { resource, ...auditSummary } = record;
-  await ctx.consent({ verb: "x402 pay", risk: "write", chainId, summary: record, auditSummary, outside });
+  await ctx.consent(consentFor(record, auditSummary));
   const fromBlock = await ctx.rpc.request<Hex>(chainId, "eth_blockNumber", []);
   if (!/^0x[0-9a-f]{1,16}$/i.test(fromBlock)) throw new UpError("RPC_UNAVAILABLE", "cannot locate the current block");
   if (monthUTC() !== month || (args.quote !== undefined && now() - issued > 300) || BigInt(now() + 6) >= validBefore) {

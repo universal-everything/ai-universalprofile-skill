@@ -1,23 +1,37 @@
 // Consent model (J5 "ongoing autonomy"):
 //  - local/read verbs never need consent.
 //  - write verbs pass with --yes when the action is inside the delegated policy
-//    (policy.json: chains, targets, selectors, per-chain native value cap, daily
-//    tx count). These limits are enforced by the skill (client side) — the only
-//    on-chain limits are what LSP6 enforces (permission bits, AllowedCalls,
-//    AllowedERC725YDataKeys). Outside the policy → --approval "<human text>".
-//  - admin verbs need --approval unless policy.allowAdmin is true; secret and config verbs
-//    (relayers, RPC/bundler/IPFS endpoints, default profile, aliases) always need --approval.
-//  - --dry-run never needs consent and never sends.
+//    (policy.json version 2: chains, targets, selectors, native value per transaction and per UTC day per chain,
+//    token budgets per day, the daily action count, sign-in domains, the relay window). These limits are enforced
+//    by the skill (client side) — the only on-chain limits are what LSP6 enforces (permission bits, AllowedCalls,
+//    AllowedERC725YDataKeys). Outside the policy → the human's one-time code (approval.ts).
+//  - admin verbs need a code unless policy.allowAdmin is true; secret and config verbs
+//    (relayers, RPC/bundler/IPFS endpoints, default profile, aliases) always need a code.
+//  - --dry-run never sends; a preview of an action that needs approval issues its code.
 // Every consented action is appended to the local audit log (no secrets).
-import { appendFile } from "node:fs/promises";
-import { toFunctionSelector } from "viem";
-import type { ConsentRequest, Flags } from "./types.ts";
-import { UpError } from "./errors.ts";
-import { paths, readJson, writeJson, ensureDir } from "./home.ts";
+//
+// A version-1 file (1.x) is converted in memory (plan 4.1) so what worked autonomously in 1.x keeps working; the
+// file is rewritten only by a coded policy set / policy preset. A damaged or unknown file gives the Look ceilings
+// (every write needs a code), never "*". The checks themselves live in policy-eval.ts (lazy approval chunk); the
+// conversion, levels, presets, loosening rule and autonomy show in verbs/autonomy-run.ts (lazy chunk, so app.mjs
+// stays under its 1 MiB limit).
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import type { ConsentRequest, Decision, VerbContext } from "./types.ts";
+import { paths, writeJson, ensureDir, writeFileAtomic } from "./home.ts";
 import { toJson } from "./json.ts";
 
+export type Level = "look" | "social" | "ask-me" | "budget" | "own-account" | "custom";
+export const LEVELS: readonly Level[] = ["look", "social", "ask-me", "budget", "own-account"];
+
+/** A token's budget: raw units (NFTs: items) per UTC day, or "unlimited" (as 1.x allowTokenMoves: any call to that token). */
+export interface TokenBudget {
+  perTx?: string;
+  perDay: string;
+}
+
 export interface DelegationPolicy {
-  version: 1;
+  version: 2;
+  level: Level;
   /** Chains on which the agent may act autonomously ("*" = all configured chains). */
   chains: (number | "*")[];
   /** Allowed targets (checksummed or lowercase) or "*" for any target. */
@@ -26,153 +40,181 @@ export interface DelegationPolicy {
   selectors: (string | "*")[];
   /** Max native value per transaction per chain, in wei (decimal string). "*" key = default. */
   maxValuePerTx: Record<string, string>;
-  /** Max number of write actions per UTC day (all chains). */
+  /** Max native value per UTC day per chain, in wei. "*" key = default (each chain counted on its own). */
+  maxValuePerDay: Record<string, string>;
+  /** Max number of autonomous or approved actions per UTC day (all chains). */
   maxTxPerDay: number;
-  /** x402 pay only. Decimal USDC per UTC month per chain that the agent may pay with --yes; absent means zero. */
-  x402MonthlyUSDC?: string;
-  /** x402 pay only. Highest price in decimal USDC of one payment the agent may make with --yes; absent means zero.
-   *  A payment above either x402 limit needs the human's --approval for that one payment; the limits never change. */
-  x402MaxPerPaymentUSDC?: string;
-  /** Allow admin actions (permissions/controllers/ownership/extensions) without a human approval string.
-   *  Never covers key-lifecycle ("secret") verbs or changes to this policy itself — those always need a human. */
+  /** "<chainId|*>:<token|*>" → budget. A token without an entry needs a code for any state-changing call. */
+  tokenBudgets: Record<string, TokenBudget>;
+  /** sign message without a code: well-formed EIP-4361 messages for these domains ("*": any EIP-4361 message). */
+  signing: { siweDomains: string[] };
+  /** Relay calls whose validity window is longer (or unlimited) need a code. */
+  maxRelayValiditySeconds: number;
+  /** Allow admin actions (permissions/controllers/ownership/extensions) with --yes. Never covers key, config or policy verbs. */
   allowAdmin: boolean;
-  /** Allow token/asset moves and approvals (transfers, approvals, operators, permits, bridges, withdrawals)
-   *  with --yes. Default false: each such call needs a human --approval. When true, optionally restrict
-   *  to the token contracts listed in `tokenTargets`. */
+  /** x402 pay only: decimal USDC per UTC month / per payment the agent may pay with --yes; absent means zero. */
+  x402MonthlyUSDC?: string;
+  x402MaxPerPaymentUSDC?: string;
+  /** Budget level: the human's profile the allowances come from. */
+  budget?: { sourceProfile: string; chains?: number[] };
+}
+
+/** The 1.x policy file (version 1); still read (converted in memory) and accepted by policy set. */
+export interface PolicyV1 {
+  version: 1;
+  chains: (number | "*")[];
+  targets: (string | "*")[];
+  selectors: (string | "*")[];
+  maxValuePerTx: Record<string, string>;
+  maxTxPerDay: number;
+  x402MonthlyUSDC?: string;
+  x402MaxPerPaymentUSDC?: string;
+  allowAdmin: boolean;
   allowTokenMoves: boolean;
-  /** Token contracts the agent may move/approve autonomously when allowTokenMoves is true ("*" = any). */
   tokenTargets: (string | "*")[];
 }
 
 /**
- * Selectors that move assets or grant spending rights. The skill-side policy treats
- * them like native value: autonomous (--yes) only when policy.allowTokenMoves allows it.
- * This is a client-side guard; the on-chain limit is the controller's LSP6 AllowedCalls.
- */
-export const VALUE_MOVING_SIGNATURES = [
-  // LSP7 / LSP8
-  "function transfer(address,address,uint256,bool,bytes)",
-  "function transfer(address,address,bytes32,bool,bytes)",
-  "function transferBatch(address[],address[],uint256[],bool[],bytes[])",
-  "function transferBatch(address[],address[],bytes32[],bool[],bytes[])",
-  "function authorizeOperator(address,uint256,bytes)",
-  "function authorizeOperator(address,bytes32,bytes)",
-  "function increaseAllowance(address,uint256,bytes)",
-  // ERC-20 / 721 / 1155 / 2612
-  "function transfer(address,uint256)",
-  "function transferFrom(address,address,uint256)",
-  "function approve(address,uint256)",
-  "function increaseAllowance(address,uint256)",
-  "function safeTransferFrom(address,address,uint256)",
-  "function safeTransferFrom(address,address,uint256,bytes)",
-  "function safeTransferFrom(address,address,uint256,uint256,bytes)",
-  "function safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)",
-  "function setApprovalForAll(address,bool)",
-  "function permit(address,address,uint256,uint256,uint8,bytes32,bytes32)",
-  // Permit2, WETH, EntryPoint deposit, Hyperlane, CoW
-  "function approve(address,address,uint160,uint48)",
-  "function transferFrom(address,address,uint160,address)",
-  "function withdraw(uint256)",
-  "function withdrawTo(address,uint256)",
-  "function transferRemote(uint32,bytes32,uint256)",
-  "function setPreSignature(bytes,bool)",
-] as const;
-export const VALUE_MOVING_SELECTORS: ReadonlySet<string> = new Set(VALUE_MOVING_SIGNATURES.map((s) => toFunctionSelector(s).toLowerCase()));
-
-/**
- * Verbs that always need the human's own words, whatever the policy says (allowAdmin included):
- * the policy itself, and which contract is "your profile" on a chain (profile link / unlink),
- * because a wrong link would point the human's assets at someone else's contract.
+ * Verbs that always need the human's code, whatever the policy says (allowAdmin included):
+ * the policy itself, and which contract is "your profile" on a chain (profile link / unlink).
  */
 export const ALWAYS_HUMAN_VERBS: ReadonlySet<string> = new Set(["policy set", "profile link"]);
 
-export const DEFAULT_POLICY: DelegationPolicy = {
+/**
+ * The fee ceiling of a user operation without --max-prefund: 0.01 native units (the most its prefund may charge the
+ * profile's EntryPoint deposit). Inside it the agent acts alone; a higher --max-prefund needs the human's code
+ * (policy-eval.ts), like any other action above a limit.
+ */
+export const DEFAULT_USEROP_FEE_CEILING = 10n ** 16n;
+
+/** The 1.x default (a state folder without policy.json runs on its conversion, plan 4.1). */
+export const DEFAULT_POLICY: PolicyV1 = {
   version: 1,
   chains: ["*"],
   targets: ["*"],
   selectors: ["*"],
-  maxValuePerTx: { "*": "0" }, // no native value moves without explicit policy or approval
+  maxValuePerTx: { "*": "0" },
   maxTxPerDay: 50,
   allowAdmin: false,
-  allowTokenMoves: false, // token transfers/approvals/permits need a human approval unless the human enables this
+  allowTokenMoves: false,
   tokenTargets: ["*"],
 };
 
-export async function loadPolicy(home: string): Promise<DelegationPolicy> {
-  return { ...DEFAULT_POLICY, ...(await readJson<Partial<DelegationPolicy>>(paths.policy(home), {})) };
+/** Own account, money limits 0 (D1, D7/Q8): the first policy.json of a brand-new state folder (init) and the v2 base. */
+export const INITIAL_POLICY: DelegationPolicy = {
+  version: 2,
+  level: "own-account",
+  chains: ["*"],
+  targets: ["*"],
+  selectors: ["*"],
+  maxValuePerTx: { "*": "0" },
+  maxValuePerDay: { "*": "0" },
+  maxTxPerDay: 50,
+  tokenBudgets: {},
+  signing: { siweDomains: [] },
+  maxRelayValiditySeconds: 3600,
+  allowAdmin: false,
+};
+
+/** policy.json as read: "none" (no file), else its parsed value, or "damaged" (not JSON). */
+export async function readPolicyFile(home: string): Promise<{ text?: string; raw?: unknown; state: "none" | "file" | "damaged" }> {
+  let text: string;
+  try {
+    text = await readFile(paths.policy(home), "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { state: "none" } : { state: "damaged" };
+  }
+  try {
+    return { text, raw: JSON.parse(text), state: "file" };
+  } catch {
+    return { text, state: "damaged" };
+  }
 }
 
-export async function savePolicy(home: string, p: DelegationPolicy): Promise<void> {
+/** The effective v2 policy of this state folder (the conversion lives in the lazy autonomy chunk: policyFromFile). */
+export async function loadPolicy(home: string): Promise<DelegationPolicy> {
+  const f = await readPolicyFile(home);
+  const m = await import("../verbs/autonomy-run.ts");
+  return f.state === "damaged" ? m.LOOK_CEILINGS : m.policyFromFile(f.raw);
+}
+
+export async function savePolicy(home: string, p: DelegationPolicy | PolicyV1): Promise<void> {
   await writeJson(paths.policy(home), p);
 }
 
-interface DailyCounter {
-  day: string;
-  count: number;
+/**
+ * What init writes in a brand-new state folder: the Own-account limits (money 0), but no level yet. The human has
+ * not picked a path at that point (own profile, or their own profile with the agent let in), so the file must not
+ * say "Own account" (UX review S5). `level: "custom"` with exactly these limits is "no level chosen yet".
+ */
+export const UNCHOSEN_POLICY: DelegationPolicy = { ...INITIAL_POLICY, level: "custom" };
+const unchosenText = () => toJson(UNCHOSEN_POLICY) + "\n";
+
+/** True when policy.json is still exactly what init wrote: nobody has chosen a level yet. */
+export const levelUnchosen = (text: string | undefined) => text === unchosenText();
+
+/**
+ * init in a brand-new state folder (no controller in config.json, no policy.json before this init) writes the first
+ * policy.json (the Own-account limits, money 0, no level chosen yet) with an exclusive create: never over an existing
+ * file (plan WP2 "Initial policy"). True when it wrote the file.
+ */
+export async function writeInitialPolicy(home: string): Promise<boolean> {
+  await ensureDir(home);
+  try {
+    await writeFile(paths.policy(home), unchosenText(), { flag: "wx", mode: 0o600 });
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw e;
+  }
 }
 
-function today(): string {
+/**
+ * The agent's own profile now exists (account deploy): a first policy.json that nobody changed becomes Own account
+ * (owner decision D1). The limits are byte for byte the same (INITIAL_POLICY against UNCHOSEN_POLICY), so this names
+ * the level and loosens nothing; any other file is left alone. True when it wrote the file.
+ */
+export async function chooseOwnAccount(home: string): Promise<boolean> {
+  if (!levelUnchosen((await readPolicyFile(home)).text)) return false;
+  await writeFileAtomic(paths.policy(home), toJson(INITIAL_POLICY) + "\n", 0o600);
+  return true;
+}
+
+/** Day of the UTC calendar (the counters' key). */
+export function utcDay(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function policyAllows(p: DelegationPolicy, req: ConsentRequest): { ok: boolean; reason?: string } {
-  if (req.outside) return { ok: false, reason: req.outside };
-  if (req.chainId !== undefined && !p.chains.includes("*") && !p.chains.includes(req.chainId)) return { ok: false, reason: `chain ${req.chainId} is not in policy.chains` };
-  if (req.target && !p.targets.includes("*") && !p.targets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `target ${req.target} is not in policy.targets` };
-  if (req.selector !== undefined && !p.selectors.includes("*") && !p.selectors.map((s) => s.toLowerCase()).includes(req.selector.toLowerCase())) return { ok: false, reason: `selector ${req.selector} is not in policy.selectors` };
-  if (req.selector && VALUE_MOVING_SELECTORS.has(req.selector.toLowerCase())) {
-    if (!p.allowTokenMoves) return { ok: false, reason: `function ${req.selector} moves assets or grants spending rights; policy.allowTokenMoves is false` };
-    if (req.target && !p.tokenTargets.includes("*") && !p.tokenTargets.map((t) => t.toLowerCase()).includes(req.target.toLowerCase())) return { ok: false, reason: `token ${req.target} is not in policy.tokenTargets` };
-  }
-  if (req.value !== undefined && req.value > 0n) {
-    const cap = BigInt(p.maxValuePerTx[String(req.chainId)] ?? p.maxValuePerTx["*"] ?? "0");
-    if (req.value > cap) return { ok: false, reason: `value ${req.value} wei exceeds policy.maxValuePerTx (${cap} wei) on chain ${req.chainId}` };
-  }
-  return { ok: true };
+/** The day's counters (cache/spend-<YYYY-MM-DD>.json): actions, native wei per chain, token units per "<chainId>:<token>". */
+export interface DaySpend {
+  day: string;
+  count: number;
+  native: Record<string, string>;
+  tokens: Record<string, string>;
+}
+export const spendFile = (home: string, day: string) => paths.cache(home, `spend-${day}.json`);
+
+/** The effective value of a per-chain map after the "*" fallback (absent: 0). */
+export const perChain = (m: Record<string, string>, chainId: number | string) => BigInt(m[String(chainId)] ?? m["*"] ?? "0");
+
+/** The budget that applies to a token on a chain: "<chain>:<token>", "*:<token>", "<chain>:*", then "*:*". */
+export function budgetFor(p: DelegationPolicy, chainId: number | string, token: string): TokenBudget | undefined {
+  const t = token.toLowerCase();
+  const b = p.tokenBudgets;
+  const get = (k: string) => Object.entries(b).find(([key]) => key.toLowerCase() === k)?.[1];
+  return get(`${chainId}:${t}`) ?? get(`*:${t}`) ?? get(`${chainId}:*`) ?? get("*:*");
 }
 
-export async function requireConsent(home: string, flags: Flags, req: ConsentRequest): Promise<void> {
-  if (req.risk === "local" || req.risk === "read") return;
-  if (flags.dryRun) return; // caller must not send in dry-run mode
-  const policy = await loadPolicy(home);
-  const block = { action: req.verb, risk: req.risk, chainId: req.chainId, ...req.summary };
+/** The one door to the approval chunk (lib/approval.mjs) for the other lazy chunks, so it is bundled exactly once. */
+export const loadApproval = () => import("./approval.ts");
 
-  // secret (key lifecycle), trust configuration and policy changes always need the human; admin needs the human unless delegated.
-  const needsHuman = req.risk === "secret" || req.risk === "config" || ALWAYS_HUMAN_VERBS.has(req.verb) || (req.risk === "admin" && !policy.allowAdmin);
-  let decision: "approval" | "policy" | undefined;
-  if (flags.approval && flags.approval.trim().length >= 3) decision = "approval";
-  else if (!needsHuman && flags.yes) {
-    const verdict = policyAllows(policy, req);
-    if (!verdict.ok) {
-      throw new UpError("POLICY_DENIED", `outside the delegated policy: ${verdict.reason}`, {
-        hint: "ask the human to approve this exact action and pass their words with --approval, or ask them to widen policy.json",
-        details: { confirmation: block },
-      });
-    }
-    const counterFile = paths.cache(home, "daily-counter.json");
-    const c = await readJson<DailyCounter>(counterFile, { day: today(), count: 0 });
-    const cur = c.day === today() ? c : { day: today(), count: 0 };
-    if (cur.count >= policy.maxTxPerDay) throw new UpError("POLICY_DENIED", `daily limit of ${policy.maxTxPerDay} autonomous actions reached`, { details: { confirmation: block } });
-    await writeJson(counterFile, { day: cur.day, count: cur.count + 1 });
-    decision = "policy";
-  }
-  if (!decision) {
-    const why = req.risk === "config" ? "changes which relayer, endpoint or profile the skill trusts" : "changes control of the profile";
-    throw new UpError("CONSENT_REQUIRED", needsHuman ? `"${req.verb}" ${why} and needs a human approval` : `"${req.verb}" needs --yes (within policy) or a human --approval`, {
-      hint: needsHuman
-        ? "show the confirmation block to the human, then re-run with --approval \"<their exact words>\""
-        : "re-run with --yes if this is inside the delegated policy, otherwise ask the human and pass --approval",
-      details: { confirmation: block },
-    });
-  }
-  await ensureDir(home);
-  // A verb with an audit summary (x402 pay) keeps the resource URL and the free-form approval text out of the
-  // persistent log: `decision: "approval"` records that the human's words were given.
-  const line = toJson(req.auditSummary
-    ? { at: new Date().toISOString(), decision, action: req.verb, risk: req.risk, chainId: req.chainId, ...req.auditSummary }
-    : { at: new Date().toISOString(), decision, approval: flags.approval, ...block }, false) + "\n";
-  (await import("./secret-guard.ts")).assertNothingSecretToWrite(line, "the audit log");
-  await appendFile(paths.audit(home), line, { mode: 0o600 });
+/**
+ * The one decision for an action (plan WP1): see decide() in approval.ts (a lazy chunk of the bundle, so the
+ * order, the per-call checks and the code handling live there). Returns how the action was allowed or throws.
+ */
+export async function requireConsent(ctx: VerbContext, approvalInput: string | undefined, req: ConsentRequest): Promise<Decision> {
+  if (req.risk === "local" || req.risk === "read") return { via: "policy", kind: "action", digest: "" };
+  return (await loadApproval()).decide(ctx, approvalInput, req);
 }
 
 /**

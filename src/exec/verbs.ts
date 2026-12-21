@@ -139,7 +139,7 @@ defineVerb({
   params: [...CALL_PARAMS, { name: "calls", type: "json", description: "Optional JSON array of calls (batch) instead of --to/--data." }, ...PATH_PARAMS],
   async run(ctx, a) {
     const { chainId, profile } = await chainAndProfile(ctx, a);
-    const sim: VerbContext = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => {} };
+    const sim: VerbContext = { ...ctx, flags: { ...ctx.flags, dryRun: true }, consent: async () => ({ via: "preview" as const, kind: "action" as const, digest: "" }) };
     let req: ExecRequestExt;
     let unit: (string | undefined)[];
     if (a.calls !== undefined) {
@@ -353,7 +353,7 @@ defineVerb({
   risk: "write",
   movesAssets: false, // writes only this state folder: nothing is signed or sent
   params: [{ name: "channel", type: "string", description: "Save this earlier channel of the same agent and profile instead of a new random one (decimal or 0x string, 4 to 2^128 - 1); only while none is saved." }],
-  examples: ["up nonce channel create --dry-run", 'up nonce channel create --channel <earlier channel> --approval "<human\'s words>"'],
+  examples: ["up nonce channel create --dry-run", 'up nonce channel create --channel <earlier channel> --yes'],
   async run(ctx, a) {
     const adopt = parseU(a.channel, "channel");
     if (adopt !== undefined) assertSavableChannel(adopt);
@@ -375,7 +375,7 @@ defineVerb({
         ? { note: "restored from a backup: a relayed action signed before the restore may still be pending on the earlier channel; check it first (up exec receipt <hash>) or wait until its validity window has passed. Continuing the earlier channel keeps such a call in order with new ones; a new random channel does not" }
         : {}),
     };
-    await ctx.consent({ verb: "nonce channel create", risk: st.restored ? "admin" : "write", summary });
+    await ctx.consent({ verb: "nonce channel create", risk: st.restored ? "admin" : "write", profile: identity, body: { channel: adopt !== undefined ? adopt.toString() : "random", restored: st.restored }, summary });
     if (ctx.flags.dryRun) {
       return {
         data: { dryRun: true, profile: identity, relayChannel: null, created: false, wouldCreate: { source, channel: adopt?.toString() ?? null }, restored: st.restored, scope: CHANNEL_SCOPE },

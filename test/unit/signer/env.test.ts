@@ -8,12 +8,13 @@ function deps(over: Partial<EnvDeps> & { files?: Record<string, string>; virt?: 
     platform: over.platform ?? "linux",
     env: over.env ?? {},
     readFile: (p) => files[p] ?? null,
-    exists: (p) => p in files,
+    // the helpers live in the system folders (F10: started by absolute path only)
+    exists: (p) => p in files || p === "/usr/bin/systemd-detect-virt" || p === "/usr/bin/systemd-creds",
     run:
       over.run ??
       fakeRun((cmd) => {
-        if (cmd === "systemd-detect-virt") return over.virt === undefined || over.virt === null ? enoent(cmd) : { code: over.virt === "none" ? 1 : 0, stdout: out(over.virt + "\n") };
-        if (cmd === "systemd-creds") return over.systemd ? { stdout: out(over.systemd) } : enoent(cmd);
+        if (cmd === "/usr/bin/systemd-detect-virt") return over.virt === undefined || over.virt === null ? enoent(cmd) : { code: over.virt === "none" ? 1 : 0, stdout: out(over.virt + "\n") };
+        if (cmd === "/usr/bin/systemd-creds") return over.systemd ? { stdout: out(over.systemd) } : enoent(cmd);
         if (cmd === "/usr/sbin/sysctl") return { stdout: out("0\n") };
         return enoent(cmd);
       }),

@@ -288,7 +288,7 @@ describe("nonce channel shows; nonce channel create is a controlled write of per
     expect(readFileSync(recordFile(home, A), "utf8")).toBe(before);
     const adopted = await run(testContext(home, undefined, { yes: false, approval: "human: continue the earlier channel" }), "nonce channel create", { profile: A, channel: "98765432109876543210" });
     expect(adopted.data).toMatchObject({ created: true, relayChannel: { channel: "98765432109876543210", source: "adopted" } });
-    expect(auditLines(home)).toEqual([expect.objectContaining({ action: "nonce channel create", decision: "approval", restored: true })]);
+    expect(auditLines(home)).toEqual([expect.objectContaining({ action: "nonce channel create", decision: "code", kind: "action", restored: true })]);
   });
 
   it("MCP: up_nonce_channel is read-only, up_nonce_channel_create is not (and is not destructive); its dry run writes nothing", async () => {

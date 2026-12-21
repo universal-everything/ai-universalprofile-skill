@@ -32,8 +32,8 @@ export const LINK_LIMITS = { maxNameLength: 48, maxPurposeLength: 200, maxAllowe
 
 /** What each capability lets the agent do: `summary` for the agent, `human` for the person. */
 export const CAPABILITY_TEXT: Record<Capability, { summary: string; human: string }> = {
-  tokens: { summary: "CALL to any contract that reports an LSP7 interface id, any function (use and send every LSP7 token the profile holds)", human: "use and send your tokens" },
-  nfts: { summary: "CALL to any contract that reports an LSP8 interface id, any function (use and send every NFT the profile holds)", human: "use and send your NFTs" },
+  tokens: { summary: "CALL to any contract that reports an LSP7 interface id, any function (use and send every LSP7 token the profile holds)", human: "send any of your tokens, any amount, to anyone, without asking you each time" },
+  nfts: { summary: "CALL to any contract that reports an LSP8 interface id, any function (use and send every NFT the profile holds)", human: "send any of your NFTs to anyone, without asking you each time" },
   social: { summary: "CALL to the LSP26 follower registry: follow, unfollow, followBatch, unfollowBatch", human: "follow and unfollow profiles for you" },
   profile: { summary: "SETDATA on the LSP3Profile key only (name, description, pictures, links, tags)", human: "update your profile name, description and pictures" },
   pay: { summary: "TRANSFERVALUE to the listed recipients only (LSP6 limits recipients, not amounts)", human: "send LYX from your profile to the people you named (with no amount limit)" },

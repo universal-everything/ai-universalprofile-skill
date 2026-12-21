@@ -149,36 +149,49 @@ export async function gasCheck(ctx: VerbContext, from: Address, req: TxRequest):
   return { gas, maxCostWei, balanceWei, shortfallWei, suggestedFundingWei, enough: shortfallWei === 0n };
 }
 
+/** Errors of sendTx thrown before the transaction reached the network (nothing broadcast: a consent's counters may be given back). */
+export const notBroadcast = new WeakSet<object>();
+const unsent = (e: unknown) => {
+  if (e && typeof e === "object") notBroadcast.add(e);
+  return e;
+};
+
 export async function sendTx(ctx: VerbContext, signer: Signer, req: TxRequest): Promise<TxOutcome> {
   const from = signer.address;
-  // 1) simulate (contract creation: simulate too)
-  await simulate(ctx, { ...req, from });
-  if (ctx.flags.dryRun) return { chainId: req.chainId, from, to: req.to, status: "dry-run" };
+  let nonce: number;
+  let raw: Hex;
+  try {
+    // 1) simulate (contract creation: simulate too)
+    await simulate(ctx, { ...req, from });
+    if (ctx.flags.dryRun) return { chainId: req.chainId, from, to: req.to, status: "dry-run" };
 
-  // 2) gas, nonce, fees
-  let gas = req.gas;
-  if (!gas) {
-    const est = BigInt(
-      await ctx.rpc.request<Hex>(req.chainId, "eth_estimateGas", [
-        { from, to: req.to, data: req.data ?? "0x", value: req.value ? `0x${req.value.toString(16)}` : undefined },
-      ]),
-    );
-    gas = (est * 125n) / 100n + 10_000n;
-  }
-  const nonce = Number(BigInt(await ctx.rpc.request<Hex>(req.chainId, "eth_getTransactionCount", [from, "pending"])));
-  const fee = await fees(ctx, req.chainId);
-  const balance = BigInt(await ctx.rpc.request<Hex>(req.chainId, "eth_getBalance", [from, "latest"]));
-  const maxCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n) + (req.value ?? 0n);
-  if (balance < maxCost) {
-    throw new UpError("TX_FAILED", `controller ${from} has insufficient native balance on chain ${req.chainId} (has ${balance} wei, needs up to ${maxCost} wei)`, {
-      hint: `you are out of gas on chain ${req.chainId}. If a relayer pays for this profile there, send through it instead (--via relay; check: up relayer quota --chain ${req.chainId}). Otherwise ask the human for a top-up in plain words with dollar values: up funding suggest --chain ${req.chainId} --purpose refill (QR: up display address ${from} --chain ${req.chainId})`,
-      details: { balance, maxCost },
-    });
-  }
+    // 2) gas, nonce, fees
+    let gas = req.gas;
+    if (!gas) {
+      const est = BigInt(
+        await ctx.rpc.request<Hex>(req.chainId, "eth_estimateGas", [
+          { from, to: req.to, data: req.data ?? "0x", value: req.value ? `0x${req.value.toString(16)}` : undefined },
+        ]),
+      );
+      gas = (est * 125n) / 100n + 10_000n;
+    }
+    nonce = Number(BigInt(await ctx.rpc.request<Hex>(req.chainId, "eth_getTransactionCount", [from, "pending"])));
+    const fee = await fees(ctx, req.chainId);
+    const balance = BigInt(await ctx.rpc.request<Hex>(req.chainId, "eth_getBalance", [from, "latest"]));
+    const maxCost = gas * (fee.maxFeePerGas ?? fee.gasPrice ?? 0n) + (req.value ?? 0n);
+    if (balance < maxCost) {
+      throw new UpError("TX_FAILED", `controller ${from} has insufficient native balance on chain ${req.chainId} (has ${balance} wei, needs up to ${maxCost} wei)`, {
+        hint: `you are out of gas on chain ${req.chainId}. If a relayer pays for this profile there, send through it instead (--via relay; check: up relayer quota --chain ${req.chainId}). Otherwise ask the human for a top-up in plain words with dollar values: up funding suggest --chain ${req.chainId} --purpose refill (QR: up display address ${from} --chain ${req.chainId})`,
+        details: { balance, maxCost },
+      });
+    }
 
-  // 3) sign + send
-  const tx: TransactionSerializable = { chainId: req.chainId, to: req.to, data: req.data, value: req.value ?? 0n, gas, nonce, ...fee } as TransactionSerializable;
-  const raw = await signer.signTransaction(tx);
+    // 3) sign + send
+    const tx: TransactionSerializable = { chainId: req.chainId, to: req.to, data: req.data, value: req.value ?? 0n, gas, nonce, ...fee } as TransactionSerializable;
+    raw = await signer.signTransaction(tx);
+  } catch (e) {
+    throw unsent(e);
+  }
   // The hash is known before submission. Ambiguous submission errors (timeouts, "already known",
   // "nonce too low" after a failover) must never lead to a rebuilt second transaction: we look the
   // hash up instead and always report hash + nonce so the agent can check before retrying.
@@ -189,7 +202,7 @@ export async function sendTx(ctx: VerbContext, signer: Signer, req: TxRequest): 
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).toLowerCase();
     const ambiguous = !(e instanceof JsonRpcError) || /already known|known transaction|nonce too low|already imported|replacement transaction underpriced/.test(msg);
-    if (!ambiguous) throw e;
+    if (!ambiguous) throw unsent(e); // the node refused it
     const seen = await ctx.rpc.request<unknown>(req.chainId, "eth_getTransactionByHash", [hash]).catch(() => null);
     if (!seen) {
       throw new UpError("TX_FAILED", `submission of ${hash} on chain ${req.chainId} is ambiguous: ${(e as Error)?.message ?? e}`, {
@@ -206,6 +219,7 @@ export async function sendTx(ctx: VerbContext, signer: Signer, req: TxRequest): 
   let receipt: TransactionReceipt;
   try {
     receipt = await waitForReceipt(ctx, req.chainId, hash);
+    ctx.noteReceipt?.(req.chainId, receipt);
   } catch (e) {
     throw new UpError("TX_FAILED", `no receipt yet for ${hash} on chain ${req.chainId}`, {
       hint: `the transaction may still be pending — do NOT resend; check later with: up exec receipt ${hash} --chain ${req.chainId}`,

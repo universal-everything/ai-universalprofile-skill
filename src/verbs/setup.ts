@@ -1,4 +1,7 @@
-// Setup verbs: doctor, config, chains, chains rpc.
+// Setup verbs: doctor, config, chains, chains rpc (policy and autonomy verbs: autonomy.ts).
+import { loadExplain } from "../explain/load.ts";
+import "./autonomy.ts";
+import { toJson } from "../core/json.ts";
 import { getAddress, isAddress } from "viem";
 import { existsSync, accessSync, constants, readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -7,8 +10,7 @@ import { skillDir } from "../core/assets.ts";
 import { defineVerb } from "../core/verbs.ts";
 import { UpError } from "../core/errors.ts";
 import { ensureDir } from "../core/home.ts";
-import { loadPolicy, savePolicy, DEFAULT_POLICY } from "../core/policy.ts";
-import { liftX402Suspension, x402Suspension } from "../x402/suspension.ts";
+import { meetsNodeFloor } from "../core/node-floor.ts";
 import { VERSION, SOURCE } from "../version.ts";
 import { addChain, findRpcs, refreshRegistry } from "../chain/discovery.ts";
 import { LSP } from "../chain/registry.ts";
@@ -81,8 +83,8 @@ defineVerb({
   params: [{ name: "offline", type: "boolean", description: "Skip network checks." }],
   async run(ctx, a) {
     const checks: { name: string; ok: boolean; detail: string; remedy?: string }[] = [];
-    const major = Number(process.versions.node.split(".")[0]);
-    checks.push({ name: "node", ok: major >= 22, detail: `Node ${process.versions.node}`, remedy: major >= 22 ? undefined : "install Node >= 22 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
+    const nodeOk = meetsNodeFloor();
+    checks.push({ name: "node", ok: nodeOk, detail: `Node ${process.versions.node}`, remedy: nodeOk ? undefined : "install Node >= 22.14 in user space (no admin): https://nodejs.org/en/download (tarball) or nvm/fnm/Volta" });
     try {
       await ensureDir(ctx.home);
       accessSync(ctx.home, constants.W_OK);
@@ -136,6 +138,12 @@ defineVerb({
         if (!(await b.has(k.address).catch(() => true))) checks.push({ name: k.name, ok: false, detail: `the agent's key ${k.address} is missing from ${k.backend}`, remedy: missingKeyHint(k.backend) });
       }
     } catch {}
+    // key storage (WP4): is the key bound to this folder (F7), and which host guard can be seen (never "safe")
+    try {
+      const { hostGuardCheck, keyBindingCheck } = await import("../backup/run.ts");
+      checks.push(...(await keyBindingCheck(cfg)));
+      checks.push(hostGuardCheck(ctx.home));
+    } catch {}
     const chainReports: unknown[] = [];
     if (!a.offline) {
       for (const id of cfg.chains ?? (cfg.defaultChain ? [cfg.defaultChain] : [])) {
@@ -145,6 +153,9 @@ defineVerb({
         checks.push({ name: `rpc:${id}`, ok, detail: ok ? `${health.filter((h) => h.ok).length} healthy endpoint(s)` : "no healthy endpoint", remedy: ok ? undefined : `run: up chains rpc find ${id}` });
       }
     }
+    // policy.json (plan 4.1): the level and every 1.x conversion; a damaged or unknown file (the Look limits apply);
+    // and whether the host's own confirmation box is on (WP3)
+    checks.push(...(await (await import("./autonomy-run.ts")).doctorChecks(ctx.home)));
     const allOk = checks.every((c) => c.ok);
     return {
       data: { version: VERSION, source: SOURCE, platform: `${process.platform}-${process.arch}`, home: ctx.home, checks, custodyWarnings, signerBackends: backends, chains: chainReports, ok: allOk },
@@ -197,7 +208,7 @@ defineVerb({
   summary: "Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).",
   description:
     "IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. " +
-    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.`,
+    `default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself while no other default is set) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.`,
   risk: "config",
   params: [
     { name: "key", type: "string", description: `one of ${CONFIG_KEYS.join(", ")}`, positional: 0, required: true, enum: CONFIG_KEYS },
@@ -267,53 +278,26 @@ defineVerb({
         setKey("kuboAuth", v || undefined);
         break;
     }
-    if (needsHuman) {
+    // the agent's own profile, deployed from this state folder, needs no code as the default (owner decision 2026-12-19);
+    // proved from the record `account deploy` wrote, never from the arguments (explain/run.ts ownDeployedProfile)
+    // and never in place of a default that is already set. If the proof cannot be made (also when the explain chunk
+    // does not load), the code is asked as for any other address.
+    let own: (() => Promise<void>) | undefined;
+    if (a.key === "default-profile") {
+      try {
+        own = await (await loadExplain()).ownDefaultProfile(ctx, cfg.defaultProfile!, summary.replaces as string | undefined);
+      } catch {}
+    }
+    if (needsHuman && !own) {
       // which profile the agent acts for and which endpoints it trusts: the human decides (SKILL-12); values are validated first
       await ctx.consent({ verb: "config set", risk: "config", summary });
-      if (ctx.flags.dryRun) return { data: { dryRun: true, key: a.key }, text: `Dry run: ${a.key} would be saved` };
     }
+    if (needsHuman && ctx.flags.dryRun) return { data: { dryRun: true, key: a.key, ...(own ? { ownProfile: true } : {}) }, text: `Dry run: ${a.key} would be saved` };
     await ctx.saveConfig(cfg);
+    await own?.(); // the audit line a coded change would have left
     // never echo values: credentials must not come back into the conversation
     const secret = a.key === "ipfs-upload-key" || a.key === "pinata-jwt" || a.key === "kubo-auth" || a.key === "etherscan-key";
-    return { data: { saved: a.key, ...(secret ? { stored: v ? "[redacted]" : "removed" } : {}) }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
-  },
-});
-
-defineVerb({
-  name: "policy show",
-  group: "setup",
-  summary: "Show the delegated-autonomy policy (skill-side limits; on-chain limits are the LSP6 permissions).",
-  risk: "local",
-  params: [],
-  async run(ctx) {
-    return { data: await loadPolicy(ctx.home) };
-  },
-});
-
-defineVerb({
-  name: "policy set",
-  group: "setup",
-  summary: "Replace the delegated-autonomy policy with a JSON document (human approval required).",
-  description: "Fields: chains (ids or \"*\"), targets, selectors, maxValuePerTx {chainId|\"*\": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.",
-  risk: "admin",
-  params: [{ name: "policy", type: "json", description: "Full policy JSON.", positional: 0, required: true }],
-  async run(ctx, a) {
-    const p = { ...DEFAULT_POLICY, ...(typeof a.policy === "object" ? a.policy : {}) };
-    for (const field of ["x402MonthlyUSDC", "x402MaxPerPaymentUSDC"] as const) {
-      const v = p[field];
-      if (v !== undefined && (typeof v !== "string" || !/^(0|[1-9][0-9]{0,71})(\.[0-9]{1,6})?$/.test(v))) throw new UpError("BAD_ARGS", `${field} must be a non-negative decimal string with at most six fractional digits`);
-    }
-    // A suspended x402 pay (the agent's key appeared in paid content) is lifted only here, by the human's approval,
-    // which is always required for policy set. The confirmation shows it; it holds no origin or nonce (audit log).
-    const suspended = await x402Suspension(ctx.home);
-    const lifts = suspended && { since: suspended.at ?? "unknown", ...(suspended.chainId && { chainId: suspended.chainId }), ...(suspended.controller && { leakedController: suspended.controller }),
-      note: "x402 pay resumes. Approve only after the leaked key has been replaced and removed from the profile." };
-    await ctx.consent({ verb: "policy set", risk: "admin", summary: { newPolicy: p, ...(lifts && { liftsX402Suspension: lifts }) } });
-    if (ctx.flags.dryRun) return { data: { dryRun: true, policy: p, ...(lifts && { liftsX402Suspension: lifts }) } };
-    await savePolicy(ctx.home, p);
-    if (!suspended) return { data: p, text: "policy saved" };
-    await liftX402Suspension(ctx.home);
-    return { data: { ...p, x402SuspensionLifted: true }, text: "policy saved; the x402 suspension is lifted" };
+    return { data: { saved: a.key, ...(own ? { ownProfile: true } : {}), ...(secret ? { stored: v ? "[redacted]" : "removed" } : {}) }, text: secret && !v ? `removed ${a.key}` : `saved ${a.key}` };
   },
 });
 
@@ -455,7 +439,7 @@ defineVerb({
   group: "chains",
   summary: "Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.",
   description:
-    "Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval \"<their exact words>\" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.",
+    "Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval \"<the code from their reply>\" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.",
   risk: "config",
   params: [
     { name: "chain", type: "string", description: "Chain id or slug.", positional: 0, required: true },

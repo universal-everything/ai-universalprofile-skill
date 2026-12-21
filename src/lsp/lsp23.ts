@@ -580,7 +580,8 @@ export async function deployFromManifest(ctx: VerbContext, signer: Signer, m: De
       details: { reason: "needs-gas", gas: gasInfo },
     });
   }
-  await ctx.consent({ verb, risk: "write", chainId, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) as Hex });
+  // the digest binds the deployment call itself, not the gas estimate shown in the confirmation (it moves with the gas price)
+  await ctx.consent({ verb, risk: "write", chainId, profile: m.profile, signer: signer.address, summary: confirmation, value: 0n, target: factory, selector: m.deployCalldata.slice(0, 10) as Hex, calls: [{ to: factory, value: 0n, data: m.deployCalldata }] });
   if (ctx.flags.dryRun) return { chainId, profile: m.profile, keyManager: m.keyManager, status: "dry-run", onChainCompute, prerequisites, confirmation, gas: gasInfo };
   const tx = await sendTx(ctx, signer, { chainId, to: factory, data: m.deployCalldata });
   const verified = await verifyDeployment(ctx, chainId, m);

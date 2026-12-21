@@ -18,7 +18,7 @@ const lines = [
     app.GLOBAL_PARAMS.map((p) => `\`--${p.name}\``).join(", ") +
     ".",
   "",
-  `Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile; needs \`--yes\` inside the delegated policy or \`--approval\`), **admin** (changes control/permissions; needs \`--approval\` with the human's words), **secret** (key lifecycle).`,
+  `Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile: \`--yes\` inside the limits the human set, above them the one-time code from their reply as \`--approval\`), **admin** (changes control or permissions: the code, unless the limits allow such changes), **config** (relayers, connections, the default profile: always a \`CONFIG\` code), **secret** (key lifecycle: always a \`KEYSTORE\` or \`EXPORT\` code). Words never approve anything.`,
   "",
   "## Index",
   "",

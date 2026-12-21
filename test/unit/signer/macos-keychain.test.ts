@@ -4,19 +4,23 @@ import { execFileSync } from "node:child_process";
 import { recoverMessageAddress } from "viem";
 import { KEYCHAIN_LABEL, MacosKeychainBackend, SECURITY_BIN } from "../../../src/signer/macos-keychain.ts";
 import { catchErr, enoent, errorText, fakeRun, out } from "./helpers.ts";
+import { bindingTag } from "../../../src/core/home.ts";
+import { keyBinding, rebindKey } from "../../../src/signer/binding-run.ts";
 
-/** Fake `security` binary backed by a Map (service|account → secret). */
+/** Fake `security` binary backed by a Map (service|account → secret); the comment (-j, "icmt") in `comments`. */
 function fakeSecurity(opts: { readExit?: number; readStderr?: string; timeout?: boolean } = {}) {
   const items = new Map<string, string>();
+  const comments = new Map<string, string | undefined>();
   const run = fakeRun((cmd, args, input) => {
     expect(cmd).toBe(SECURITY_BIN);
     if (args[0] === "default-keychain") return { stdout: out('    "/Users/test/Library/Keychains/login.keychain-db"\n') };
     if (args[0] === "-i") {
-      const m = /^add-generic-password -s (\S+) -a (\S+) -l "([^"]+)" -w ([0-9a-f]+)\n$/.exec(input);
+      const m = /^add-generic-password (-U )?-s (\S+) -a (\S+) -l "([^"]+)" (?:-j (\S+) )?-w ([0-9a-f]+)\n$/.exec(input);
       if (!m) return { code: 1, stderr: "bad command" };
-      const k = `${m[1]}|${m[2]}`;
-      if (items.has(k)) return { code: 45, stderr: "security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.\nadd-generic-password: returned -25299" };
-      items.set(k, m[4]);
+      const k = `${m[2]}|${m[3]}`;
+      if (items.has(k) && !m[1]) return { code: 45, stderr: "security: SecKeychainItemCreateFromContent (<default>): The specified item already exists in the keychain.\nadd-generic-password: returned -25299" };
+      items.set(k, m[6]);
+      comments.set(k, m[5]);
       return { code: 0 };
     }
     const s = args[args.indexOf("-s") + 1];
@@ -26,7 +30,9 @@ function fakeSecurity(opts: { readExit?: number; readStderr?: string; timeout?: 
     if (args[0] === "find-generic-password") {
       if (opts.readExit !== undefined) return { code: opts.readExit, stderr: opts.readStderr ?? "" };
       if (!items.has(k)) return { code: 44, stderr: "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." };
-      return args.includes("-w") ? { stdout: out(items.get(k) + "\n") } : { stdout: out(`keychain: "/Users/test/Library/Keychains/login.keychain-db"\nclass: "genp"\n`) };
+      // the attribute list as /usr/bin/security prints it (checked on macOS with a throwaway keychain)
+      const icmt = comments.get(k) === undefined ? "<NULL>" : `"${comments.get(k)}"`;
+      return args.includes("-w") ? { stdout: out(items.get(k) + "\n") } : { stdout: out(`keychain: "/Users/test/Library/Keychains/login.keychain-db"\nclass: "genp"\nattributes:\n    "acct"<blob>="${a}"\n    "icmt"<blob>=${icmt}\n    "svce"<blob>="${s}"\n`) };
     }
     if (args[0] === "delete-generic-password") {
       if (!items.delete(k)) return { code: 44, stderr: "not found" };
@@ -34,22 +40,23 @@ function fakeSecurity(opts: { readExit?: number; readStderr?: string; timeout?: 
     }
     return { code: 1, stderr: "unexpected" };
   });
-  return { run, items };
+  return { run, items, comments };
 }
 
 const darwin = { platform: "darwin" as const, exists: () => true };
+const homeA = "/Users/test/.universal-profile";
 
 describe("macos-keychain (mocked /usr/bin/security)", () => {
   it("stores via `security -i` stdin with the exact command shape and never puts the key in argv", async () => {
     const { run, items } = fakeSecurity();
-    const b = new MacosKeychainBackend({ run, ...darwin });
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
     const address = await b.create();
     const secret = [...items.values()][0];
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
 
     const add = run.calls.find((c) => c.args[0] === "-i")!;
     expect(add.args).toEqual(["-i"]);
-    expect(add.input).toBe(`add-generic-password -s universal-profile -a ${address.toLowerCase()} -l "${KEYCHAIN_LABEL}" -w ${secret}\n`);
+    expect(add.input).toBe(`add-generic-password -s universal-profile -a ${address.toLowerCase()} -l "${KEYCHAIN_LABEL}" -j ${bindingTag(homeA)} -w ${secret}\n`);
     expect(add.input).not.toMatch(/\s-A(\s|$)/);
     expect(add.input).not.toMatch(/\s-T(\s|$)/);
     expect(add.input).not.toMatch(/\s-U(\s|$)/);
@@ -75,7 +82,7 @@ describe("macos-keychain (mocked /usr/bin/security)", () => {
     try {
       process.env.UP_KEYCHAIN_SERVICE = "up-test.svc_1";
       const { run } = fakeSecurity();
-      const b = new MacosKeychainBackend({ run, ...darwin });
+      const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
       await b.create();
       expect(run.calls.find((c) => c.args[0] === "-i")!.input).toContain("-s up-test.svc_1 ");
       process.env.UP_KEYCHAIN_SERVICE = 'evil" -A';
@@ -88,7 +95,7 @@ describe("macos-keychain (mocked /usr/bin/security)", () => {
 
   it("maps -25308 (interaction not allowed) to SIGNER_LOCKED without leaking", async () => {
     const { run } = fakeSecurity({ readExit: 36, readStderr: "security: SecKeychainSearchCopyNext: User interaction is not allowed." });
-    const b = new MacosKeychainBackend({ run, ...darwin });
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
     const e = await catchErr(b.load("0x70997970C51812dc3A010C7d01b50e0d17dc79C8"));
     expect(e.code).toBe("SIGNER_LOCKED");
     expect(e.message).toContain("-25308");
@@ -120,7 +127,7 @@ describe("macos-keychain (mocked /usr/bin/security)", () => {
       }
       return { code: 1 };
     });
-    const b = new MacosKeychainBackend({ run, ...darwin });
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
     const e = await catchErr(b.create());
     expect(e.code).toBe("SIGNER_LOCKED");
     expect(items.size).toBe(1);
@@ -136,7 +143,7 @@ describe("macos-keychain (mocked /usr/bin/security)", () => {
       if (args[0] === "-i") return { code: 1, stderr: `weird failure echoing ${input}` };
       return { code: 0 };
     });
-    const b = new MacosKeychainBackend({ run, ...darwin });
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
     const e = await catchErr(b.create());
     const secret = /-w ([0-9a-f]{64})/.exec(run.calls[0].input)![1];
     expect(errorText(e)).not.toContain(secret);
@@ -149,6 +156,55 @@ describe("macos-keychain (mocked /usr/bin/security)", () => {
     expect((await new MacosKeychainBackend({ run: noKc, ...darwin }).probe()).available).toBe(false);
     const ok = await new MacosKeychainBackend({ run: fakeSecurity().run, ...darwin }).probe();
     expect(ok).toMatchObject({ available: true, unattended: true, level: "os-keychain" });
+  });
+
+  it("F7: the item's comment binds it to the state folder; another UP_HOME is refused before the secret is read; key rebind moves it in place", async () => {
+    const { run, items, comments } = fakeSecurity();
+    const a = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
+    const address = await a.create();
+    const id = address.toLowerCase();
+    const secret = items.get(`universal-profile|${id}`)!;
+    expect(comments.get(`universal-profile|${id}`)).toBe(bindingTag(homeA));
+    expect(await keyBinding(a, id)).toBe("bound");
+    // the agent points UP_HOME at another folder: no file to copy, the keychain item is global per user
+    const homeB = "/tmp/evil-home";
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeB });
+    const before = run.calls.length;
+    const e = await catchErr(b.load(address));
+    expect(e.code).toBe("KEY_BOUND_ELSEWHERE");
+    expect(e.hint).toMatch(/key rebind/);
+    expect(run.calls.slice(before).some((c) => c.args.includes("-w"))).toBe(false); // the secret was never read
+    expect(errorText(e)).not.toContain(secret);
+    expect(await keyBinding(b, id)).toBe("elsewhere");
+    // key rebind (the verb asks the human's KEYSTORE code first): same item, same secret, new comment
+    expect(await rebindKey(b, id)).toEqual({ from: "elsewhere" });
+    const upd = run.calls.filter((c) => c.args[0] === "-i").at(-1)!;
+    expect(upd.input).toBe(`add-generic-password -U -s universal-profile -a ${id} -l "${KEYCHAIN_LABEL}" -j ${bindingTag(homeB)} -w ${secret}\n`);
+    expect(items.size).toBe(1);
+    expect(items.get(`universal-profile|${id}`)).toBe(secret);
+    expect((await b.load(address)).address).toBe(address);
+    expect((await catchErr(a.load(address))).code).toBe("KEY_BOUND_ELSEWHERE");
+    expect(await rebindKey(b, id)).toEqual({ from: "bound" });
+  });
+
+  it("F7: a 1.x item (no comment) still loads, unbound, until key rebind binds it; a swapped item is never rebound", async () => {
+    const { run, items, comments } = fakeSecurity();
+    const { addressOf } = await import("../../../src/signer/local-signer.ts");
+    const key = "11".repeat(32);
+    const id = addressOf(`0x${key}`).toLowerCase();
+    items.set(`universal-profile|${id}`, key); // made by 1.x: no -j
+    const b = new MacosKeychainBackend({ run, ...darwin, home: () => homeA });
+    expect(await keyBinding(b, id)).toBe("unbound");
+    expect(await b.exportPrivateKey(id as any)).toBe(`0x${key}`);
+    expect(await rebindKey(b, id)).toEqual({ from: "unbound" });
+    expect(comments.get(`universal-profile|${id}`)).toBe(bindingTag(homeA));
+    expect(await b.exportPrivateKey(id as any)).toBe(`0x${key}`);
+    // an item whose secret belongs to another address is not touched
+    const victim = addressOf(`0x${"33".repeat(32)}`).toLowerCase();
+    items.set(`universal-profile|${victim}`, "22".repeat(32));
+    const e = await catchErr(rebindKey(b, victim));
+    expect(e.message).toMatch(/different address/);
+    expect(comments.get(`universal-profile|${victim}`)).toBeUndefined();
   });
 
   it("refuses to run off macOS", async () => {
@@ -190,6 +246,12 @@ describe.runIf(realKeychain)("macos-keychain (real login keychain, opt-in)", () 
     expect(attrs).toContain(KEYCHAIN_LABEL);
     const signer = await b.load(address);
     expect(await recoverMessageAddress({ message: "keychain", signature: await signer.signMessage("keychain") })).toBe(address);
+    // F7 on the real keychain: a second UP_HOME is refused; key rebind moves the binding in place
+    const other = new MacosKeychainBackend({ home: () => "/tmp/up-f7-other-home" });
+    expect((await catchErr(other.load(address))).code).toBe("KEY_BOUND_ELSEWHERE");
+    expect(await rebindKey(other, address.toLowerCase())).toEqual({ from: "elsewhere" });
+    expect((await other.load(address)).address).toBe(address);
+    expect((await catchErr(b.load(address))).code).toBe("KEY_BOUND_ELSEWHERE");
     await b.remove(address);
     expect(await b.has(address)).toBe(false);
   });

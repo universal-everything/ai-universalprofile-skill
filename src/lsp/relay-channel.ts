@@ -140,7 +140,7 @@ export async function profileIdentityFor(ctx: VerbContext, chainId: number, prof
   }
   if (linking.length > 1) {
     throw new UpError("BAD_ARGS", `${p} is linked on chain ${chainId} by several profiles (${linking.join(", ")}); nothing was signed`, {
-      hint: `an address on a chain belongs to one profile: ask the human which link is wrong and remove it (up profile link --unlink --chain ${chainId} --profile <that profile> --approval "<human's words>")`,
+      hint: `an address on a chain belongs to one profile: ask the human which link is wrong and remove it (up profile link --unlink --chain ${chainId} --profile <that profile> --approval "CONFIG <code from their reply>")`,
     });
   }
   return linking[0] ?? p;

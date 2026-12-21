@@ -5,7 +5,7 @@
 // plus the stdio MCP server. Requires `npm run build` first.
 import { describe, expect, it, beforeAll } from "vitest";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { concat, encodeAbiParameters, encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
@@ -17,11 +17,30 @@ const VERSION = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).ver
 
 let h: Harness;
 let home: string;
-const key = generatePrivateKey();
-const controller = privateKeyToAccount(key).address;
+// the release bundle has no in-memory test store (WP4 F6): the agent's key is a protected file in this test's own
+// temporary UP_HOME, created by init and funded afterwards
+let controller: Address;
 let env: NodeJS.ProcessEnv;
 
-async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<{ ok: boolean; data: any; error?: any; raw: string; code: number | null }> {
+type UpOut = { ok: boolean; data: any; error?: any; raw: string; code: number | null };
+
+/**
+ * Runs `up`. `--approval "<words>"` stands for "the human approves this": the command runs first without it, the
+ * refusal's one-time code (details.approval.reply) is what the human types, and the command runs again with it,
+ * in a new process each time (2.0.0: refuse → code → pass, across processes).
+ */
+async function up(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
+  const i = args.indexOf("--approval");
+  if (i < 0 || /^\s*([A-Z]+\s+)?[2-9A-HJKMNP-TV-Z]{3}-?[2-9A-HJKMNP-TV-Z]{3}\s*$/i.test(args[i + 1] ?? "")) return upOnce(args, extraEnv);
+  // the agent's own --yes covers what is inside the limits; above them the refusal carries the code
+  const without = [...args.slice(0, i), ...args.slice(i + 2), ...(args.includes("--yes") ? [] : ["--yes"])];
+  const first = await upOnce(without, extraEnv);
+  const reply = first.error?.details?.approval?.reply;
+  if (first.ok || !reply) return first;
+  return upOnce([...without, "--approval", reply], extraEnv);
+}
+
+async function upOnce(args: string[], extraEnv: NodeJS.ProcessEnv = {}): Promise<UpOut> {
   // async spawn: the local chain's RPC server lives in this process and must keep serving
   const child = spawn(process.execPath, [join(scripts, "up.mjs"), ...args, "--json"], { env: { ...env, ...extraEnv } });
   let stdout = "";
@@ -43,8 +62,8 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     expect(existsSync(join(scripts, "up.mjs")), "run npm run build first").toBe(true);
     h = await getHarness();
     home = h.newHome();
-    env = { ...process.env, UP_HOME: home, UP_TEST_EPHEMERAL_KEY: key, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
-    await h.fund(controller, 10n ** 20n);
+    env = { ...process.env, UP_HOME: home, UP_RPC_ALLOW_STALE: "1", UP_POLL_MS: "50", NODE_NO_WARNINGS: "1" };
+    delete env.UP_TEST_EPHEMERAL_KEY;
   });
 
   let profile: Address;
@@ -57,11 +76,21 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
   it("doctor + init create the controller without revealing the key", async () => {
     const d = await up(["doctor", "--offline"]);
     expect(d.data.checks.find((c: any) => c.name === "node").ok).toBe(true);
-    const init = await up(["init", "--backend", "memory"]);
+    // the shipped bundle has no memory store
+    const memory = await up(["init", "--backend", "memory"]);
+    expect(memory.ok).toBe(false);
+    for (const f of readdirSync(scripts, { recursive: true, encoding: "utf8" }).filter((n) => n.endsWith(".mjs"))) expect(readFileSync(join(scripts, f), "utf8"), f).not.toContain("UP_TEST_EPHEMERAL_KEY");
+    // a store other than auto is the human's choice: refused with a KEYSTORE code, then created with it
+    const init = await up(["init", "--backend", "protected-file", "--approval", "keep my key in a private file"]);
     expect(init.ok, init.raw).toBe(true);
-    expect(init.data.address).toBe(controller);
-    expect(init.raw.toLowerCase()).not.toContain(key.slice(2).toLowerCase());
+    controller = init.data.address;
+    const keyFile = readdirSync(join(home, "keys")).find((f) => f.toLowerCase().startsWith(controller.toLowerCase().slice(2)) || f.toLowerCase().includes(controller.toLowerCase()));
+    expect(keyFile, readdirSync(join(home, "keys")).join(", ")).toBeTruthy();
+    const secret = readFileSync(join(home, "keys", keyFile!), "utf8").trim().replace(/^0x/, "").toLowerCase();
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect(init.raw.toLowerCase()).not.toContain(secret);
     expect(statSync(join(home, "config.json")).mode & 0o777).toBe(0o600);
+    await h.fund(controller, 10n ** 20n);
   });
 
   it("J1: precompute candidates, show them with identicon + QR, deploy the chosen one at the precomputed address", async () => {
@@ -84,6 +113,49 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     const info = await up(["account", "info", "--profile", profile]);
     expect(info.ok, info.raw).toBe(true);
     expect(JSON.stringify(info.data).toLowerCase()).toContain(controller.toLowerCase());
+  });
+
+  it("2.0.0 approval codes across processes: words are refused, the refusal carries a code, the code passes once", async () => {
+    await h.fund(profile, 10n ** 19n);
+    const recipient = privateKeyToAccount(generatePrivateKey()).address;
+    const args = ["exec", "send", "--profile", profile, "--to", recipient, "--value", "7", "--via", "km"];
+    const words = await upOnce([...args, "--approval", "yes, the human confirmed this"]);
+    expect(words.error).toMatchObject({ code: "APPROVAL_CODE_REQUIRED" });
+    const preview = await upOnce([...args, "--dry-run"]);
+    expect(preview.ok, preview.raw).toBe(true);
+    expect(preview.data.approval).toMatchObject({ kind: "action", code: expect.stringMatching(/^[2-9A-Z]{3}-[2-9A-Z]{3}$/), say: expect.stringContaining(preview.data.approval.code) });
+    const other = await upOnce(["exec", "send", "--profile", profile, "--to", recipient, "--value", "8", "--via", "km", "--approval", preview.data.approval.reply]);
+    expect(other.error).toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+    const paid = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(paid.ok, paid.raw).toBe(true);
+    const again = await upOnce([...args, "--approval", preview.data.approval.reply]);
+    expect(again.error).toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "used" } });
+    expect(BigInt(await h.request("eth_getBalance", [recipient, "latest"]))).toBe(7n);
+    const audit = readFileSync(join(home, "audit.log"), "utf8");
+    expect(audit).toContain('"decision":"code"');
+    expect(audit).not.toContain(preview.data.approval.code);
+  });
+
+  it("2.0.0 EXPORT across processes: the generated password appears once in the confirmation, never in the result; the file opens with it", async () => {
+    const asked = await upOnce(["backup", "export", "--bot-name", "E2E"]);
+    expect(asked.ok).toBe(false);
+    expect(asked.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT" }, handling: { request: { allowed: ["direct-chat-with-owner"] } } } });
+    expect(asked.error.details.confirmation.passwordMode).toMatch(/generated now/); // as printed: not "[redacted]"
+    expect(asked.raw).not.toContain("[redacted]");
+    const pw = /The backup password will be (\S+) \(write it down/.exec(asked.error.details.approval.say)?.[1];
+    expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
+    // a new process, as when the human replies: the code alone carries the password to the export
+    const made = await upOnce(["backup", "export", "--bot-name", "E2E", "--approval", asked.error.details.approval.reply]);
+    expect(made.ok, made.raw).toBe(true);
+    expect(made.raw).not.toContain(pw!);
+    expect(made.data).toMatchObject({ passwordSource: "generated", encrypted: true });
+    expect(made.data).not.toHaveProperty("password");
+    // the removed parameters answer BAD_ARGS with a hint; --password is never a process argument
+    expect((await upOnce(["backup", "export", "--mode", "unencrypted"])).error).toMatchObject({ code: "BAD_ARGS", details: { removed: "mode=unencrypted" } });
+    expect((await upOnce(["backup", "export", "--password", "Abcdef-1!"])).error).toMatchObject({ code: "BAD_ARGS" });
+    const verified = await upOnce(["backup", "verify", made.data.path, "--password-env", "UP_E2E_PW"], { UP_E2E_PW: pw });
+    expect(verified.ok, verified.raw).toBe(true);
+    expect(verified.data.keys.map((k: any) => k.address)).toContain(controller);
   });
 
   it("acts as the profile: native transfer via km and lsp0; target sees the profile as msg.sender", async () => {
@@ -195,5 +267,128 @@ describe("shipped bundle end-to-end (CLI + MCP processes)", () => {
     expect(byId[2].result.tools.length).toBeGreaterThanOrEqual(90);
     expect(byId[3].result.isError, JSON.stringify(byId[3])).toBe(false);
     expect(byId[4].result.contents[0].text).toContain("name: universal-profile");
+  });
+
+  /** A scripted MCP client on the shipped server (lib/mcp.mjs, loaded on demand by app.mjs). */
+  function mcpClient(extraEnv: NodeJS.ProcessEnv, capabilities: object) {
+    const child = spawn(process.execPath, [join(scripts, "up-mcp.mjs")], { env: { ...env, ...extraEnv }, stdio: ["pipe", "pipe", "pipe"] });
+    const lines: any[] = [];
+    let buf = "";
+    child.stdout.on("data", (d) => {
+      buf += d.toString();
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        lines.push(JSON.parse(buf.slice(0, i)));
+        buf = buf.slice(i + 1);
+      }
+    });
+    const send = (m: unknown) => child.stdin.write(JSON.stringify(m) + "\n");
+    const waitFor = async (pred: (l: any) => boolean, what: string): Promise<any> => {
+      for (let i = 0; i < 400; i++) {
+        const hit = lines.find(pred);
+        if (hit) return hit;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`MCP: no ${what} within 20 s; got ${JSON.stringify(lines).slice(0, 2000)}`);
+    };
+    let id = 0;
+    const call = (name: string, args: object) => {
+      const mine = ++id;
+      send({ jsonrpc: "2.0", id: mine, method: "tools/call", params: { name, arguments: args } });
+      return { id: mine, result: () => waitFor((l) => l.id === mine && l.result !== undefined, `result of ${name}`).then((l) => l.result.structuredContent) };
+    };
+    send({ jsonrpc: "2.0", id: "init", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities, clientInfo: { name: "e2e-host", version: "1" } } });
+    send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    return { lines, send, call, waitFor, boxes: () => lines.filter((l) => l.method === "elicitation/create"), close: () => child.stdin.end() };
+  }
+
+  it("MCP stdio, the optional pop-up (WP3): off by default; with UP_HOST_CONFIRM=1 a capable client is asked in its own box for an ordinary send; limits (also lowering them) keep the typed code", async () => {
+    const before = (await up(["policy", "show"])).data.maxTxPerDay as number;
+    expect(before).toBeGreaterThan(3);
+    // S5: this folder was brand-new; init wrote the first limits without a level, the agent's own deployment named them
+    expect((await up(["autonomy", "show", "--offline"])).data).toMatchObject({ level: "own-account", levelChosen: true, levelName: "Own account", profileRole: "own" });
+    // the ordinary action above the limits: a send of the profile's coins (the limits here give no money)
+    const recipient = privateKeyToAccount(generatePrivateKey()).address;
+    const sendArgs = { profile, to: recipient, value: "9", via: "km" };
+    const balance = async () => BigInt(await h.request("eth_getBalance", [recipient, "latest"]));
+    const lower = { policy: { maxTxPerDay: before - 1 } };
+
+    // 1) the switch is off: a client that can show boxes gets none, the action ends in the chat code
+    const off = mcpClient({}, { elicitation: {} });
+    const refused = await off.call("up_exec_send", sendArgs).result();
+    expect(refused.error, JSON.stringify(refused)).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
+    expect(refused.error.details.popup).toBeUndefined();
+    expect((await off.call("up_autonomy_show", { offline: true }).result()).data.popup.state).toBe("off");
+    expect(off.boxes()).toEqual([]);
+    off.close();
+
+    // 2) the human switched it on in the host's configuration, and the client declared the box
+    const on = mcpClient({ UP_HOST_CONFIRM: "1", UP_AGENT_NAME: "Nova" }, { elicitation: { form: {} } });
+    const shown = (await on.call("up_autonomy_show", { offline: true }).result()).data.popup;
+    expect(shown.state).toBe("on");
+    expect(shown.say).toMatch(/^Pop-ups are on: for an ordinary action above my limits \(sending coins, tokens or NFTs, or a contract call I can read that carries no warning\)/);
+    // declined: a no, nothing is sent, no code
+    const first = on.call("up_exec_send", sendArgs);
+    const box1 = await on.waitFor((l) => l.method === "elicitation/create", "elicitation/create");
+    expect(box1.id).toMatch(/^up-\d+$/);
+    expect(box1.params.mode).toBe("form");
+    expect(box1.params.message).toMatch(/^Nova wants to send /);
+    expect(box1.params.message).toMatch(/Allow this once\?/);
+    expect(box1.params.message).not.toMatch(/[2-9A-HJKMNP-TV-Z]{3}-[2-9A-HJKMNP-TV-Z]{3}|\bwei\b|policy\.json|\[exec send\]/);
+    expect(box1.params.requestedSchema.properties.allow).toMatchObject({ type: "boolean", title: "Allow once" });
+    on.send({ jsonrpc: "2.0", id: box1.id, result: { action: "decline" } });
+    const declined = await first.result();
+    expect(declined.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { reason: "host-declined" } });
+    expect(declined.error.details.approval).toBeUndefined();
+    expect(await balance()).toBe(0n);
+    // accepted with "Allow once" ticked: it runs, decided by the host, and it counts toward the day
+    const today = async () => (await on.call("up_autonomy_show", { offline: true }).result()).data.today.actionsLeft as number;
+    const leftBefore = await today();
+    const second = on.call("up_exec_send", sendArgs);
+    const box2 = await on.waitFor((l) => l.method === "elicitation/create" && l.id !== box1.id, "second elicitation/create");
+    on.send({ jsonrpc: "2.0", id: box2.id, result: { action: "accept", content: { allow: true } } });
+    const done = await second.result();
+    expect(done.ok, JSON.stringify(done)).toBe(true);
+    expect(await balance()).toBe(9n);
+    expect(await today()).toBe(leftBefore - 1);
+    expect(readFileSync(join(home, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((l) => l.action === "exec send" && l.decision).at(-1)).toMatchObject({ decision: "host", kind: "action" });
+    // lowering the limits is kind action, but never the box: the typed code, with the reason of a change of limits
+    const tighten = await on.call("up_policy_set", lower).result();
+    expect(tighten.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
+    expect(tighten.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. I'd like to lower my limits: .* I'm asking because any change to my limits needs your OK, also one that only lowers them\./);
+    expect(tighten.error.details.approval.say).not.toMatch(/who controls the profile/);
+    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before);
+    // a change of control is never the box either (here: a new controller that may only sign)
+    const controllerAdd = await on.call("up_controller_add", { address: recipient, permissions: "SIGN", profile, via: "km" }).result();
+    expect(controllerAdd.error, JSON.stringify(controllerAdd)).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" }, popup: { asked: false, reason: "typed-code-only" } } });
+    expect(controllerAdd.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. /);
+    // loosening is a LIMIT: never the box, the typed code, and the sentence says so
+    const limit = await on.call("up_policy_set", { policy: { maxTxPerDay: before + 1 } }).result();
+    expect(limit.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "LIMIT" }, popup: { asked: false, reason: "typed-code-only" } } });
+    expect(limit.error.details.approval.say).toMatch(/^This one always needs a typed code, even with pop-ups on\. This changes my limits/);
+    expect(on.boxes().length).toBe(2);
+    // the server never answered the client's responses
+    expect(on.lines.filter((l) => l.id === box1.id || l.id === box2.id).every((l) => l.method === "elicitation/create")).toBe(true);
+    // the typed codes still work with pop-ups on: lower with the code, then back with a LIMIT code
+    const lowered = await on.call("up_policy_set", { ...lower, approval: tighten.error.details.approval.reply }).result();
+    expect(lowered.ok, JSON.stringify(lowered)).toBe(true);
+    expect((await on.call("up_policy_show", {}).result()).data.maxTxPerDay).toBe(before - 1);
+    const back = await on.call("up_policy_set", { policy: { maxTxPerDay: before } }).result();
+    expect(back.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "LIMIT" } } });
+    const restored = await on.call("up_policy_set", { policy: { maxTxPerDay: before }, approval: back.error.details.approval.reply }).result();
+    expect(restored.ok, JSON.stringify(restored)).toBe(true);
+    expect(on.boxes().length).toBe(2);
+    on.close();
+
+    // 3) switched on, but the client has no box: the chat code, without a remark
+    const plain = mcpClient({ UP_HOST_CONFIRM: "1" }, {});
+    expect((await plain.call("up_autonomy_show", { offline: true }).result()).data.popup.state).toBe("on-no-box");
+    const coded = await plain.call("up_exec_send", sendArgs).result();
+    expect(coded.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "action" } } });
+    expect(coded.error.details.popup).toBeUndefined();
+    expect(plain.boxes()).toEqual([]);
+    plain.close();
+    expect(await balance()).toBe(9n);
+    expect((await up(["policy", "show"])).data.maxTxPerDay).toBe(before);
   });
 });

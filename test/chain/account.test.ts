@@ -182,8 +182,9 @@ describe("more interface ids on deployed contracts", () => {
   it("deploying a profile whose only controller has no admin bits needs an explicit 'locks the profile' approval", async () => {
     const p = await run(ctx, "account precompute", { count: 1, preset: "agent-operator" });
     expect(p.warnings?.join()).toMatch(/nobody could ever change permissions/);
-    const err = await run(ctx, "account deploy", { salt: p.data.candidates[0].salt, preset: "agent-operator" }).catch((e) => e);
+    const err = await run(testContext(home, signer, { yes: true }), "account deploy", { salt: p.data.candidates[0].salt, preset: "agent-operator" }).catch((e) => e);
     expect(err.code).toBe("CONSENT_REQUIRED");
+    expect(err.details.approval.say).toMatch(/nobody could change controllers again/);
     const ok = await run(testContext(home, signer, { approval: "I understand: no admin controller, this locks the profile permissions" }), "account deploy", { salt: p.data.candidates[0].salt, preset: "agent-operator" });
     expect(ok.data.status).toBe("deployed");
   });

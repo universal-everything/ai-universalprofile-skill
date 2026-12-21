@@ -12,6 +12,7 @@ import { getAddress, type Address, type Hex } from "viem";
 import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext, takeGeneratedPassword } from "../../support/context.ts";
 import { paths } from "../../../src/core/home.ts";
 import type { UpError } from "../../../src/core/errors.ts";
 import { profileAddressOn, readProfileRecord, updateProfileRecord } from "../../../src/core/profile-record.ts";
@@ -53,10 +54,13 @@ function writeRecord(home: string, id: Address, text: string) {
 }
 async function run(name: string, raw: Record<string, unknown>, home: string, flags: { approval?: string; dryRun?: boolean } = {}) {
   process.env.UP_HOME = home;
-  const ctx = createContext({ home, flags: { json: true, dryRun: flags.dryRun ?? false, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home, flags: { json: true, dryRun: flags.dryRun ?? false, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  return (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 const fail = async (p: Promise<unknown>) => (await p.then(() => undefined, (e) => e)) as UpError;
 const DAMAGED = /profiles[\\/]0x[0-9a-f]{40}\.json is not a valid profile record \(not valid JSON\); nothing was changed and it will not be overwritten/;
@@ -184,9 +188,9 @@ describe("verbs stop before anything changes (nothing written, no network, no ke
     const target = mkdtempSync(join(tmpdir(), "up-rec-import-"));
     resetMemoryBackend();
     writeRecord(target, m.profile, damaged);
-    const e = await fail(run("backup import", { path: exported.data.path, password: exported.data.password, offline: true }, target, { approval: OFFLINE }));
+    const e = await fail(run("backup import", { path: exported.data.path, password: exported.password, offline: true }, target, { approval: OFFLINE }));
     expect(e).toMatchObject({ code: "INTERNAL", message: DAMAGED });
-    await expect(run("backup import", { path: exported.data.path, password: exported.data.password, offline: true }, target, { dryRun: true, approval: OFFLINE })).rejects.toMatchObject({ code: "INTERNAL" });
+    await expect(run("backup import", { path: exported.data.path, password: exported.password, offline: true }, target, { dryRun: true, approval: OFFLINE })).rejects.toMatchObject({ code: "INTERNAL" });
     expect(readFileSync(recordFile(target, m.profile), "utf8")).toBe(damaged);
     expect(existsSync(join(paths.keys(target), "inventory.jsonl"))).toBe(false);
     expect(existsSync(paths.config(target))).toBe(false);

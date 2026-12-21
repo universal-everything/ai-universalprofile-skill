@@ -2,7 +2,7 @@
 
 > Generated from the code by `build/gen-verb-docs.mjs` — do not edit by hand. Every verb is a CLI command (`node scripts/up.mjs <verb> …`) and an MCP tool (`up_<words>`). Global options on every verb: `--chain`, `--profile`, `--dry-run`, `--yes`, `--approval`, `--json`.
 
-Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile; needs `--yes` inside the delegated policy or `--approval`), **admin** (changes control/permissions; needs `--approval` with the human's words), **secret** (key lifecycle).
+Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write** (acts as the profile: `--yes` inside the limits the human set, above them the one-time code from their reply as `--approval`), **admin** (changes control or permissions: the code, unless the limits allow such changes), **config** (relayers, connections, the default profile: always a `CONFIG` code), **secret** (key lifecycle: always a `KEYSTORE` or `EXPORT` code). Words never approve anything.
 
 ## Index
 
@@ -13,11 +13,11 @@ Risk classes: **local** (no chain writes), **read** (chain/HTTP reads), **write*
 - **display**: [`display address`](#display-address), [`identicon`](#identicon), [`qr`](#qr)
 - **erc4337**: [`account 4337 deploy-entrypoint`](#account-4337-deploy-entrypoint), [`account 4337 deploy-extension`](#account-4337-deploy-extension), [`account 4337 deposit`](#account-4337-deposit), [`account 4337 disable`](#account-4337-disable), [`account 4337 enable`](#account-4337-enable), [`account 4337 status`](#account-4337-status), [`account 4337 withdraw`](#account-4337-withdraw), [`bundler set`](#bundler-set)
 - **execute**: [`exec batch`](#exec-batch), [`exec call`](#exec-call), [`exec receipt`](#exec-receipt), [`exec relay`](#exec-relay), [`exec send`](#exec-send), [`exec simulate`](#exec-simulate), [`exec userop`](#exec-userop), [`nonce`](#nonce), [`nonce channel`](#nonce-channel), [`nonce channel create`](#nonce-channel-create)
-- **key**: [`init`](#init), [`key activate`](#key-activate), [`key address`](#key-address), [`key backend`](#key-backend), [`key backup`](#key-backup), [`key new-candidate`](#key-new-candidate)
+- **key**: [`init`](#init), [`key activate`](#key-activate), [`key address`](#key-address), [`key backend`](#key-backend), [`key backup`](#key-backup), [`key new-candidate`](#key-new-candidate), [`key rebind`](#key-rebind)
 - **knowledge**: [`docs`](#docs), [`protocols list`](#protocols-list), [`protocols verify`](#protocols-verify), [`standards list`](#standards-list)
 - **permissions**: [`allowed-calls set`](#allowed-calls-set), [`allowed-calls show`](#allowed-calls-show), [`allowed-keys set`](#allowed-keys-set), [`allowed-keys show`](#allowed-keys-show), [`controller add`](#controller-add), [`controller edit`](#controller-edit), [`controller remove`](#controller-remove), [`ownership accept`](#ownership-accept), [`ownership renounce`](#ownership-renounce), [`ownership transfer`](#ownership-transfer), [`permissions authorize-link`](#permissions-authorize-link), [`permissions check-grant`](#permissions-check-grant), [`permissions decode`](#permissions-decode), [`permissions encode`](#permissions-encode), [`permissions list`](#permissions-list), [`permissions presets`](#permissions-presets), [`permissions recommend`](#permissions-recommend), [`permissions show`](#permissions-show)
 - **relayer**: [`relayer add`](#relayer-add), [`relayer execute`](#relayer-execute), [`relayer list`](#relayer-list), [`relayer quota`](#relayer-quota), [`relayer remove`](#relayer-remove)
-- **setup**: [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
+- **setup**: [`activity`](#activity), [`autonomy show`](#autonomy-show), [`config get`](#config-get), [`config set`](#config-set), [`doctor`](#doctor), [`onboarding options`](#onboarding-options), [`policy preset`](#policy-preset), [`policy set`](#policy-set), [`policy show`](#policy-show), [`start`](#start)
 - **sign**: [`sign message`](#sign-message), [`sign typed-data`](#sign-typed-data), [`verify-1271`](#verify-1271)
 - **social**: [`follow`](#follow), [`follow batch`](#follow-batch), [`followers`](#followers), [`is-following`](#is-following), [`unfollow`](#unfollow)
 - **tokens**: [`token approve`](#token-approve), [`token balance`](#token-balance), [`token list`](#token-list), [`token metadata`](#token-metadata), [`token operators`](#token-operators), [`token transfer`](#token-transfer)
@@ -388,7 +388,7 @@ up profile identity
 
 Join ANY existing Universal Profile (relayer-created or the human's own): checks per chain whether this agent's controller is authorised, and prints the recommended permission set to hand to the human.
 
-Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<their exact words>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.
+Resolves the Key Manager on each chain, lists who controls the profile, checks this agent's controller permissions, and outputs the recommended permissions (agent-operator by default) as plain text + JSON for the relayer dashboard or the human's wallet. Making it the default profile (--set-default, on by default) or saving --alias needs the human's approval (--approval "<the code from their reply>"); without it the checks still run and the config is left unchanged (data.configChange says which). Re-run after the human granted permissions to verify on-chain.
 
 - CLI: `up profile join <address> [options]`
 - MCP tool: `up_profile_join` · risk: **read**
@@ -399,7 +399,8 @@ Resolves the Key Manager on each chain, lists who controls the profile, checks t
 | `--chains` | string[] |  | Chains to check (default: configured chains, else the default chain). |
 | `--alias` | string |  | Optional alias for the profile. |
 | `--set-default` | boolean |  | Make it the default profile. Default: `true`. |
-| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | Preset to recommend (default agent-operator). |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (default ask-me: only what you tick, no token-wide CALL). |
+| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile). |
 | `--allowed-calls` | json |  | Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}]. |
 | `--allow-targets` | json |  | Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}]. |
 | `--allowed-keys` | string[] |  | Data keys the agent may write (names like LSP3Profile or hex keys/prefixes). |
@@ -407,7 +408,7 @@ Resolves the Key Manager on each chain, lists who controls the profile, checks t
 
 ### profile link
 
-Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Human approval required.
+Link the address your profile has on one chain when it differs from its usual address (different factory or salt), or remove that link (--unlink). Always needs the human's CONFIG code.
 
 Normally a profile has the same address on every chain and needs no link. A link makes every verb act as (and show) the linked address on that chain only; all other chains keep the profile's address. The linked contract must be a deployed Universal Profile (LSP0) owned by an LSP6 Key Manager on that chain. Because a wrong link would send the human's assets to someone else's contract on that chain, linking and unlinking always need the human's --approval.
 
@@ -422,8 +423,8 @@ Normally a profile has the same address on every chain and needs no link. A link
 Examples:
 
 ```
-up profile link 0xAddressOnBase --chain base --approval "<human's words>"
-up profile link --unlink --chain base --approval "<human's words>"
+up profile link 0xAddressOnBase --chain base --approval "CONFIG <code from their reply>"
+up profile link --unlink --chain base --approval "CONFIG <code from their reply>"
 ```
 
 ### profile metadata set
@@ -459,8 +460,8 @@ Examples:
 
 ```
 up profile metadata set --name "Ada" --description "Research agent" --profile-image ./ada.png --dry-run
-up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --approval "<human's words>"
-up profile metadata set --remove background-image --approval "<human's words>"
+up profile metadata set --links "Website=https://example.com,X=https://x.com/ada" --tags agent,research --yes
+up profile metadata set --remove background-image --yes
 ```
 
 ### profile metadata show
@@ -531,7 +532,7 @@ up profile url --profile 0xProfile
 
 Make a backup file of the agent's profiles and keys in the Universal Profile mobile app's format (LSP-30), encrypted with a password by default.
 
-Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default): keys locked with the password the human chose (--password, 12+ characters) or, if omitted, a generated one returned once in `data.password`: tell it to the human with the file (`data.say`). Mode public: no keys, no password. Mode unencrypted: keys in plain text; needs --explicit-consent and a human --approval, loud warning. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given. Send `data.path` to the human as a chat attachment; never read it. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.
+Covers every profile and every key the agent has (--profiles narrows the profiles); each profile lists only its own controllers, the other keys are only in the file's secrets. Mode encrypted (default) needs the human's EXPORT code; only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (--password-stdin / --password-env on the CLI, password over MCP); the result never has it. Mode public: no keys, no password, no code. Saved in <UP_HOME>/backups (never overwrites) as `<your display name> - universal-profiles-backup-YYYY-MM-DD.json` (pass --bot-name with your own display name; never guess another agent's or brand's name), or at --path exactly as given (recorded in the backups index). Follow `data.handling`; never read the file. Encrypted files are locked with PBKDF2-HMAC-SHA256 at 600,000 iterations, stated in the file as `secrets.iterations` (`data.iterations`). Universal Profile app and extension versions that do not read that field cannot open them and report a wrong password (`data.appCompatible` is false): only if the human needs such a version, add --legacy (10,000 iterations, weaker). Prefer the generated password.
 
 - CLI: `up backup export [path] [options]`
 - MCP tool: `up_backup_export` · risk: **secret**
@@ -540,31 +541,28 @@ Covers every profile and every key the agent has (--profiles narrows the profile
 | --- | --- | --- | --- |
 | `--path` | string |  | Where to write the file (must not exist; its folder must exist). Used exactly as given, without the agent prefix. Default: <UP_HOME>/backups/<agent display name> - universal-profiles-backup-YYYY-MM-DD.json. |
 | `--bot-name` | string |  | Your own display name as the human sees it in this chat (e.g. "Alice"): the default file name starts with it. Pass it every time; if omitted, the host's UP_AGENT_NAME is used, else the name has no prefix. A public label only, never a key or password; unsafe characters are removed. |
-| `--mode` | string (encrypted\|public\|unencrypted) |  | encrypted (keys locked with a password, default), public (no keys at all) or unencrypted (keys in plain text; dangerous). Default: `"encrypted"`. |
+| `--mode` | string (encrypted\|public) |  | encrypted (keys locked with a password, default) or public (no keys at all). Default: `"encrypted"`. |
 | `--profiles` | string[] |  | Only these profiles (addresses or aliases). Default: every profile on this machine. The keys are always all of the agent's keys. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
-| `--generate-password` | boolean |  | Generate a strong password (the default for export when no password is given); it is returned in data.password so you can tell the human. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--hint` | string |  | A hint for the password (up to 255 characters). It is stored unencrypted in the file and must not contain the password. |
-| `--explicit-consent` | boolean |  | Required for --mode unencrypted: the human explicitly wants the keys in a file without a password. Default: `false`. |
-| `--legacy` | boolean |  | LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version, with their approval. Default: `false`. |
+| `--legacy` | boolean |  | LEGACY lock, encrypted mode only: 10,000 PBKDF2 iterations (stated in the file) instead of 600,000, so that Universal Profile app and extension versions that do not read secrets.iterations can open the file. A password guess then costs 60 times less: only when the human needs such an app version; named in their EXPORT confirmation. Default: `false`. |
 | `--refresh` | boolean |  | Also read each profile's current controllers from the networks (best effort, 8 seconds per network). Default: `false`. |
 
 Examples:
 
 ```
-up backup export --bot-name "<your display name>" --approval "<the human's words>"
+up backup export --bot-name "<your display name>" --approval "EXPORT <code from their reply>"
 up backup export --mode public --bot-name "<your display name>"
-up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "<their words>"
-up backup export --legacy --bot-name "<your display name>" --approval "<their words, after hearing the lock is weaker>"
+up backup export --profiles 0x… --password-env MY_BACKUP_PASSWORD --approval "EXPORT <code from their reply>"
 ```
 
 ### backup import
 
 Restore profiles and keys from a backup file (made by this skill or by the Universal Profile app): keys go into a key store, profiles into the local records. Needs the human's approval.
 
-The human sends the file as a chat attachment (the host saves it to a path) and the password in chat. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only if none was set up. Restores the keys of the selected profiles, or all with --all-keys.
+Needs the human's KEYSTORE code. The human sends the file as a chat attachment in your direct chat (the host saves it to a path) and the password in a separate message. A profile is restored only if the network shows a backup key still controls it, or the file proves a backup key created it (its deployment data re-derives the profile address); a file claiming someone else's profile is refused. Keys are permanent: none is overwritten or deleted, each new one is recorded before it is stored, one already here is skipped. Restored keys become additional keys; one becomes the active key only when this folder has no active key (a fresh restore is one step); otherwise up key activate switches. Restores the keys of the selected profiles, or all with --all-keys.
 
 - CLI: `up backup import <path> [options]`
 - MCP tool: `up_backup_import` · risk: **secret**
@@ -572,18 +570,18 @@ The human sends the file as a chat attachment (the host saves it to a path) and 
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--profiles` | string[] |  | Only these profiles of the file (addresses). Default: every profile that can be restored. |
 | `--backend` | string |  | Key store for the restored keys (default: what `up init` would choose). |
 | `--all-keys` | boolean |  | Restore every key in the file, not only those of the selected profiles. Default: `false`. |
-| `--offline` | boolean |  | Skip the check on the networks. Only when the human's approval says 'offline' in their words. Default: `false`. |
+| `--offline` | boolean |  | Skip the check on the networks. Named in the human's KEYSTORE confirmation, so their code covers it. Default: `false`. |
 
 Examples:
 
 ```
-up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "<the human's words>"
+up backup import /path/to/universal-profiles-backup-2026-10-10.json --password-env BACKUP_PASSWORD --approval "KEYSTORE <code from their reply>"
 ```
 
 ### backup inspect
@@ -624,9 +622,9 @@ The checks of backup import, changing nothing. Key addresses are derived from th
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--path` | string | yes | Path of the backup file. |
-| `--password` | string |  | The backup password the human chose and told you in chat (at least 6 characters with a lowercase and an uppercase letter, a number and a symbol; one they will remember). Omit to have one generated. |
-| `--password-env` | string |  | Name of an environment variable that holds the backup password (read once, then removed from this process). |
-| `--password-stdin` | boolean |  | Read the backup password from standard input (CLI only; not available over MCP). |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
+| `--password-env` | string |  | CLI: name of an environment variable holding the password (read once, then removed). |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
 | `--online` | boolean |  | Also check each profile on its networks (needs network access). Default: `false`. |
 
 ## chains
@@ -692,7 +690,7 @@ Show the ranked RPC endpoints for a chain (user overrides, discovered, bundled) 
 
 Pin your own RPC URL(s) for a chain (highest priority, e.g. a private provider). Needs the human's approval.
 
-Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<their exact words>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.
+Every chain read and every transaction on that chain goes through these URLs first, so this is a trust decision for the human: re-run with --approval "<the code from their reply>" after showing them the host names (--yes is not enough). https only; plain http only for this machine (localhost, 127.0.0.1, ::1). Recorded in the audit log.
 
 - CLI: `up chains rpc set <chain> [urls] [options]`
 - MCP tool: `up_chains_rpc_set` · risk: **config**
@@ -869,7 +867,7 @@ Only when the user explicitly wants 4337 (LSP25 relay is the default gasless pat
 Examples:
 
 ```
-up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval "<human words>"
+up account 4337 enable --chain 4201 --ep-scope super --deposit '0.05 ether' --approval "<the code from their reply>"
 ```
 
 ### account 4337 status
@@ -908,7 +906,7 @@ Withdraw from the profile's EntryPoint v0.6 deposit (UP.execute(CALL, EntryPoint
 
 Configure the ERC-4337 bundler RPC for a chain (used by exec userop); "none" removes it (self-bundling).
 
-The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
+The URL is stored in config.json (0600) and never printed in full (API keys in URLs are masked). Verified with eth_chainId and eth_supportedEntryPoints (must include EntryPoint v0.6). A bundler carries the profile's user operations, so this is a trust decision for the human: re-run with --approval "<the code from their reply>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
 
 - CLI: `up bundler set <chain> <url> [options]`
 - MCP tool: `up_bundler_set` · risk: **config**
@@ -1074,6 +1072,7 @@ Same inputs as exec send: --to --value --data | --fn --args, or --calls JSON, or
 | `--pre-verification-gas` | string |  | Override preVerificationGas. |
 | `--max-fee-per-gas` | string |  | Override maxFeePerGas (wei or with unit). |
 | `--max-priority-fee-per-gas` | string |  | Override maxPriorityFeePerGas (wei or with unit). |
+| `--max-prefund` | string |  | Fee ceiling: the largest prefund the op may require (wei or unit; default 0.01 native). Above the default it needs the human's approval code, which binds it. |
 
 Examples:
 
@@ -1128,7 +1127,7 @@ Examples:
 
 ```
 up nonce channel create --dry-run
-up nonce channel create --channel <earlier channel> --approval "<human's words>"
+up nonce channel create --channel <earlier channel> --yes
 ```
 
 ## key
@@ -1144,13 +1143,13 @@ Generates a new secp256k1 controller key inside the strongest available key stor
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer\|memory) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Default: `"auto"`. |
+| `--backend` | string (auto\|macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store to use; 'auto' picks the strongest unattended store for this machine. Any other store needs the human's KEYSTORE code. Default: `"auto"`. |
 
 Examples:
 
 ```
 up init
-up init --backend protected-file
+up init --backend protected-file --approval "KEYSTORE <code from their reply>"
 ```
 
 ### key activate
@@ -1165,7 +1164,7 @@ Without --chain the default key changes (every chain without its own key follows
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--address` | string | yes | Address of the key to use (an additional key, a previous key, or with --chain also the default key); up key address lists them all. |
-| `--backend` | string (macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer\|memory) |  | Key store holding that key (default: where it was created, else the current key's store). |
+| `--backend` | string (macos-keychain\|linux-systemd-creds\|linux-secret-service\|windows-dpapi\|wsl-dpapi\|protected-file\|vm-protected-file\|remote-signer) |  | Key store holding that key (default: where it was created, else the current key's store). |
 
 ### key address
 
@@ -1183,18 +1182,25 @@ Check every key store on this machine and show which one protects the controller
 
 ### key backup
 
-Write a passphrase-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain) — human-run only.
+Write a password-encrypted backup (Ethereum keystore v3) of the controller key (default key; with --chain the key used on that chain). Needs the human's EXPORT code.
 
-Only encrypted backups exist; the raw key is never exported. Requires --encrypted, --explicit-consent, a human approval, and a passphrase (>= 12 characters) in the UP_BACKUP_PASSPHRASE environment variable, set by the human in their own terminal (never passed as an argument, never typed into chat). The preferred recovery path is a second (human) controller on the profile, not a key export.
+Only encrypted backups exist; the raw key is never shown. Needs the human's EXPORT code, only in your direct chat with the owner. The password is generated and shown once in the EXPORT confirmation (details.approval.say), or is the human's own (12+ characters: --password-stdin on the CLI, password over MCP); never from an environment variable, never in the result. Follow `data.handling`. Prefer a second (human) controller on the profile for recovery.
 
 - CLI: `up key backup <path> [options]`
 - MCP tool: `up_key_backup` · risk: **secret**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--path` | string | yes | Where to write the keystore JSON (must not exist; parent directory must exist). |
-| `--encrypted` | boolean |  | Required: confirms an encrypted keystore v3 backup. Default: `false`. |
-| `--explicit-consent` | boolean |  | Required: the human explicitly wants a copy of the key to exist outside the key store. Default: `false`. |
+| `--path` | string | yes | Where to write the keystore JSON (must not exist; parent directory must exist). Recorded in the backups index. |
+| `--encrypted` | boolean |  | Always on (accepted for 1.x commands). Default: `true`. |
+| `--password` | string |  | MCP only: the password the human told you in your direct chat. A new backup file: 6+ characters with a lowercase and an uppercase letter, a number and a symbol (key backup: 12+); omit it to have one generated. Opening a file: that file's password. On the command line use --password-stdin. |
+| `--password-stdin` | boolean |  | CLI: read the password from standard input. |
+
+Examples:
+
+```
+up key backup ~/agent-key.json --approval "EXPORT <code from their reply>"
+```
 
 ### key new-candidate
 
@@ -1204,6 +1210,26 @@ Generates a new key next to the agent's current key and returns its public addre
 
 - CLI: `up key new-candidate [options]`
 - MCP tool: `up_key_new_candidate` · risk: **secret**
+
+### key rebind
+
+Bind a key to this state folder (UP_HOME) after the folder moved; keys bound to another folder are refused (KEY_BOUND_ELSEWHERE). Needs the human's KEYSTORE code.
+
+Keys made by 2.0 in the macOS keychain, systemd-creds, the desktop keyring or Windows DPAPI are bound to the real path of their folder, next to the key (never inside it); keys made by 1.x are not bound until rebound; plain key files cannot be: whoever can copy the file has the key. The key is unchanged. A key rebound in systemd-creds or DPAPI no longer loads in 1.1.x. For the desktop keyring, pass --from <the old folder> when the key is bound to another one.
+
+- CLI: `up key rebind [address] [options]`
+- MCP tool: `up_key_rebind` · risk: **secret**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--address` | string |  | The key (default: the agent's default key). |
+| `--from` | string |  | The state folder the key was bound to, if the system cannot tell. |
+
+Examples:
+
+```
+up key rebind --approval "KEYSTORE <code from their reply>"
+```
 
 ## knowledge
 
@@ -1452,6 +1478,7 @@ Local and offline: reads only the agent's public controller address from config 
 
 | option | type | required | description |
 | --- | --- | --- | --- |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (look, social, ask-me). |
 | `--for` | string[] |  | What the agent may do: tokens, nfts, social, profile, pay, sign (comma separated). |
 | `--pay-to` | string[] |  | Recipients the agent may send LYX to (pay capability; LSP6 limits recipients, not amounts). |
 | `--allow-targets` | json |  | Extra AllowedCalls entries: [{"address":"0x…","callTypes":["CALL"],"selector":"0x…","standard":"*"}] (VALUE, CALL, STATICCALL). |
@@ -1532,7 +1559,7 @@ List the permission presets (agent-owner, agent-operator, agent-reader, human-ad
 
 ### permissions recommend
 
-Recommended permission set for this agent's controller (agent-operator by default) as plain text + JSON, without joining a profile.
+Recommended permission set for this agent's controller (by autonomy level, default ask-me) as plain text + JSON, without joining a profile.
 
 - CLI: `up permissions recommend [options]`
 - MCP tool: `up_permissions_recommend` · risk: **local**
@@ -1540,7 +1567,8 @@ Recommended permission set for this agent's controller (agent-operator by defaul
 | option | type | required | description |
 | --- | --- | --- | --- |
 | `--controller` | string |  | Controller address (default: this agent's). |
-| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | Preset to recommend (default agent-operator). |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) |  | Autonomy level preset (default ask-me: only what you tick, no token-wide CALL). |
+| `--preset` | string (agent-operator\|agent-reader\|agent-owner\|human-admin) |  | A named preset instead of a level (agent-operator: worst case, it can move every token and NFT in the profile). |
 | `--allowed-calls` | json |  | Explicit AllowedCalls entries (replace the preset default): [{"callTypes":["CALL","VALUE"],"address":"0x…","standard":"*","selector":"*"}]. |
 | `--allow-targets` | json |  | Extra targets appended to the preset default: [{"address":"0x…","callTypes":["CALL","VALUE"],"selector":"0x…"}]. |
 | `--allowed-keys` | string[] |  | Data keys the agent may write (names like LSP3Profile or hex keys/prefixes). |
@@ -1563,7 +1591,7 @@ Show one controller's permissions on a chain (default: this agent's controller) 
 
 Register an LSP15 relayer (base URL) for one or more chains; negotiates capabilities (/.well-known/lsp15.json). No credentials are ever needed.
 
-lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<their exact words>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
+lsp15 relayers authorise /execute with the LSP25 signature and /quota with the LSP15 signed message — no JWT, no API key. LUKSO's public relayer (relayer.mainnet/testnet.lukso.network) is detected as the lukso-live profile. A configured relayer is used before the bundled ones, so adding one is a trust decision for the human: show them the host name and re-run with --approval "<the code from their reply>" (--yes is not enough). https only (http only for this machine). Recorded in the audit log.
 
 - CLI: `up relayer add <url> [options]`
 - MCP tool: `up_relayer_add` · risk: **config**
@@ -1628,7 +1656,7 @@ Signs keccak256(abi.encodePacked(address, timestamp[, chainId])) with the contro
 
 Remove a configured relayer (needs the human's approval).
 
-Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the human's exact words>" (--yes is not enough). Recorded in the audit log.
+Changes which relayer carries the profile's relay calls on its chains: re-run with --approval "<the code from their reply>" (--yes is not enough). Recorded in the audit log.
 
 - CLI: `up relayer remove <name> [options]`
 - MCP tool: `up_relayer_remove` · risk: **config**
@@ -1638,6 +1666,32 @@ Changes which relayer carries the profile's relay calls on its chains: re-run wi
 | `--name` | string | yes | Relayer name. |
 
 ## setup
+
+### activity
+
+What the agent did, in plain words, from the audit log: per day or since a time ("What did you do today?"). Amounts in coin units.
+
+Each line says what was done, on which network, whether it was done alone inside the limits or approved by the human, and whether it finished (an action without a recorded result is reported as started). data.say is ready to show. Times are UTC.
+
+- CLI: `up activity [options]`
+- MCP tool: `up_activity` · risk: **local**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--since` | string |  | Start of the period: today (default), yesterday, 24h, 7d, a date (2026-12-19) or an ISO time. |
+| `--day` | string |  | One UTC day (YYYY-MM-DD); overrides --since. |
+| `--limit` | integer |  | Most recent items to return (default 200). |
+
+### autonomy show
+
+What the agent does alone, what needs the human's code, the worst case, today's use, and the agent key's on-chain permissions and balances.
+
+- CLI: `up autonomy show [options]`
+- MCP tool: `up_autonomy_show` · risk: **read**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--offline` | boolean |  | Skip the on-chain part. |
 
 ### config get
 
@@ -1654,7 +1708,7 @@ Show the local configuration (public data only; credentials such as etherscan-ke
 
 Set default-chain, default-profile, chains (comma list), alias <name>=<address>, etherscan-key, or the IPFS upload settings for profile metadata (ipfs-provider, ipfs-gateway, ipfs-upload-key, pinata-jwt, kubo-url, kubo-auth).
 
-IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (--approval "<their exact words>"; --yes is not enough) and are recorded in the audit log.
+IPFS: ipfs-provider is universalprofile (default), pinata or kubo; ipfs-gateway is used to read and verify IPFS content (default https://api.universalprofile.cloud/ipfs/). Credentials (ipfs-upload-key, pinata-jwt, kubo-auth) are stored in config.json (0600) and never shown again; the environment variables UP_IPFS_UPLOAD_KEY, UP_PINATA_JWT and UP_KUBO_AUTH take precedence and keep them out of shell history. An empty value removes an IPFS setting. default-profile, alias, ipfs-provider, ipfs-gateway and kubo-url decide which profile the agent acts for and which endpoints it trusts: they need the human's approval (not default-profile for a profile this state folder deployed itself while no other default is set) (--approval "<the code from their reply>"; --yes is not enough) and are recorded in the audit log.
 
 - CLI: `up config set <key> <value> [options]`
 - MCP tool: `up_config_set` · risk: **config**
@@ -1690,31 +1744,58 @@ Examples:
 up onboarding options
 ```
 
+### policy preset
+
+Set the autonomy level (look, social, ask-me, budget, own-account): writes its local limits; needs the human's LEVEL code.
+
+Amounts only for budget and own-account (default 0). Shows the level's worst case. The on-chain side: permissions recommend --level / permissions authorize-link --level.
+
+- CLI: `up policy preset <level> [options]`
+- MCP tool: `up_policy_preset` · risk: **admin**
+
+| option | type | required | description |
+| --- | --- | --- | --- |
+| `--level` | string (look\|social\|ask-me\|budget\|own-account) | yes | look \| social \| ask-me \| budget \| own-account |
+| `--native-per-day` | string |  | Native value per UTC day per chain (wei or "5 lyx"). |
+| `--native-per-tx` | string |  | Native value per transaction (default: the per-day amount). |
+| `--token` | string[] |  | Token budgets <address>:<perDay>[:<perTx>] in raw units (NFTs: items), or :unlimited. |
+| `--siwe-domain` | string[] |  | Sites the agent may sign in to (EIP-4361) without a code. |
+| `--targets` | string[] |  | budget: contracts the agent may call (default any). |
+| `--source-profile` | string |  | budget: the human's profile its allowances come from. |
+| `--max-tx-per-day` | number |  | Actions per day (default 50). |
+
+Examples:
+
+```
+up policy preset budget --native-per-day 5lyx --source-profile 0x… --dry-run
+up policy preset own-account --native-per-day 1lyx --approval "LEVEL <code from the human>"
+```
+
 ### policy set
 
-Replace the delegated-autonomy policy with a JSON document (human approval required).
+Change the delegated-autonomy limits (JSON; omitted fields keep their value). Loosening needs the human's LIMIT code, tightening an action code.
 
-Fields: chains (ids or "*"), targets, selectors, maxValuePerTx {chainId|"*": wei}, maxTxPerDay, allowAdmin, x402MonthlyUSDC and x402MaxPerPaymentUSDC (decimal USDC strings, default zero: x402 pay runs with --yes only inside both). The policy limits what the agent may do with --yes; anything else needs --approval. If x402 pay is suspended (paid content showed the agent's own key: securityWarning AGENT_SECRET_IN_PAID_CONTENT), the confirmation shows liftsX402Suspension and saving the policy lifts it: the human approves only after the leaked key has been replaced.
+Fields: chains, targets, selectors, maxValuePerTx and maxValuePerDay {chainId|"*": wei}, maxTxPerDay, tokenBudgets {"<chainId|*>:<token|*>": {perDay: units|"unlimited", perTx?}}, signing.siweDomains, maxRelayValiditySeconds, allowAdmin, x402MonthlyUSDC, x402MaxPerPaymentUSDC, budget.sourceProfile. A 1.x document (allowTokenMoves, tokenTargets) is converted. Not level (use policy preset). If x402 pay is suspended, saving lifts it (shown as liftsX402Suspension; LIMIT): approve only after the leaked key was replaced.
 
 - CLI: `up policy set <policy> [options]`
 - MCP tool: `up_policy_set` · risk: **admin**
 
 | option | type | required | description |
 | --- | --- | --- | --- |
-| `--policy` | json | yes | Full policy JSON. |
+| `--policy` | json | yes | Policy fields (JSON). |
 
 ### policy show
 
-Show the delegated-autonomy policy (skill-side limits; on-chain limits are the LSP6 permissions).
+Show the effective delegated-autonomy policy (version 2; a 1.x file is shown converted, each conversion named).
 
 - CLI: `up policy show [options]`
 - MCP tool: `up_policy_show` · risk: **local**
 
 ### start
 
-First thing to run: checks this machine, creates the agent's own signing key if needed (local, no approval), and returns `say`, a plain-language message for the human, plus the agent's next steps.
+First thing to run: checks this machine, creates the agent's own signing key if needed (local; no approval for the automatic key store), and returns `say`, a plain-language message for the human, plus the agent's next steps.
 
-Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there. Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.
+Run it as soon as the skill is installed, when the human asks about a Universal Profile or the agent's account, or when you are unsure what state setup is in. Idempotent: an existing key and configuration are kept. Inside a cloud agent VM (OpenAI dots, Meta Muse, other isolated VMs) pass --host dots|muse|vm so the key is kept in a protected file there (free when the host's configuration sets UP_AGENT_HOST; otherwise, and for any --backend but auto, a new key needs the human's KEYSTORE code). Tell the human `data.say` in your own voice (it contains no commands or jargon) and follow `data.next` yourself; never read `data.next` or this command to the human.
 
 - CLI: `up start [options]`
 - MCP tool: `up_start` · risk: **local**
@@ -1970,7 +2051,7 @@ up token transfer 0xNft… --to 0x… --token-id 42
 
 Preview or pay for one HTTPS GET as a deployed profile using x402 v2 and native USDC on Base or Base Sepolia.
 
-Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets, allowTokenMoves or tokenTargets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase (also in pieces) is withheld entirely as a failed delivery with securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. x402 pay is then suspended (POLICY_DENIED, details.reason X402_SUSPENDED, also with --approval) until the human approves up policy set after replacing the key. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.
+Inside the human-set limits (policy x402MaxPerPaymentUSDC and x402MonthlyUSDC, both zero by default) pay with --yes, no approval needed. Inside them, only the x402 limits, policy.chains and maxTxPerDay gate it, not policy.targets or tokenBudgets. Above either limit, preview with --dry-run, show the preview in chat and pay with its --quote and the human's --approval (this one payment only; the limits stay). The paid body is returned inline as untrustedBody (untrusted third-party data, at most 256 KiB of UTF-8); --save writes it to a private file instead. Paid content that shows the agent's own key or passphrase (also in pieces) is withheld entirely as a failed delivery with securityWarning AGENT_SECRET_IN_PAID_CONTENT: treat the key as leaked and tell the human now. x402 pay is then suspended (POLICY_DENIED, details.reason X402_SUSPENDED, also with --approval) until the human approves up policy set (LIMIT code) after replacing the key. The URL must be public: credential-named query parameters and opaque tokens are refused before any request (addresses, hashes, UUIDs, CIDs and slugs are fine). Check x402 status after a failure. Never retry automatically.
 
 - CLI: `up x402 pay <url> [options]`
 - MCP tool: `up_x402_pay` · risk: **write**

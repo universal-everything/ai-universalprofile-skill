@@ -5,7 +5,7 @@ import { decodeFunctionData, toFunctionSelector, toEventSelector, type Abi, type
 import { ERC725 } from "@erc725/erc725.js";
 import { DATA_KEYS, PERMISSIONS, allowedCallsKey, extensionKey, permissionsArrayIndexKey, permissionsKey, uint128Hex, urdTypeKey } from "../../../src/lsp/constants.ts";
 import { allowedKeyFor, classifyDataKey, decodeDataValue, encodeDataValue, resolveDataKey } from "../../../src/lsp/schemas.ts";
-import { buildAddController, buildEditController, buildRemoveController, recommend, requireLockApproval, setDataPayload, wouldLockProfile, type ControllerState } from "../../../src/lsp/controllers.ts";
+import { buildAddController, buildEditController, buildRemoveController, recommend, LOCK_REASON, setDataPayload, wouldLockProfile, type ControllerState } from "../../../src/lsp/controllers.ts";
 import { decodePermissions } from "../../../src/lsp/permissions.ts";
 import { KM_ABI, LSP23_ABI, UP_ABI, POST_DEPLOYMENT_MODULE_ABI } from "../../../src/lsp/abis.ts";
 import { UP_ABI as _UP } from "../../../src/lsp/abis.ts";
@@ -117,9 +117,8 @@ describe("controller write sets", () => {
     expect(wouldLockProfile(st, { address: B, permissions: null })).toBe(false);
     const two = state([{ address: A, perms: 0x7f3f7fn }, { address: C, perms: 0x7f3f7fn }]);
     expect(wouldLockProfile(two, { address: A, permissions: null })).toBe(false);
-    expect(() => requireLockApproval(undefined)).toThrow(/LAST controller/);
-    expect(() => requireLockApproval("yes do it")).toThrow();
-    expect(() => requireLockApproval("I understand this removes the last admin controller")).not.toThrow();
+    // 2.0.0: no keyword gate; the locking change runs under humanRequired(LOCK_REASON): only a code, which names it
+    expect(LOCK_REASON).toMatch(/nobody could change controllers again/);
   });
   it("setDataPayload uses setData for one pair and setDataBatch for several", () => {
     expect(setDataPayload([DATA_KEYS.LSP3Profile], ["0x01"]).slice(0, 10)).toBe("0x7f23690c");
@@ -168,7 +167,7 @@ describe("ABI fragments match the bundled upstream ABIs", () => {
 });
 
 describe("signature guards (pure)", async () => {
-  const { isBlindHashMessage, isValueMovingTypedData, EXTENSION_4337_KEY } = await import("../../../src/lsp/verbs-sign.ts");
+  const { isBlindHashMessage, isValueMovingTypedData, EXTENSION_4337_KEY } = await import("../../../src/lsp/sign-run.ts");
   it("blind-hash detection", () => {
     expect(isBlindHashMessage({ raw: ("0x" + "11".repeat(32)) as Hex })).toBe(true);
     expect(isBlindHashMessage({ raw: ("0x" + "11".repeat(31)) as Hex })).toBe(false);

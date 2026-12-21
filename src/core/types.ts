@@ -2,6 +2,7 @@
 // helpers in src/core and src/chain. Changing a type here is an API change for
 // every verb module — keep it stable.
 import type { Address, Hex, PublicClient, TransactionSerializable, TypedDataDefinition, LocalAccount } from "viem";
+import type { Explanation } from "../explain/types.ts";
 
 export type { Address, Hex };
 
@@ -204,6 +205,13 @@ export interface Registry {
 export interface RpcManager {
   publicClient(chainId: number): PublicClient;
   request<T = unknown>(chainId: number, method: string, params?: unknown[]): Promise<T>;
+  /**
+   * One request to the endpoint `request` uses, without failover and without demoting it: for optional methods a
+   * node may not offer (eth_simulateV1). Throws the node's own error.
+   */
+  ask?<T = unknown>(chainId: number, method: string, params?: unknown[], timeoutMs?: number, read?: (res: Response) => Promise<unknown>): Promise<T>;
+  /** The URL of the endpoint `request` uses right now (undefined before the first request of this process). */
+  inUse?(chainId: number): Promise<string | undefined>;
   ranked(chainId: number): RpcEndpoint[];
   verify(chainId: number): Promise<RpcHealth[]>;
 }
@@ -219,28 +227,129 @@ export interface RpcHealth {
   checkedAt: string;
 }
 
+/**
+ * Approval kinds (2.0.0). `action`: a write or admin above the limits (plain code). The others are the
+ * sensitive kinds; their code is only accepted with the kind word in front ("LIMIT K7M-4QX"). A code of
+ * one kind never satisfies another. The mapping per verb is src/core/approval-kinds.ts.
+ */
+export type ApprovalKind = "action" | "LIMIT" | "LEVEL" | "CONFIG" | "KEYSTORE" | "EXPORT";
+/** A verb's kind in the verb table: `none` = the verb never asks for consent (listed by hand). */
+export type VerbApprovalKind = ApprovalKind | "none";
+
+/** One inner call of an action, after decoding (2.0.0 WP2 adds nested execute/executeBatch). */
+export interface ConsentCall {
+  to: Address;
+  value: bigint;
+  data: Hex;
+  /** ERC725X operation (0 CALL …); absent for a plain transaction from the controller. */
+  operation?: number;
+}
+
+/**
+ * What a code was issued for: shown to the human through the agent (`details.approval` of
+ * CONSENT_REQUIRED / POLICY_DENIED, `data.approval` of a --dry-run preview).
+ */
+export interface ApprovalOffer {
+  /** The one-time code as shown, e.g. "K7M-4QX". Never stored or logged by the skill. */
+  code: string;
+  kind: ApprovalKind;
+  /** Exactly what the human replies and the agent passes as --approval: the code, with the kind word for sensitive kinds. */
+  reply: string;
+  /** ISO time after which the code no longer works. */
+  expiresAt: string;
+  /** A ready sentence for the agent to show the human verbatim. For EXPORT with a generated password it carries the password (the one released field). */
+  say: string;
+  /** EXPORT only (session C fills it): the safe-channel rules. */
+  handling?: unknown;
+}
+
+/** How an action was allowed (`ctx.consent`). The audit line records via, kind and digest; never a code or free text. */
+export interface Decision {
+  /** policy: inside the limits with --yes. code: the human's one-time code. host: the human accepted the host's own box (kind action only, opt-in). preview: --dry-run (nothing is sent). */
+  via: "policy" | "code" | "host" | "preview";
+  kind: ApprovalKind;
+  /** SHA-256 (hex) of the canonical action (verb, kind, chain, profile, signer, body). Empty for local/read verbs. */
+  digest: string;
+  /** preview only: the code issued for the previewed action, when it would need one. */
+  approval?: ApprovalOffer;
+  /** What the action does and what could go wrong (session D1): the output layer shows it as `data.explain`. */
+  explain?: Explanation;
+  /** via code, EXPORT with passwordSource "generated" only: the password generated when the code was issued (registered with the output guard). */
+  generatedPassword?: string;
+  /**
+   * policy, code or host: gives back what the decision counted toward the day's limits (policy-eval.ts recordAction),
+   * for a send that failed before broadcast. Idempotent. Never gives back a consumed code. Session B wires the callers.
+   */
+  release?: () => Promise<void>;
+}
+
 export interface ConsentRequest {
   verb: string;
   risk: RiskClass;
+  /** The approval kind; default: the verb table (approval-kinds.ts), then the risk class (config → CONFIG, secret → KEYSTORE, else action). */
+  kind?: ApprovalKind;
   chainId?: number;
   summary: Record<string, unknown>; // the confirmation block (actor, target, value, decoded call, gas payer, path)
   value?: bigint;
   target?: Address;
   selector?: Hex;
-  /** Every call of a batch (target + inner selector), so guards can check all of them. */
-  calls?: { target: Address; selector?: Hex; value?: bigint }[];
-  /** Set when the action exceeds a limit the human set for this verb (e.g. the x402 budget): --yes is then
-   *  refused with this reason and only the human's --approval lets this one action through. */
+  /**
+   * Every call of the action with full calldata. The policy and token-guard checks run for each of them
+   * (all transports), and they are part of the digest, so a code never covers another recipient, amount or call list.
+   */
+  calls?: ConsentCall[];
+  /** The acting profile and the signing key, part of the digest. */
+  profile?: Address;
+  signer?: Address;
+  /**
+   * The digest body when it is not the calls: e.g. the normalised arguments of a config, key or policy verb, the
+   * quote fields of x402 pay. Must not hold nonces, gas prices, absolute timestamps or any password value.
+   */
+  body?: unknown;
+  /**
+   * Relay calls: the validity duration in whole seconds, or "unlimited" (validUntil 0, whatever validFrom says). Part of
+   * the digest as a bigint (approval.ts relayWindow); a negative duration is refused.
+   */
+  relayValidity?: bigint | number | "unlimited";
+  /** User operations: the largest prefund the profile may pay, in wei (part of the digest and of `say`). */
+  feeCeiling?: bigint;
+  /** EXPORT (session C fills it): the safe-channel rules, copied to the offer (`approval.handling`) and to `details.handling` of the refusal. */
+  handling?: unknown;
+  /** EXPORT: where the backup password comes from (part of the digest). "generated": the code's issue generates one (session C wires it). */
+  passwordSource?: "generated" | "supplied";
+  /**
+   * The verb's normalised arguments (without approval, yes, dry-run, json, quote or any password value), set by the
+   * context from the CLI/MCP call: part of the digest, so a code for one set of arguments never passes another.
+   */
+  verbArgs?: Record<string, unknown>;
+  /** A plain sentence of what the action does, for `say` ("send 12 LYX to 0xAbC…123 on LUKSO"). */
+  describe?: string;
+  /** Set when the action exceeds a limit the human set for this verb (e.g. the x402 budget): --yes is refused with
+   *  this reason (POLICY_DENIED) and only a code lets this one action through; the limit never changes. */
   outside?: string;
-  /** Replaces the preview in the audit log (and omits the approval text there), e.g. for x402 pay. */
+  /** Set when only the human can allow the action whatever the policy says (an untrusted ABI, locking the profile,
+   *  renouncing, typed data, call value from the agent's gas money): CONSENT_REQUIRED; the code's `say` names it. */
+  needsHuman?: string;
+  /** Replaces the preview in the audit log, e.g. for x402 pay. */
   auditSummary?: Record<string, unknown>;
+  /**
+   * The verb's own explanation of the action (a signature request, a payment): shown as `explain` and used for the
+   * approval sentence. Without it the decision explains write and admin actions itself (explain/run.ts). Display
+   * only: it is never part of the digest.
+   */
+  explain?: Explanation;
+  /**
+   * For a request that carries both `calls` and a profile payload (`body.payload`): the payload runs after the calls
+   * (default: before them). Read only by the preview (explain/simulate.ts), so both parts are simulated in the order
+   * they will run. Never part of the digest.
+   */
+  payloadAfterCalls?: boolean;
 }
 
 export interface Flags {
   json: boolean;
   dryRun: boolean;
   yes: boolean;
-  approval?: string;
   chain?: string;
   profile?: string;
 }
@@ -269,8 +378,18 @@ export interface VerbContext {
    * default chain) is used; with no chain at all, the default key. Throws NO_SIGNER if none.
    */
   signer(chainId?: number): Promise<Signer>;
-  /** Throws CONSENT_REQUIRED (with the confirmation block) unless policy/flags allow the action. */
-  consent(req: ConsentRequest): Promise<void>;
+  /**
+   * The one decision for an action (src/core/approval.ts): returns how it was allowed, or throws
+   * CONSENT_REQUIRED / POLICY_DENIED (with `details.approval`, a one-time code) or APPROVAL_CODE_REQUIRED /
+   * APPROVAL_CODE_INVALID. A --dry-run returns `via: "preview"` and, when the action would need approval, the code.
+   */
+  consent(req: ConsentRequest): Promise<Decision>;
+  /** Codes issued by --dry-run previews during this run (the output layer shows them as data.approval). */
+  issuedApprovals?(): ApprovalOffer[];
+  /** The explained decisions and the receipts of this run (the output layer shows them as data.explain). */
+  explained?(): { decisions: { explain: Explanation; verb: string; digest: string; chainId?: number; via: string }[]; receipts: { chainId: number; receipt: any }[] };
+  /** Notes the receipt of something this run sent, so the result can say what happened (decoded like a simulation). */
+  noteReceipt?(chainId: number, receipt: unknown): void;
   /** Resolve chain from args/flags/config default. */
   chainId(arg?: string | number): number;
   /**

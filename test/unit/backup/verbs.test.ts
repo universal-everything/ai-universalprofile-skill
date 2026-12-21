@@ -12,6 +12,7 @@ import { privateKeyToAddress } from "viem/accounts";
 import "../../../src/verbs/index.ts";
 import { decryptSecrets } from "../../../src/backup/lsp30-crypto.ts";
 import { createContext, preloadConfig } from "../../../src/core/context.ts";
+import { createTestContext, passwordInSay, takeGeneratedPassword } from "../../support/context.ts";
 import { UpError } from "../../../src/core/errors.ts";
 import { paths } from "../../../src/core/home.ts";
 import { guardOutput, clearSecretsForTests } from "../../../src/core/secret-guard.ts";
@@ -21,9 +22,10 @@ import { handleMcpMessage } from "../../../src/mcp/server.ts";
 import { readInventory } from "../../../src/signer/inventory.ts";
 import { getBackend, setBackendsForTests } from "../../../src/signer/index.ts";
 import { MemoryBackend, resetMemoryBackend } from "../../../src/signer/memory.ts";
+import { BACKUP_HANDLING } from "../../../src/backup/handling.ts";
 import { verifyManifest } from "../../../src/lsp/lsp23.ts";
 import { appReads, looksLikeAppWriter } from "../../support/app-reader.ts";
-import { HUMAN_ADMIN, fakeManifest, newKey, seedHome } from "../../support/backup-fixtures.ts";
+import { HUMAN_ADMIN, fakeManifest, newKey, seedHome, legacyPlainExport } from "../../support/backup-fixtures.ts";
 import { toBytes32 } from "../../../src/lsp/permissions.ts";
 import { LSP } from "../../../src/chain/registry.ts";
 
@@ -40,12 +42,14 @@ let joined: Address;
 /** Runs a verb the way the CLI does: fresh context, coerced arguments. */
 async function run(name: string, raw: Record<string, unknown> = {}, flags: { approval?: string; dryRun?: boolean } = {}, inHome = home) {
   process.env.UP_HOME = inHome;
-  const ctx = createContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
+  const ctx = createTestContext({ home: inHome, flags: { json: true, dryRun: flags.dryRun === true, yes: false, approval: flags.approval } });
   await preloadConfig(ctx);
   const v = getVerb(name)!;
-  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[] };
+  const result = (await v.run(ctx, coerceArgs(v, raw))) as { data: any; text?: string; warnings?: string[]; password?: string };
   survivesRedaction(name, result);
-  return result;
+  // the generated password is never in the result (2.0.0): the human saw it in the EXPORT confirmation
+  const password = takeGeneratedPassword();
+  return password ? Object.assign(result, { password }) : result;
 }
 /** Everything every verb returns goes through redact() before it is shown: nothing but the generated password may change there. */
 function survivesRedaction(name: string, r: { data: any }): void {
@@ -88,30 +92,62 @@ afterEach(() => {
   }
 });
 
+describe("2.0.0: preview → one code → the real call, in fresh contexts a minute apart (config, key and backup verbs)", () => {
+  it("backup export (EXPORT), key new-candidate and key activate (KEYSTORE), config set and relayer add/remove (CONFIG)", async () => {
+    const { previewThenApprove } = await import("../../support/context.ts");
+    const exp = await previewThenApprove(home, undefined, "backup export", {});
+    expect(exp.offer).toMatchObject({ kind: "EXPORT", reply: expect.stringMatching(/^EXPORT /) });
+    expect(exp.offer.say).toMatch(/This makes a copy of my keys/);
+    expect((exp.result.data as any).mode).toBe("encrypted");
+    const cand = await previewThenApprove(home, undefined, "key new-candidate", {});
+    expect(cand.offer.kind).toBe("KEYSTORE");
+    const act = await previewThenApprove(home, undefined, "key activate", { address: addr(K.extra) });
+    expect(act.offer.kind).toBe("KEYSTORE");
+    expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).controller.address).toBe(addr(K.extra));
+    const cfg = await previewThenApprove(home, undefined, "config set", { key: "default-profile", value: m2.profile });
+    expect(cfg.offer.kind).toBe("CONFIG");
+    expect(JSON.parse(readFileSync(join(home, "config.json"), "utf8")).defaultProfile).toBe(m2.profile);
+    // a code previewed for one value never passes another (the arguments are part of the digest)
+    const { testContext } = await import("../../support/context.ts");
+    const v = getVerb("config set")!;
+    const a1 = coerceArgs(v, { key: "alias", value: `boss=${m1.profile}` });
+    const a2 = coerceArgs(v, { key: "alias", value: `boss=${m2.profile}` });
+    const pre = testContext(home, undefined, { dryRun: true, yes: false, args: a1 });
+    await v.run(pre, a1);
+    const reply = pre.issuedApprovals!()[0].reply;
+    await expect(v.run(testContext(home, undefined, { yes: false, approval: reply, args: a2 }), a2)).rejects.toMatchObject({ code: "APPROVAL_CODE_INVALID" });
+  });
+});
+
 describe("backup export (encrypted)", () => {
-  it("covers every profile and every key, returns the generated password and a plain-language message, keeps keys out of the result", async () => {
+  it("covers every profile and every key; the generated password is shown only in the EXPORT confirmation, never in the result (D5)", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
     expect(r.data.mode).toBe("encrypted");
     expect(r.data.profiles.sort()).toEqual([m1.profile, m2.profile, joined].sort());
     expect(r.data.keys).toEqual([addr(K.def), addr(K.prev), addr(K.extra)]); // default, previous, additional
-    expect(r.data.password).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
-    expect(r.data.say).toContain(r.data.password);
+    expect(r.password).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
+    expect(JSON.stringify(r.data)).not.toContain(r.password!);
+    expect(r.text).not.toContain(r.password!);
+    expect(r.data).toMatchObject({ passwordSource: "generated", sha256: expect.stringMatching(/^[0-9a-f]{64}$/), size: expect.any(Number), path: expect.any(String) });
+    expect(r.data).not.toHaveProperty("password");
+    expect(r.data).not.toHaveProperty("passwordGenerated");
+    expect(r.data.handling).toEqual(BACKUP_HANDLING);
     expect(r.data.say).toMatch(/^Here is the backup of my 3 accounts\./);
     expect(r.data.say).toContain("Universal Profile app");
     expect(r.data.say).not.toMatch(/\b(json|pbkdf2|aes|keystore|calldata|manifest|iterations?)\b/i);
     expect(r.data.say).toContain("You can restore it with me.");
     expect(r.data.say).toContain("ask me for an app-compatible copy"); // never promises that every app version opens it
-    expect(r.data.next[0]).toContain("attachment");
-    expect(r.data.next[0]).toContain("Never read");
+    expect(r.data.next[0]).toContain("data.handling");
+    expect(r.data.next[0]).toContain("direct one-to-one chat");
+    expect(r.data.next[0]).toContain("never read or printed");
     expect(r.data.next.join(" ")).toContain("--legacy");
     expect(r.data.kdf).toBe("PBKDF2-HMAC-SHA256 (600,000 iterations), AES-256-GCM");
     expect(r.data).toMatchObject({ iterations: 600_000, legacy: false });
     expect(r.data.appCompatible).toBe(false); // app versions that do not read secrets.iterations derive with 10,000
     expect(r.data.compatibility).toContain("secrets.iterations");
     noKeys(r);
-    // the real output path keeps the password (released) and would withhold a key
-    const out = guardOutput(renderResult("backup export", r, true), true);
-    expect(JSON.parse(out).data.password).toBe(r.data.password);
+    // the guard learned the password when the code was used: any later output carrying it is withheld, as is a key
+    expect(guardOutput(`the password is ${r.password}`, false)).toContain("output withheld");
     expect(guardOutput(`leak ${K.def}`, false)).toContain("output withheld");
   });
 
@@ -125,13 +161,13 @@ describe("backup export (encrypted)", () => {
       expect(statSync(paths.backups(home)).mode & 0o777).toBe(0o700);
     }
     expect(appReads(text).errors).toEqual([]); // the app accepts its structure ...
-    expect(appReads(text, r.data.password).errors).toEqual(["the app derives the key with 10,000 iterations whatever the file states: it reports a wrong password"]); // ... but cannot open the keys
+    expect(appReads(text, r.password).errors).toEqual(["the app derives the key with 10,000 iterations whatever the file states: it reports a wrong password"]); // ... but cannot open the keys
     expect(looksLikeAppWriter(text)).toBe(true);
     const f = JSON.parse(text);
     expect(Object.keys(f.secrets)).toEqual(["encrypted", "encryptionType", "iterations", "data"]);
     expect(f.secrets.iterations).toBe(600_000);
-    expect(nodeOpens(f.secrets, r.data.password, 600_000)).toBe(true);
-    expect(nodeOpens(f.secrets, r.data.password, 10_000)).toBe(false);
+    expect(nodeOpens(f.secrets, r.password!, 600_000)).toBe(true);
+    expect(nodeOpens(f.secrets, r.password!, 10_000)).toBe(false);
     expect(f.accounts).toHaveLength(3);
     expect(f.accounts.map((a: any) => a.networks.map((n: any) => n.chainID))).toContainEqual([42, 8453]); // LUKSO first, whatever the order they were deployed in (Q19)
     expect(f.LSP23CrossChainDeployment.map((l: any) => l.profileAddress).sort()).toEqual([m1.profile, m2.profile].sort());
@@ -142,7 +178,7 @@ describe("backup export (encrypted)", () => {
     expect(f.LSP23CrossChainDeployment.find((l: any) => l.profileAddress === m2.profile)).toMatchObject({ factoryAddress: LSP.LSP23_FACTORY, deploymentCalldata: m2.deployCalldata });
     expect(r.data.sha256).toBe((await import("node:crypto")).createHash("sha256").update(text).digest("hex"));
     // the keys inside are exactly the agent's, in privateKeyIndex order
-    const opened = await decryptSecrets(f.secrets.data, r.data.password, f.secrets.iterations);
+    const opened = await decryptSecrets(f.secrets.data, r.password!, f.secrets.iterations);
     expect(opened.keys.map((k) => [k.index, k.privateKey])).toEqual([[0, K.def], [1, K.prev], [2, K.extra]]);
     const controllers = f.accounts.find((a: any) => a.address === m1.profile).networks[0].controllers;
     expect(controllers.find((c: any) => c.address === addr(K.def))).toMatchObject({ type: "Device", privateKeyIndex: 0, name: "AI agent key" }); // what the app writes for a controller whose key it holds
@@ -165,7 +201,7 @@ describe("backup export (encrypted)", () => {
     expect(e.keys).toEqual(r.data.keys);
     expect(r.data.indexed).toBe(true);
     for (const line of lines) {
-      expect(line).not.toContain(r.data.password);
+      expect(line).not.toContain(r.password);
       expect(line).not.toContain("the usual one");
       noKeys(line);
     }
@@ -184,14 +220,14 @@ describe("backup export (encrypted)", () => {
   it("--dry-run shows what would be written and neither writes nor generates a password", async () => {
     const r = await run("backup export", {}, { dryRun: true });
     expect(r.data).toMatchObject({ dryRun: true, mode: "encrypted", keys: [addr(K.def), addr(K.prev), addr(K.extra)] });
-    expect(r.data.password).toBeUndefined();
+    expect(r.password).toBeUndefined();
     expect(backupFiles()).toEqual([]);
   });
 
   it("a password the human chose is used (and not echoed); too short is refused; a hint with the password is refused; nothing is written then", async () => {
     const pw = "The-humans-own-password-1";
     const r = await run("backup export", { password: pw }, { approval: APPROVAL });
-    expect(r.data.password).toBeUndefined();
+    expect(r.password).toBeUndefined();
     expect(JSON.stringify(r)).not.toContain(pw);
     expect(r.data.say).toContain("locked with the password you chose");
     expect((await decryptSecrets(JSON.parse(fileOf(r)).secrets.data, pw, JSON.parse(fileOf(r)).secrets.iterations)).keys).toHaveLength(3);
@@ -200,13 +236,18 @@ describe("backup export (encrypted)", () => {
     expect(backupFiles()).toHaveLength(1);
   });
 
-  it("--password-env and --generate-password; two sources are refused", async () => {
+  it("--password-env; --generate-password, --explicit-consent and --mode unencrypted are removed (BAD_ARGS with a hint); two sources are refused", async () => {
     process.env.TEST_BACKUP_PW = "From-an-env-variable-12";
     const r = await run("backup export", { "password-env": "TEST_BACKUP_PW" }, { approval: APPROVAL });
     expect((await decryptSecrets(JSON.parse(fileOf(r)).secrets.data, "From-an-env-variable-12", JSON.parse(fileOf(r)).secrets.iterations)).keys).toHaveLength(3);
     expect(process.env.TEST_BACKUP_PW).toBeUndefined();
-    expect((await run("backup export", { "generate-password": true }, { approval: APPROVAL })).data.passwordGenerated).toBe(true);
-    expect((await fail(run("backup export", { password: "twelve-chars-x", "generate-password": true }, { approval: APPROVAL }))).message).toMatch(/only one of/);
+    for (const raw of [{ "generate-password": true }, { "explicit-consent": true }, { mode: "unencrypted" }]) {
+      const e = await fail(run("backup export", raw, { approval: APPROVAL }));
+      expect(e.code, JSON.stringify(raw)).toBe("BAD_ARGS");
+      expect(e.message).toMatch(/removed in 2\.0\.0/);
+      expect(e.hint).toBeTruthy();
+    }
+    expect((await fail(run("backup export", { password: "Twelve-chars-x1", "password-stdin": true }, { approval: APPROVAL }))).message).toMatch(/only one of/);
   });
 
   it("never overwrites: a second backup the same day gets -2, an explicit existing path is refused", async () => {
@@ -260,7 +301,7 @@ describe("backup export (public and unencrypted)", () => {
     const f = JSON.parse(fileOf(r));
     expect(f.secrets).toEqual({ encrypted: false, data: [] });
     expect(r.data).toMatchObject({ mode: "public", keys: [], keyCount: 0, appCompatible: false, encrypted: false });
-    expect(r.data.password).toBeUndefined();
+    expect(r.password).toBeUndefined();
     expect(f.accounts[0].networks[0].controllers.every((c: any) => c.privateKeyIndex === undefined)).toBe(true);
     expect(f.LSP23CrossChainDeployment.flatMap((l: any) => l.initialControllers).every((c: any) => c.privateKeyIndex === undefined)).toBe(true);
     expect(appReads(fileOf(r)).ok).toBe(false); // the app really cannot import it
@@ -271,15 +312,12 @@ describe("backup export (public and unencrypted)", () => {
     expect((await fail(run("backup export", { mode: "public", password: "twelve-chars-x" }))).message).toMatch(/only applies to an encrypted backup/);
   });
 
-  it("unencrypted: needs --explicit-consent and the human's approval, warns loudly, keeps the keys out of the result", async () => {
-    expect((await fail(run("backup export", { mode: "unencrypted" }, { approval: APPROVAL }))).message).toMatch(/needs --explicit-consent/);
-    expect((await fail(run("backup export", { mode: "unencrypted", "explicit-consent": true }))).code).toBe("CONSENT_REQUIRED");
+  it("unencrypted: removed in 2.0.0 (BAD_ARGS with a hint, nothing written); a 1.x plain file still reads and imports", async () => {
+    const e = await fail(run("backup export", { mode: "unencrypted" }, { approval: APPROVAL }));
+    expect(e).toMatchObject({ code: "BAD_ARGS", details: { removed: "mode=unencrypted" } });
+    expect(e.hint).toMatch(/--mode encrypted/);
     expect(backupFiles()).toEqual([]);
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
-    expect(r.warnings!.join(" ")).toMatch(/^UNENCRYPTED: this file holds the private keys in plain text/m);
-    expect(r.data.say).toContain("WITHOUT a password");
-    expect(r.data.next.join(" ")).toContain("explicitly asked");
-    noKeys(r);
+    const r = await legacyPlainExport(home);
     // the file itself holds them, in the app's plain format, and the app can read it
     const f = JSON.parse(fileOf(r));
     expect(f.secrets.encrypted).toBe(false);
@@ -318,7 +356,7 @@ describe("backup list", () => {
     await getBackend("memory").importKey!(newKey()).then(async (a) => recordKey(home, { address: a, backend: "memory" }));
     expect((await run("backup list")).data).toMatchObject({ current: false, ask: { reason: "changed" } });
     // plain-text file
-    await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    await legacyPlainExport(home);
     expect((await run("backup list")).warnings!.join(" ")).toContain("plain-text backup still exists");
   });
 
@@ -373,7 +411,7 @@ describe("backup inspect", () => {
   });
 
   it("an unencrypted file is flagged as exposing its keys, and its key addresses are derived", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const i = await run("backup inspect", { path: r.data.path });
     expect(i.data.keyMaterial).toMatchObject({ kind: "plain-text keys", keyCount: 3, keyAddresses: [addr(K.def), addr(K.prev), addr(K.extra)] });
     expect(i.warnings!.join(" ")).toContain("treat those keys as exposed");
@@ -384,7 +422,7 @@ describe("backup inspect", () => {
 describe("backup verify", () => {
   it("opens the file in memory and shows addresses only: which keys are here, which are new", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
-    const v = await run("backup verify", { path: r.data.path, password: r.data.password });
+    const v = await run("backup verify", { path: r.data.path, password: r.password });
     expect(v.data.valid).toBe(true);
     expect(v.data.keys).toEqual([{ index: 0, address: addr(K.def), status: "exists" }, { index: 1, address: addr(K.prev), status: "exists" }, { index: 2, address: addr(K.extra), status: "exists" }]);
     expect(v.data.decryption).toEqual({ iterations: 600_000, iterationsInFile: true, passwordForm: "as-typed", shape: "app" });
@@ -394,7 +432,7 @@ describe("backup verify", () => {
     noKeys(v);
     // on a machine without the keys they are "new"
     resetMemoryBackend();
-    expect((await run("backup verify", { path: r.data.path, password: r.data.password })).data.keys.every((k: any) => k.status === "new")).toBe(true);
+    expect((await run("backup verify", { path: r.data.path, password: r.password })).data.keys.every((k: any) => k.status === "new")).toBe(true);
   });
 
   it("wrong or missing password: one content-free error, with the hint for the human", async () => {
@@ -408,7 +446,7 @@ describe("backup verify", () => {
   });
 
   it("derives addresses from the keys: a plain file that lies about an address is flagged, never trusted", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const f = JSON.parse(fileOf(r));
     f.secrets.data[0].address = "0x" + "77".repeat(20);
     const lied = join(mkdtempSync(join(tmpdir(), "up-lied-")), "lied.json");
@@ -423,7 +461,7 @@ describe("backup import into a fresh machine", () => {
   let file: { path: string; password: string };
   beforeEach(async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
-    file = { path: r.data.path, password: r.data.password };
+    file = { path: r.data.path, password: r.password! };
   });
   const fresh = () => {
     const h = mkdtempSync(join(tmpdir(), "up-fresh-"));
@@ -433,12 +471,12 @@ describe("backup import into a fresh machine", () => {
   };
   const offline = { approval: "yes, restore it, offline please" };
 
-  it("needs the human's approval, and --offline needs their words to say so", async () => {
+  it("needs the human's KEYSTORE code; --offline is named in its confirmation and part of what the code covers (no keyword gate)", async () => {
     const h = fresh();
-    expect((await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: "yes" }, h))).message).toMatch(/needs the human's approval to say so/);
-    const e = await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: undefined }, h));
-    expect(e.message).toMatch(/needs the human's approval to say so/);
-    expect((await fail(run("backup import", { path: file.path, password: file.password, offline: true }, {}, h))).code).toBe("BAD_ARGS");
+    const e = await fail(run("backup import", { path: file.path, password: file.password, offline: true }, {}, h));
+    expect(e).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "KEYSTORE", reply: expect.stringMatching(/^KEYSTORE /) }, confirmation: { warning: expect.stringMatching(/check on the networks is skipped/) } } });
+    // the code without its KEYSTORE word is refused; free words never pass
+    expect(await fail(run("backup import", { path: file.path, password: file.password, offline: true }, { approval: (e as any).details.approval.code }, h))).toMatchObject({ code: "APPROVAL_CODE_INVALID", details: { reason: "wrong-kind" } });
     expect(existsSync(paths.profiles(h))).toBe(false);
   });
 
@@ -524,7 +562,7 @@ describe("backup import into a fresh machine", () => {
 
   it("Q17: only the keys of the profiles being restored, unless --all-keys (the app restores every key in the file); the rest is said", async () => {
     // no hand-edited file: the keys that control no profile are in `secrets` only, so a plain import leaves them out
-    const plain = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const plain = await legacyPlainExport(home);
     let h = fresh();
     const some = await run("backup import", { path: plain.data.path, offline: true }, offline, h);
     expect(some.data.keysResult.map((k: any) => k.address)).toEqual([addr(K.def)]);
@@ -577,7 +615,7 @@ describe("backup import into a fresh machine", () => {
   });
 
   it("a plain-text backup (for example an old one) restores without a password", async () => {
-    const r = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const r = await legacyPlainExport(home);
     const h = fresh();
     const i = await run("backup import", { path: r.data.path, offline: true, "all-keys": true }, offline, h);
     expect(i.data.keysResult.map((k: any) => k.status)).toEqual(["restored", "restored", "restored"]);
@@ -608,7 +646,7 @@ describe("backup import into a fresh machine", () => {
     const victim = fakeManifest({ controller: addr(K.def), label: "victim", chainIds: [42] }); // a profile the attacker does not control
     const mine = fakeManifest({ controller: addr(attacker), label: "attacker", chainIds: [42] });
     const forgedHome = await seedHome({ keys: [attacker], manifests: [mine] });
-    const e = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL }, forgedHome);
+    const e = await legacyPlainExport(forgedHome);
     const f = JSON.parse(fileOf(e));
     f.accounts[0].address = victim.profile; // claims the victim's profile with the attacker's deployment data
     f.LSP23CrossChainDeployment[0].profileAddress = victim.profile;
@@ -650,7 +688,7 @@ describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
     expect(insp.data.issues).toContainEqual(expect.objectContaining({ level: "warn", code: "missing-factory" }));
 
     const h = fresh();
-    const imp = await run("backup import", { path: legacyFile, password: exp.data.password, offline: true }, offline, h);
+    const imp = await run("backup import", { path: legacyFile, password: exp.password, offline: true }, offline, h);
     expect(imp.data.restored).toBe(true);
     expect(imp.data.profilesResult).toEqual([expect.objectContaining({ address: m2.profile, manifest: "restored" })]);
     const rec = JSON.parse(readFileSync(paths.profile(h, m2.profile), "utf8"));
@@ -664,7 +702,7 @@ describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
   it("a V2 backup restores as V2, and a V2 backup without factoryAddress fails V1 verification and is refused", async () => {
     const exp = await run("backup export", { profiles: [m1.profile] }, { approval: APPROVAL });
     const hV2 = fresh();
-    const impV2 = await run("backup import", { path: exp.data.path, password: exp.data.password, offline: true }, offline, hV2);
+    const impV2 = await run("backup import", { path: exp.data.path, password: exp.password, offline: true }, offline, hV2);
     expect(impV2.data.restored).toBe(true);
     const rec = JSON.parse(readFileSync(paths.profile(hV2, m1.profile), "utf8"));
     expect(rec.deployment.profile).toBe(m1.profile);
@@ -678,7 +716,7 @@ describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
     expect(insp.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "profile-mismatch" }));
 
     const hBad = fresh();
-    const impBad = await run("backup import", { path: stripped, password: exp.data.password, offline: true }, offline, hBad);
+    const impBad = await run("backup import", { path: stripped, password: exp.password, offline: true }, offline, hBad);
     expect(impBad.data.restored).toBe(false);
     expect(impBad.data.profiles).toEqual([expect.objectContaining({ address: m1.profile, verdict: "impersonation-blocked", restoring: false })]);
     expect(existsSync(paths.profiles(hBad))).toBe(false);
@@ -694,7 +732,7 @@ describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
     expect(insp1.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "non-canonical-factory" }));
     expect(insp1.data.issues).toContainEqual(expect.objectContaining({ level: "error", code: "profile-mismatch" }));
     const h1 = fresh();
-    const imp1 = await run("backup import", { path: swapped, password: exp1.data.password, offline: true }, offline, h1);
+    const imp1 = await run("backup import", { path: swapped, password: exp1.password, offline: true }, offline, h1);
     expect(imp1.data.restored).toBe(false);
     expect(imp1.data.profiles).toEqual([expect.objectContaining({ address: m2.profile, verdict: "impersonation-blocked", restoring: false })]);
     expect(existsSync(paths.profiles(h1))).toBe(false);
@@ -703,7 +741,7 @@ describe("factoryAddress in backups (V1, V2, missing, unknown)", () => {
     const rogueKey = newKey();
     const rogue = fakeManifest({ controller: addr(rogueKey), label: "rogue-factory", chainIds: [42], factory: unknownFactory });
     const rogueHome = await seedHome({ keys: [rogueKey], manifests: [rogue] });
-    const exp2 = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL }, rogueHome);
+    const exp2 = await legacyPlainExport(rogueHome);
     const insp2 = await run("backup inspect", { path: exp2.data.path });
     expect(insp2.data.valid).toBe(false);
     expect(insp2.data.deployments[0]).toMatchObject({ profile: rogue.profile, factory: unknownFactory, rederivesProfile: true, canonicalFactory: false, canRebuildLocalManifest: false });
@@ -786,7 +824,7 @@ describe("the iteration count in the file (secrets.iterations)", () => {
 
   it("--legacy only applies to an encrypted backup", async () => {
     expect((await fail(run("backup export", { mode: "public", legacy: true }))).message).toMatch(/--legacy only applies to an encrypted backup \(this one is public\)/);
-    expect((await fail(run("backup export", { mode: "unencrypted", "explicit-consent": true, legacy: true }, { approval: APPROVAL }))).message).toMatch(/--legacy only applies to an encrypted backup/);
+    expect((await fail(run("backup export", { mode: "public", legacy: true }, { approval: APPROVAL }))).message).toMatch(/--legacy only applies to an encrypted backup/);
     expect(backupFiles()).toEqual([]);
   });
 
@@ -795,29 +833,29 @@ describe("the iteration count in the file (secrets.iterations)", () => {
     const stripped = writeCopy(r.data.path, (f) => delete f.secrets.iterations, "stripped.json");
     expect(JSON.parse(readFileSync(stripped, "utf8")).secrets).not.toHaveProperty("iterations");
     expect((await run("backup inspect", { path: stripped })).data.keyMaterial).toMatchObject({ iterations: 10_000, iterationsInFile: false });
-    const v = await fail(run("backup verify", { path: stripped, password: r.data.password }));
+    const v = await fail(run("backup verify", { path: stripped, password: r.password }));
     expect(v.message).toBe("wrong password or damaged file");
     expect(v.details).toMatchObject({ iterations: 10_000 });
     const h = fresh();
-    const imp = await fail(run("backup import", { path: stripped, password: r.data.password, offline: true, "all-keys": true }, offline, h));
+    const imp = await fail(run("backup import", { path: stripped, password: r.password, offline: true, "all-keys": true }, offline, h));
     expect(imp.message).toBe("wrong password or damaged file");
     await nothingWritten(h);
     // the same ciphertext with its count stated again opens
     const back = writeCopy(stripped, (f) => (f.secrets.iterations = 600_000), "count-back.json");
-    expect((await run("backup verify", { path: back, password: r.data.password }, {}, h)).data.decryption).toMatchObject({ iterations: 600_000, iterationsInFile: true });
+    expect((await run("backup verify", { path: back, password: r.password }, {}, h)).data.decryption).toMatchObject({ iterations: 600_000, iterationsInFile: true });
   });
 
   it("a changed count fails like a wrong password and is never retried with another", async () => {
     const r = await run("backup export", {}, { approval: APPROVAL });
     for (const n of [10_000, 599_999, 600_001, 5_000_000]) {
       const p = writeCopy(r.data.path, (f) => (f.secrets.iterations = n), `count-${n}.json`);
-      const e = await fail(run("backup verify", { path: p, password: r.data.password }));
+      const e = await fail(run("backup verify", { path: p, password: r.password }));
       expect(e.message, String(n)).toBe("wrong password or damaged file");
       expect(e.details, String(n)).toMatchObject({ iterations: n });
     }
     const legacy = await run("backup export", { legacy: true }, { approval: APPROVAL });
     const raised = writeCopy(legacy.data.path, (f) => (f.secrets.iterations = 600_000), "raised.json");
-    expect((await fail(run("backup verify", { path: raised, password: legacy.data.password }))).message).toBe("wrong password or damaged file");
+    expect((await fail(run("backup verify", { path: raised, password: legacy.password }))).message).toBe("wrong password or damaged file");
   });
 
   it("a malformed count is refused before anything is decrypted (inspect, verify, import); the messages name the field, never its value", async () => {
@@ -832,10 +870,10 @@ describe("the iteration count in the file (secrets.iterations)", () => {
       expect(i.data.valid, p).toBe(false);
       expect(i.data.issues).toContainEqual({ level: "error", code: "bad-iterations", message });
       expect(JSON.stringify(i)).not.toContain("SENTINEL-7c1");
-      const v = await fail(run("backup verify", { path: p, password: r.data.password }));
+      const v = await fail(run("backup verify", { path: p, password: r.password }));
       expect(v.message).toBe(`the backup file is not valid: bad-iterations: ${message}`);
       const h = fresh();
-      const imp = await fail(run("backup import", { path: p, password: r.data.password, offline: true, "all-keys": true }, offline, h));
+      const imp = await fail(run("backup import", { path: p, password: r.password, offline: true, "all-keys": true }, offline, h));
       expect(imp.message).toBe(`the backup file is not valid: bad-iterations: ${message}`);
       await nothingWritten(h);
       await getBackend("memory").importKey!(K.def).catch(() => undefined);
@@ -861,7 +899,7 @@ describe("the iteration count in the file (secrets.iterations)", () => {
     expect(JSON.parse(fileOf(pub)).secrets).toEqual({ encrypted: false, data: [] });
     expect(pub.data).not.toHaveProperty("iterations");
     expect(pub.data).not.toHaveProperty("kdf");
-    const plain = await run("backup export", { mode: "unencrypted", "explicit-consent": true }, { approval: APPROVAL });
+    const plain = await legacyPlainExport(home);
     expect(Object.keys(JSON.parse(fileOf(plain)).secrets)).toEqual(["encrypted", "data"]);
     expect(plain.data).not.toHaveProperty("iterations");
     expect((await run("backup inspect", { path: plain.data.path })).data.keyMaterial).not.toHaveProperty("iterations");
@@ -880,7 +918,7 @@ describe("the iteration count in the file (secrets.iterations)", () => {
 });
 
 describe("MCP", () => {
-  it("export over MCP returns the generated password in structured data and text, never a key; the tools are listed", async () => {
+  it("export over MCP: the generated password appears once, in the EXPORT confirmation's say (with handling), never in the result; removed parameters get BAD_ARGS with a hint", async () => {
     const list: any = await handleMcpMessage({ jsonrpc: "2.0", id: 1, method: "tools/list" });
     const names = list.result.tools.map((t: any) => t.name);
     expect(names).toEqual(expect.arrayContaining(["up_backup_export", "up_backup_list", "up_backup_inspect", "up_backup_verify", "up_backup_import"]));
@@ -892,12 +930,24 @@ describe("MCP", () => {
     expect(exportTool.description).toContain("600,000");
     expect(exportTool.description).toContain("secrets.iterations");
     expect(exportTool.description).not.toMatch(/only 10,000 times/);
-    const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: APPROVAL } } });
-    expect(res.result.isError).toBe(false);
-    const pw = res.result.structuredContent.data.password;
-    expect(res.result.structuredContent.data).toMatchObject({ iterations: 600_000, legacy: false });
+    for (const name of ["explicit-consent", "generate-password"]) expect(exportTool.inputSchema.properties[name], name).toBeUndefined();
+    expect(exportTool.inputSchema.properties.mode.enum).toEqual(["encrypted", "public"]);
+    for (const [id, args, removed] of [[30, { "explicit-consent": true }, "explicit-consent"], [31, { "generate-password": true }, "generate-password"], [32, { mode: "unencrypted" }, "mode=unencrypted"]] as const) {
+      const r: any = await handleMcpMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "up_backup_export", arguments: args } });
+      expect(r.result.structuredContent.error).toMatchObject({ code: "BAD_ARGS", details: { removed } });
+      expect(r.result.structuredContent.error.hint).toBeTruthy();
+    }
+    const asked: any = await handleMcpMessage({ jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "up_backup_export", arguments: {} } });
+    expect(asked.result.structuredContent.error).toMatchObject({ code: "CONSENT_REQUIRED", details: { approval: { kind: "EXPORT", handling: BACKUP_HANDLING }, handling: BACKUP_HANDLING } });
+    const pw = passwordInSay(asked.result.structuredContent.error.details.approval.say)!;
     expect(pw).toMatch(/^[A-HJ-NP-Za-km-z2-9]{5}(-[A-HJ-NP-Za-km-z2-9]{5}){3}$/);
-    expect(res.result.content[0].text).toContain(pw);
+    expect((await handleMcpMessage({ jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: APPROVAL } } }) as any).result.structuredContent.error.code).toBe("APPROVAL_CODE_REQUIRED");
+    const res: any = await handleMcpMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "up_backup_export", arguments: { approval: asked.result.structuredContent.error.details.approval.reply } } });
+    expect(res.result.isError).toBe(false);
+    expect(res.result.structuredContent.data).toMatchObject({ iterations: 600_000, legacy: false, passwordSource: "generated", handling: BACKUP_HANDLING });
+    expect(JSON.stringify(res)).not.toContain(pw);
+    // the file opens with the password the confirmation showed
+    expect((await decryptSecrets(JSON.parse(readFileSync(res.result.structuredContent.data.path, "utf8")).secrets.data, pw, 600_000)).keys).toHaveLength(3);
     noKeys(res);
     const denied: any = await handleMcpMessage({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "up_backup_export", arguments: { password: "x" } } });
     expect(denied.result.isError).toBe(true);
